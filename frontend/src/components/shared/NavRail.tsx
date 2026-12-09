@@ -7,6 +7,7 @@ import {
   Users,
   Calendar,
   ListTodo,
+  MessageCircle,
   Settings,
   Moon,
   Sun,
@@ -20,6 +21,7 @@ import { useUpdateDisplayPreferences } from "@/hooks/useDisplayPreferences";
 import { ConnectionStatus } from "@/components/shared/ConnectionStatus";
 import { useWsStatus } from "@/lib/ws-context";
 import { useTranslations } from "@/lib/i18n";
+import { useChatConnected } from "@/hooks/useChat";
 
 type NavButtonClickEvent = MouseEvent<Element>;
 
@@ -94,6 +96,8 @@ export function NavRail() {
   const effectiveAnimationMode = useUiStore((s) => s.effectiveAnimationMode);
   const updatePrefs = useUpdateDisplayPreferences();
   const resolvedTheme = useResolvedTheme();
+  // Only when chat is set up on this server and turned on (Settings → Chat).
+  const chat = useChatConnected();
 
   const toggleTheme = useCallback((event: NavButtonClickEvent) => {
     const next = resolvedTheme === "dark" ? "light" : "dark";
@@ -166,6 +170,14 @@ export function NavRail() {
             active={viewMode === "tasks"}
             onClick={() => setViewMode(viewMode === "tasks" ? "mail" : "tasks")}
           />
+          {chat && (
+            <NavButton
+              icon={<MessageCircle className="size-5" />}
+              label={t("chat")}
+              active={viewMode === "chat"}
+              onClick={() => setViewMode(viewMode === "chat" ? "mail" : "chat")}
+            />
+          )}
         </div>
 
         {/* Spacer */}

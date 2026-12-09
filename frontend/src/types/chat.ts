@@ -1,0 +1,142 @@
+/** Chat (Matrix and the networks bridged into it): what /api/chat/* returns. */
+
+export interface ChatState {
+  /** null: chat is not set up on this server. */
+  mode: "internal" | "external" | null;
+  server_name: string | null;
+  connected: boolean;
+  user_id: string | null;
+  bridges_available: boolean;
+}
+
+export interface ChatLast {
+  sender: string;
+  sender_name: string | null;
+  body: string | null;
+  /** Matrix HTML (formatted_body) or null; shown sanitized (lib/sanitize). */
+  formatted?: string | null;
+  own: boolean;
+}
+
+export interface ChatRoom {
+  id: string;
+  name: string | null;
+  /** "whatsapp", "signal", ...; null for a plain Matrix room. */
+  network: string | null;
+  is_group: boolean;
+  direct: boolean;
+  unread: number;
+  notifications: number;
+  /** Last activity, ms. */
+  ts: number;
+  last: ChatLast | null;
+  avatar: string | null;
+}
+
+export interface ChatRoomsResponse {
+  rooms: ChatRoom[];
+  invites: unknown[];
+}
+
+export interface ChatMessage {
+  event_id: string;
+  sender: string;
+  sender_name: string | null;
+  own: boolean;
+  ts: number;
+  /** null: could not be read (not decrypted). */
+  body: string | null;
+  /** Matrix HTML (formatted_body) or null; shown sanitized, else `body`. */
+  formatted?: string | null;
+  /** "message", "utd:<reason>" or "other". */
+  kind: string;
+  msgtype: string | null;
+}
+
+export interface ChatTimeline {
+  messages: ChatMessage[];
+  utd: number;
+  prev_available: boolean;
+}
+
+export interface BridgeLoginFlow {
+  id: string;
+  name: string;
+  description: string;
+}
+
+export interface BridgeLogin {
+  id: string;
+  name: string;
+  state: string;
+}
+
+export interface BridgeInputField {
+  type: string;
+  id: string;
+  name: string;
+  description?: string;
+  pattern?: string;
+}
+
+/** A step of a mautrix bridgev2 login (provisioning API), as the bridge sent it. */
+export type BridgeStep =
+  | {
+      type: "display_and_wait";
+      step_id?: string;
+      instructions?: string;
+      display_and_wait: { type: "qr" | "code" | "emoji" | "nothing"; data?: string; image_url?: string };
+    }
+  | { type: "user_input"; step_id?: string; instructions?: string; user_input: { fields: BridgeInputField[] } }
+  | { type: "cookies"; step_id?: string; instructions?: string }
+  | { type: "complete"; step_id?: string; instructions?: string }
+  | { type: "error"; errcode?: string; error?: string };
+
+export interface BridgeLoginFinished {
+  result: "complete" | "error" | "cancelled";
+  step: BridgeStep | null;
+  at?: number;
+}
+
+/** A login in progress (its last step), or how it ended. */
+export interface BridgeLoginStatus {
+  login_id: string;
+  step?: BridgeStep;
+  finished?: BridgeLoginFinished;
+}
+
+export interface ChatBridge {
+  id: string;
+  name: string;
+  network: string | null;
+  login_flows: BridgeLoginFlow[] | null;
+  logins: BridgeLogin[] | null;
+  active_login: { login_id: string; step: BridgeStep } | null;
+  /** The bridge could not be asked (not set up, down). */
+  error?: string;
+}
+
+export interface ChatBridgesResponse {
+  user_id: string;
+  bridges: ChatBridge[];
+}
+
+/** Chat events on the realtime WebSocket (`{type, data}` like the mail events). */
+export type ChatWsEvent =
+  | {
+      type: "ChatMessage";
+      data: {
+        room: string;
+        room_name: string | null;
+        sender: string;
+        sender_name?: string | null;
+        own?: boolean;
+        network?: string | null;
+        body: string;
+        formatted?: string | null;
+        event_id: string;
+        ts: number;
+      };
+    }
+  | { type: "ChatRoomUpdate"; data: { room: ChatRoom } }
+  | { type: "ChatBridgeLogin"; data: { bridge: string; login_id: string; step: BridgeStep } };

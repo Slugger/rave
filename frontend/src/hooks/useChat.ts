@@ -1,0 +1,237 @@
+"use client";
+
+import { keepPreviousData, useMutation, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
+import { apiDelete, apiGet, apiPost } from "@/lib/api";
+import { ApiRequestError } from "@/lib/apiErrors";
+import { sortRooms } from "@/lib/chat";
+import type {
+  BridgeLoginStatus,
+  BridgeStep,
+  ChatBridgesResponse,
+  ChatRoom,
+  ChatRoomsResponse,
+  ChatState,
+  ChatTimeline,
+  ChatWsEvent,
+} from "@/types/chat";
+
+export const CHAT_STATE_KEY = ["chat", "state"] as const;
+export const CHAT_ROOMS_KEY = ["chat", "rooms"] as const;
+export const CHAT_BRIDGES_KEY = ["chat", "bridges"] as const;
+export const chatTimelineKey = (room: string) => ["chat", "timeline", room] as const;
+export const bridgeLoginKey = (bridge: string) => ["chat", "bridge-login", bridge] as const;
+
+/** Messages asked for when a room opens, and how many more each "older" step adds. */
+export const TIMELINE_PAGE = 50;
+
+/**
+ * Whether this server has chat, and whether it is on for the user. A server
+ * built without chat answers 404 (and one with chat not set up `mode: null`):
+ * then nothing about chat is shown anywhere.
+ */
+export function useChatState() {
+  return useQuery({
+    queryKey: CHAT_STATE_KEY,
+    queryFn: async (): Promise<ChatState | null> => {
+      try {
+        return await apiGet<ChatState>("/chat/state");
+      } catch (e) {
+        if (e instanceof ApiRequestError && e.status === 404) return null;
+        throw e;
+      }
+    },
+    retry: false,
+    staleTime: 5 * 60_000,
+  });
+}
+
+/** Chat is set up on this server (it may still be off for the user). */
+export function useChatAvailable(): boolean {
+  const { data } = useChatState();
+  return !!data?.mode;
+}
+
+/** Chat is set up and on: the chat view is offered. */
+export function useChatConnected(): boolean {
+  const { data } = useChatState();
+  return !!data?.mode && data.connected;
+}
+
+export function useConnectChat() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: () => apiPost<{ user_id: string }>("/chat/connect/internal", {}),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ["chat"] }),
+  });
+}
+
+export function useDisconnectChat() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: () => apiDelete<unknown>("/chat/connect"),
+    onSuccess: () => {
+      qc.removeQueries({ queryKey: CHAT_ROOMS_KEY });
+      qc.removeQueries({ queryKey: ["chat", "timeline"] });
+      return qc.invalidateQueries({ queryKey: CHAT_STATE_KEY });
+    },
+  });
+}
+
+export function useChatRooms(enabled = true) {
+  return useQuery({
+    queryKey: CHAT_ROOMS_KEY,
+    queryFn: () => apiGet<ChatRoomsResponse>("/chat/rooms").then((r) => ({ ...r, rooms: sortRooms(r.rooms) })),
+    enabled,
+  });
+}
+
+/** The room's last `back` messages (more of them = further back). */
+export function useChatTimeline(room: string | null, back: number) {
+  return useQuery({
+    queryKey: [...chatTimelineKey(room ?? ""), back],
+    queryFn: () => apiGet<ChatTimeline>(`/chat/rooms/${encodeURIComponent(room ?? "")}/timeline?back=${back}`),
+    enabled: !!room,
+    placeholderData: keepPreviousData,
+  });
+}
+
+export function useSendChatMessage(room: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (body: string) =>
+      apiPost<{ status: string }>(`/chat/rooms/${encodeURIComponent(room)}/messages`, { body }),
+    onSuccess: () => qc.invalidateQueries({ queryKey: chatTimelineKey(room) }),
+  });
+}
+
+export function useMarkChatRead() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ room, eventId }: { room: string; eventId: string }) =>
+      apiPost<unknown>(`/chat/rooms/${encodeURIComponent(room)}/read`, { event_id: eventId }),
+    onMutate: ({ room }) => {
+      qc.setQueryData<ChatRoomsResponse>(CHAT_ROOMS_KEY, (old) =>
+        old ? { ...old, rooms: old.rooms.map((r) => (r.id === room ? { ...r, unread: 0, notifications: 0 } : r)) } : old,
+      );
+    },
+  });
+}
+
+export function useChatBridges(enabled = true) {
+  return useQuery({
+    queryKey: CHAT_BRIDGES_KEY,
+    queryFn: () => apiGet<ChatBridgesResponse>("/chat/bridges"),
+    enabled,
+  });
+}
+
+/**
+ * The answer to a start or an input: the step itself (carrying `login_id`,
+ * as the bridge sends it) or `{login_id, step}`.
+ */
+function toStatus(r: unknown, loginId?: string): BridgeLoginStatus {
+  const o = (r ?? {}) as Record<string, unknown>;
+  if (o.step || o.finished) return o as unknown as BridgeLoginStatus;
+  return { login_id: (o.login_id as string) ?? loginId ?? "", step: o as unknown as BridgeStep };
+}
+
+export function useStartBridgeLogin(bridge: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (flow: string) => apiPost<unknown>(`/chat/bridges/${encodeURIComponent(bridge)}/login`, { flow }),
+    onSuccess: (r) => qc.setQueryData(bridgeLoginKey(bridge), toStatus(r)),
+  });
+}
+
+export function useBridgeLoginInput(bridge: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ loginId, values }: { loginId: string; values: Record<string, string> }) =>
+      apiPost<unknown>(
+        `/chat/bridges/${encodeURIComponent(bridge)}/login/${encodeURIComponent(loginId)}/input`,
+        values,
+      ).then((r) => toStatus(r, loginId)),
+    onSuccess: (status) => qc.setQueryData(bridgeLoginKey(bridge), status),
+  });
+}
+
+export function cancelBridgeLogin(bridge: string, loginId: string) {
+  return apiDelete<unknown>(`/chat/bridges/${encodeURIComponent(bridge)}/login/${encodeURIComponent(loginId)}`);
+}
+
+export function useRemoveBridgeAccount(bridge: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (loginId: string) =>
+      apiDelete<unknown>(`/chat/bridges/${encodeURIComponent(bridge)}/logins/${encodeURIComponent(loginId)}`),
+    onSuccess: () => qc.invalidateQueries({ queryKey: CHAT_BRIDGES_KEY }),
+  });
+}
+
+/** A step (or the end) the user no longer waits on. */
+export function loginIsOver(s: BridgeLoginStatus | undefined): boolean {
+  return !!s && (!!s.finished || s.step?.type === "complete" || s.step?.type === "error");
+}
+
+/**
+ * The login in progress with a bridge, while `active`: the WebSocket puts
+ * each new step here (ChatBridgeLogin); polling every 2 s is the fallback
+ * for a page without live updates.
+ */
+export function useBridgeLoginStatus(bridge: string, active: boolean) {
+  return useQuery({
+    queryKey: bridgeLoginKey(bridge),
+    queryFn: () => apiGet<BridgeLoginStatus>(`/chat/bridges/${encodeURIComponent(bridge)}/login`),
+    enabled: active,
+    retry: false,
+    refetchOnWindowFocus: false,
+    refetchInterval: (q) => (active && !loginIsOver(q.state.data) ? 2000 : false),
+  });
+}
+
+function upsertRoom(qc: QueryClient, room: ChatRoom) {
+  qc.setQueryData<ChatRoomsResponse>(CHAT_ROOMS_KEY, (old) => {
+    if (!old) return old;
+    const rest = old.rooms.filter((r) => r.id !== room.id);
+    return { ...old, rooms: sortRooms([room, ...rest]) };
+  });
+}
+
+/** Whether a realtime event is a chat one (handled by applyChatEvent). */
+export function isChatEvent(e: { type: string }): e is ChatWsEvent {
+  return e.type === "ChatMessage" || e.type === "ChatRoomUpdate" || e.type === "ChatBridgeLogin";
+}
+
+/** Apply a chat event from the WebSocket to the caches. */
+export function applyChatEvent(qc: QueryClient, e: ChatWsEvent): void {
+  switch (e.type) {
+    case "ChatRoomUpdate":
+      if (e.data?.room?.id) upsertRoom(qc, e.data.room);
+      break;
+    case "ChatMessage": {
+      const d = e.data;
+      qc.invalidateQueries({ queryKey: chatTimelineKey(d.room) });
+      const rooms = qc.getQueryData<ChatRoomsResponse>(CHAT_ROOMS_KEY);
+      const known = rooms?.rooms.find((r) => r.id === d.room);
+      if (known) {
+        upsertRoom(qc, {
+          ...known,
+          ts: Math.max(known.ts, d.ts),
+          last: { sender: d.sender, sender_name: d.sender_name ?? null, body: d.body, formatted: d.formatted ?? null, own: !!d.own },
+        });
+      } else {
+        qc.invalidateQueries({ queryKey: CHAT_ROOMS_KEY });
+      }
+      break;
+    }
+    case "ChatBridgeLogin": {
+      const d = e.data;
+      qc.setQueryData<BridgeLoginStatus>(bridgeLoginKey(d.bridge), { login_id: d.login_id, step: d.step });
+      if (d.step?.type === "complete") {
+        qc.invalidateQueries({ queryKey: CHAT_BRIDGES_KEY });
+        qc.invalidateQueries({ queryKey: CHAT_ROOMS_KEY });
+      }
+      break;
+    }
+  }
+}

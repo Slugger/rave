@@ -107,7 +107,8 @@
     "mail": "E-post",
     "search": "Sök",
     "settings": "Inställningar",
-    "tasks": "Uppgifter"
+    "tasks": "Uppgifter",
+    "chat": "Chatt"
   },
   "swipe": {
     "actions": {
@@ -892,7 +893,8 @@
       "calendar": "Kalender",
       "server": "Server",
       "admin": "Administration",
-      "help": "Hjälp"
+      "help": "Hjälp",
+      "chat": "Chatt"
     },
     "tabs": {
       "appearance": "Utseende",
@@ -913,7 +915,8 @@
       "status": "Status",
       "users": "Användare",
       "tags": "Taggar",
-      "about": "Om Rave"
+      "about": "Om Rave",
+      "chat": "Chatt"
     },
     "panel": {
       "title": "Inställningar",
@@ -1367,6 +1370,16 @@
         "label": "Externa bilder",
         "description": "Bilder via proxyn, bara från kända avsändare eller aldrig",
         "keywords": "bilder, integritet, spårning, proxy, externt innehåll, tillåtlista"
+      },
+      "chat": {
+        "label": "Chatt",
+        "description": "Slå på eller av chatt: WhatsApp, Signal och Matrix i Rave",
+        "keywords": "chatt, chat, matrix, meddelanden, whatsapp, signal"
+      },
+      "chatNetworks": {
+        "label": "Chattnätverk",
+        "description": "Anslut WhatsApp, Signal och andra konton",
+        "keywords": "whatsapp, signal, telegram, sms, brygga, konto, qr, parkoppling"
       }
     },
     "mailbox": {
@@ -1865,6 +1878,60 @@
       "licenseDescription": "MIT-licensen på GitHub",
       "privacy": "Integritetspolicy",
       "privacyDescription": "För Android-appen och push-reläet"
+    },
+    "chat": {
+      "title": "Chatt",
+      "description": "Dina chattar från WhatsApp, Signal och Matrix bredvid din e-post.",
+      "turnOnLabel": "Chatt är avstängd",
+      "onAs": "Chatt är på som {userId}",
+      "storedHere": "Meddelanden från de nätverk du ansluter lagras på den här servern, så att Rave kan visa dem i webbläsaren och appen. Den som driver servern kan läsa dem, på samma sätt som din e-post här.",
+      "turnOn": "Slå på chatt",
+      "turnOff": "Stäng av chatt",
+      "turnedOn": "Chatt är på",
+      "turnedOff": "Chatt är avstängd",
+      "turnOnFailed": "Kunde inte slå på chatt: {error}",
+      "turnOffFailed": "Kunde inte stänga av chatt: {error}",
+      "confirmTurnOff": "Stänga av chatt? Rave loggar ut från chatten och dina chattar visas inte längre här.",
+      "networksTitle": "Nätverk",
+      "networksDescription": "Anslut dina konton i andra chattnätverk; deras chattar visas sedan i Chatt.",
+      "loadingNetworks": "Läser in nätverk…",
+      "loadFailed": "Kunde inte läsa in nätverken",
+      "addAccount": "Lägg till konto",
+      "addAccountNamed": "Lägg till {network}-konto",
+      "continueLogin": "Fortsätt inloggningen",
+      "bridgeError": "{network} går inte att nå just nu",
+      "whatsappWarning": "WhatsApp tillåter officiellt inte klienter från tredje part. Avstängningar är ovanliga, men WhatsApp kan spärra ett konto som använder en.",
+      "noAccounts": "Inget konto anslutet",
+      "remove": "Ta bort",
+      "removeNamed": "Ta bort {name}",
+      "confirmRemove": "Ta bort {name} från {network}? Dess chattar uppdateras inte längre i Rave.",
+      "removed": "Kontot borttaget",
+      "removeFailed": "Kunde inte ta bort kontot: {error}",
+      "stateConnected": "Ansluten",
+      "stateConnecting": "Ansluter…",
+      "stateSignedOut": "Utloggad, lägg till kontot igen",
+      "stateProblem": "Anslutningsproblem",
+      "dialogTitle": "Lägg till {network}-konto",
+      "dialogDescription": "Länka Rave till {network} på din telefon, som när du länkar en dator.",
+      "chooseMethod": "Hur vill du logga in?",
+      "noMethods": "Det här nätverket erbjuder inget inloggningssätt som Rave kan använda",
+      "startFailed": "Kunde inte starta inloggningen: {error}",
+      "scanQr": "Skanna koden med {network} på din telefon",
+      "enterCode": "Ange koden i {network} på din telefon",
+      "matchEmoji": "Kontrollera att {network} på telefonen visar samma emojier",
+      "waiting": "Väntar på din telefon…",
+      "phoneNumber": "Telefonnummer",
+      "phoneNumberHint": "Med landsnummer, t.ex. +46",
+      "invalidValue": "Kontrollera det du skrev",
+      "continue": "Fortsätt",
+      "cookiesUnsupported": "Det här inloggningssättet stöds inte i Rave än. Använd ett annat sätt.",
+      "otherMethod": "Använd ett annat sätt",
+      "unknownStep": "Rave kan inte visa det här inloggningssteget",
+      "success": "{network} är anslutet. Dina chattar dyker upp i Chatt inom kort.",
+      "failed": "Inloggningen misslyckades: {error}",
+      "failedUnknown": "Inloggningen misslyckades",
+      "cancelled": "Inloggningen avbröts",
+      "tryAgain": "Försök igen"
     }
   },
   "mailList": {
@@ -3325,5 +3392,29 @@
       "remove": "Ta bort dem från Rave (de finns kvar på servern)",
       "removeHint": "Inget tas bort på servern i något av fallen."
     }
+  },
+  "chat": {
+    "title": "Chatt",
+    "filters": "Filter",
+    "people": "Personer",
+    "groups": "Grupper",
+    "filterPlaceholder": "Filtrera på namn",
+    "noRooms": "Inga chattar än",
+    "noMatches": "Inga chattar matchar",
+    "loadFailed": "Kunde inte läsa in chatten",
+    "unreadable": "Meddelandet kunde inte dekrypteras",
+    "unsupported": "Den här sortens meddelande visas inte i Rave än",
+    "ownPreview": "Du: {text}",
+    "senderPreview": "{name}: {text}",
+    "back": "Chattar",
+    "selectRoom": "Välj en chatt",
+    "loadOlder": "Läs in äldre meddelanden",
+    "loadingOlder": "Läser in äldre meddelanden…",
+    "beginning": "Början av konversationen",
+    "composerPlaceholder": "Skriv ett meddelande",
+    "send": "Skicka",
+    "sendFailed": "Kunde inte skicka: {error}",
+    "sending": "Skickar…",
+    "notSent": "Inte skickat"
   }
 }

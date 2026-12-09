@@ -122,10 +122,12 @@ export interface UiState {
   theme: ThemeMode;
   searchQuery: string;
   searchActive: boolean;
-  viewMode: "mail" | "contacts" | "settings" | "calendar" | "tasks";
+  viewMode: "mail" | "contacts" | "settings" | "calendar" | "tasks" | "chat";
   /** Tasks view: the open list (null: the default one) and task (mirrored in the URL). */
   taskListId: number | null;
   taskId: string | null;
+  /** Chat view: the open room. */
+  chatRoomId: string | null;
   /** The "Make task" dialog for this message (null: closed). */
   makeTaskFor: MakeTaskTarget | null;
   /** Active tab of the settings view (mirrored in the URL); "" is the list of
@@ -187,10 +189,11 @@ export interface UiState {
   setSearchActive: (active: boolean) => void;
   setMobileSearchOpen: (open: boolean) => void;
   clearSearch: () => void;
-  setViewMode: (mode: "mail" | "contacts" | "settings" | "calendar" | "tasks") => void;
+  setViewMode: (mode: "mail" | "contacts" | "settings" | "calendar" | "tasks" | "chat") => void;
   setSettingsTab: (tab: string) => void;
   /** Open a list (and a task in it) in the Tasks view. */
   setTaskSelection: (listId: number | null, taskId: string | null) => void;
+  setChatRoom: (roomId: string | null) => void;
   setMakeTaskFor: (target: MakeTaskTarget | null) => void;
   toggleBulkSelect: (uid: MessageSelectionKey) => void;
   selectAllMessages: (uids: MessageSelectionKey[]) => void;
@@ -342,6 +345,8 @@ export const useUiStore: UseBoundStore<StoreApi<UiState>> = create<UiState>((set
   taskId: null,
   makeTaskFor: null,
   setTaskSelection: (listId, taskId) => set({ taskListId: listId, taskId }),
+  chatRoomId: null,
+  setChatRoom: (roomId) => set({ chatRoomId: roomId }),
   setMakeTaskFor: (target) => set({ makeTaskFor: target }),
   toggleBulkSelect: (uid) =>
     set((state) => {

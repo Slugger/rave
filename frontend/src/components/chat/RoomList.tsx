@@ -1,0 +1,168 @@
+"use client";
+
+import { useMemo, useState } from "react";
+import { Loader2, Search } from "lucide-react";
+import { avatarColor, avatarInitial } from "@/lib/avatar";
+import { filterRooms, networkName, roomNetworks, roomTitle, type ChatFilter } from "@/lib/chat";
+import { formatListDate } from "@/lib/i18n/format";
+import { useTranslations } from "@/lib/i18n";
+import { cn } from "@/lib/utils";
+import { UnreadBadge } from "@/components/mail/UnreadBadge";
+import type { ChatRoom } from "@/types/chat";
+
+export function NetworkBadge({ network, className }: { network: string | null; className?: string }) {
+  return (
+    <span
+      data-testid="network-badge"
+      className={cn("shrink-0 rounded bg-muted px-1 py-px text-[10px] font-medium leading-tight text-muted-foreground", className)}
+    >
+      {networkName(network)}
+    </span>
+  );
+}
+
+export function RoomAvatar({ room, className }: { room: ChatRoom; className?: string }) {
+  const title = roomTitle(room);
+  return (
+    <span
+      aria-hidden
+      className={cn("flex size-9 shrink-0 items-center justify-center rounded-full text-sm font-semibold text-white", className)}
+      style={{ background: avatarColor(room.id) }}
+    >
+      {avatarInitial(title, room.id)}
+    </span>
+  );
+}
+
+function FilterButton({ active, onClick, children }: { active: boolean; onClick: () => void; children: React.ReactNode }) {
+  return (
+    <button
+      type="button"
+      aria-pressed={active}
+      onClick={onClick}
+      className={cn(
+        "rounded-full px-2.5 py-1 text-xs font-medium transition-colors",
+        active ? "bg-primary text-primary-foreground" : "bg-muted text-muted-foreground hover:bg-accent hover:text-foreground",
+      )}
+    >
+      {children}
+    </button>
+  );
+}
+
+function RoomRow({ room, active, onOpen }: { room: ChatRoom; active: boolean; onOpen: () => void }) {
+  const t = useTranslations("chat");
+  const last = room.last;
+  const unread = Math.max(room.unread, room.notifications);
+  const preview = last
+    ? last.body === null
+      ? t("unreadable")
+      : last.own
+        ? t("ownPreview", { text: last.body })
+        : room.is_group
+          ? t("senderPreview", { name: last.sender_name || last.sender, text: last.body })
+          : last.body
+    : "";
+  return (
+    <li>
+      <button
+        type="button"
+        onClick={onOpen}
+        aria-current={active ? "true" : undefined}
+        data-testid="chat-room-row"
+        className={cn(
+          "flex w-full items-center gap-3 px-3 py-2.5 text-left transition-colors hover:bg-accent/60",
+          active && "bg-accent",
+        )}
+      >
+        <RoomAvatar room={room} />
+        <div className="min-w-0 flex-1">
+          <div className="flex items-center gap-1.5">
+            <span className={cn("min-w-0 truncate text-sm", unread > 0 ? "font-semibold" : "font-medium")}>{roomTitle(room)}</span>
+            <NetworkBadge network={room.network} />
+            <span className="ml-auto shrink-0 text-xs text-muted-foreground">{room.ts ? formatListDate(new Date(room.ts)) : ""}</span>
+          </div>
+          <div className="flex items-center gap-2">
+            <span className={cn("min-w-0 flex-1 truncate text-xs", unread > 0 ? "text-foreground" : "text-muted-foreground")}>{preview}</span>
+            {unread > 0 && <UnreadBadge count={unread} className="shrink-0" />}
+          </div>
+        </div>
+      </button>
+    </li>
+  );
+}
+
+/**
+ * The chats: fixed filters (People, Groups, then one per network the chats
+ * come from; one at a time, a second click shows all again), a name filter,
+ * and the rooms, newest first.
+ */
+export function RoomList({
+  rooms,
+  loading,
+  error,
+  activeId,
+  onOpen,
+}: {
+  rooms: ChatRoom[];
+  loading: boolean;
+  error: boolean;
+  activeId: string | null;
+  onOpen: (id: string) => void;
+}) {
+  const t = useTranslations("chat");
+  const [filter, setFilter] = useState<ChatFilter | null>(null);
+  const [query, setQuery] = useState("");
+  const networks = useMemo(() => roomNetworks(rooms), [rooms]);
+  const shown = useMemo(() => filterRooms(rooms, filter, query), [rooms, filter, query]);
+  const toggle = (f: ChatFilter) => setFilter((cur) => (cur === f ? null : f));
+
+  return (
+    <div className="flex min-h-0 flex-1 flex-col">
+      <div className="space-y-2 border-b border-border p-3">
+        <h1 className="text-lg font-semibold">{t("title")}</h1>
+        <div role="group" aria-label={t("filters")} className="flex flex-wrap gap-1.5">
+          <FilterButton active={filter === "people"} onClick={() => toggle("people")}>
+            {t("people")}
+          </FilterButton>
+          <FilterButton active={filter === "groups"} onClick={() => toggle("groups")}>
+            {t("groups")}
+          </FilterButton>
+          {networks.map((n) => (
+            <FilterButton key={n} active={filter === `net:${n}`} onClick={() => toggle(`net:${n}`)}>
+              {networkName(n)}
+            </FilterButton>
+          ))}
+        </div>
+        <div className="relative">
+          <Search className="pointer-events-none absolute left-2.5 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" aria-hidden />
+          <input
+            type="search"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            placeholder={t("filterPlaceholder")}
+            aria-label={t("filterPlaceholder")}
+            className="w-full rounded-md border border-border bg-background py-1.5 pl-8 pr-3 text-sm focus:outline-none focus:ring-2 focus:ring-primary/50"
+          />
+        </div>
+      </div>
+      <div className="min-h-0 flex-1 overflow-y-auto">
+        {loading ? (
+          <div className="flex justify-center p-6">
+            <Loader2 className="size-5 animate-spin text-muted-foreground" />
+          </div>
+        ) : error ? (
+          <p className="p-6 text-center text-sm text-destructive">{t("loadFailed")}</p>
+        ) : shown.length === 0 ? (
+          <p className="p-6 text-center text-sm text-muted-foreground">{rooms.length === 0 ? t("noRooms") : t("noMatches")}</p>
+        ) : (
+          <ul className="divide-y divide-border" data-testid="chat-room-list" data-network-filter={filter ?? ""}>
+            {shown.map((r) => (
+              <RoomRow key={r.id} room={r} active={r.id === activeId} onOpen={() => onOpen(r.id)} />
+            ))}
+          </ul>
+        )}
+      </div>
+    </div>
+  );
+}

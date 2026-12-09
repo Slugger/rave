@@ -23,6 +23,7 @@ import {
   Tags,
   Users,
   X,
+  MessageCircle,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { useTranslations } from "@/lib/i18n";
@@ -48,6 +49,7 @@ export const TAB_ICONS: Record<SettingsTabId, ComponentType<{ className?: string
   filters: Filter,
   vacation: Plane,
   calendars: CalendarDays,
+  chat: MessageCircle,
   signin: CircleUser,
   security: Shield,
   agents: Bot,

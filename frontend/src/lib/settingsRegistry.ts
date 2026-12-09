@@ -26,6 +26,7 @@ export type SettingsTabId =
   | "filters"
   | "vacation"
   | "calendars"
+  | "chat"
   | "signin"
   | "security"
   | "agents"
@@ -39,9 +40,10 @@ export type SettingsTabId =
  * "admin" also needs the signed-in account to be an administrator.
  */
 /** "browser": not in the Android app (it has settings of its own there). */
-export type SettingsRequirement = "pgp" | "password_change" | "fetch_accounts" | "identity_smtp" | "admin" | "browser" | "mcp";
+/** "chat": chat is set up on this server (GET /api/chat/state). */
+export type SettingsRequirement = "pgp" | "password_change" | "fetch_accounts" | "identity_smtp" | "admin" | "browser" | "mcp" | "chat";
 
-export type SettingsGroupId = "myAccount" | "general" | "mail" | "calendar" | "server" | "admin" | "help";
+export type SettingsGroupId = "myAccount" | "general" | "mail" | "calendar" | "chat" | "server" | "admin" | "help";
 
 export interface SettingsTab {
   id: SettingsTabId;
@@ -90,6 +92,11 @@ const GROUPS: { id: SettingsGroupId; tabs: TabDef[] }[] = [
   {
     id: "calendar",
     tabs: [{ id: "calendars" }],
+  },
+  {
+    // Only where the server has chat (Matrix and its bridges).
+    id: "chat",
+    tabs: [{ id: "chat", requires: "chat" }],
   },
   {
     // About the install, not about you.
@@ -236,6 +243,9 @@ export const SETTINGS_INDEX: IndexDef[] = [
   // Calendar
   { tab: "calendars", id: "setting-week-start", key: "weekStart" },
   { tab: "calendars", id: "setting-week-numbers", key: "weekNumbers" },
+  // Chat
+  { tab: "chat", id: "setting-chat", key: "chat", requires: "chat" },
+  { tab: "chat", id: "setting-chat-networks", key: "chatNetworks", requires: "chat" },
   // Security and status
   { tab: "signin", id: "setting-accounts", key: "accounts" },
   { tab: "signin", id: "setting-sign-out", key: "signOut" },

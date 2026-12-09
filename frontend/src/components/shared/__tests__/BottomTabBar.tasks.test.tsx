@@ -9,6 +9,8 @@ vi.mock("@/hooks/useDisplayPreferences", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/hooks/useDisplayPreferences")>()),
   useDisplayPreferences: () => ({ data: prefs }),
 }));
+const chat = vi.hoisted(() => ({ connected: false }));
+vi.mock("@/hooks/useChat", () => ({ useChatConnected: () => chat.connected }));
 vi.mock("@/hooks/useMobileNav", () => ({ useMobileNav: () => ({ navigateTo: vi.fn() }) }));
 
 describe("bottom tabs on a phone", () => {
@@ -24,5 +26,16 @@ describe("bottom tabs on a phone", () => {
     prefs.mobile_nav_tabs = null;
     renderWithIntl(<BottomTabBar />);
     expect(screen.queryByRole("button", { name: "Tasks" })).toBeNull();
+  });
+
+  it("has Chat right after Mail once chat is on, which opens the chat view", () => {
+    prefs.mobile_nav_tabs = '["calendar"]';
+    chat.connected = true;
+    act(() => useUiStore.setState({ viewMode: "mail" }));
+    renderWithIntl(<BottomTabBar />);
+    expect(screen.getAllByRole("button").map((b) => b.getAttribute("aria-label"))).toEqual(["Mail", "Chat", "Calendar"]);
+    fireEvent.click(screen.getByRole("button", { name: "Chat" }));
+    expect(useUiStore.getState().viewMode).toBe("chat");
+    chat.connected = false;
   });
 });

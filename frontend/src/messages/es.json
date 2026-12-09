@@ -107,7 +107,8 @@
     "mail": "Correo",
     "search": "Buscar",
     "settings": "Configuración",
-    "tasks": "Tareas"
+    "tasks": "Tareas",
+    "chat": "Chat"
   },
   "swipe": {
     "actions": {
@@ -892,7 +893,8 @@
       "calendar": "Calendario",
       "server": "Servidor",
       "admin": "Administración",
-      "help": "Ayuda"
+      "help": "Ayuda",
+      "chat": "Chat"
     },
     "tabs": {
       "appearance": "Apariencia",
@@ -913,7 +915,8 @@
       "status": "Estado",
       "users": "Usuarios",
       "tags": "Etiquetas",
-      "about": "Acerca de Rave"
+      "about": "Acerca de Rave",
+      "chat": "Chat"
     },
     "panel": {
       "title": "Configuración",
@@ -1367,6 +1370,16 @@
         "label": "Imágenes remotas",
         "description": "Imágenes por el proxy, solo de remitentes conocidos o nunca",
         "keywords": "imágenes, privacidad, rastreo, proxy, contenido remoto, remitentes permitidos"
+      },
+      "chat": {
+        "label": "Chat",
+        "description": "Activar o desactivar el chat: WhatsApp, Signal y Matrix en Rave",
+        "keywords": "chat, matrix, mensajes, mensajería, whatsapp, signal"
+      },
+      "chatNetworks": {
+        "label": "Redes de chat",
+        "description": "Conectar WhatsApp, Signal y otras cuentas",
+        "keywords": "whatsapp, signal, telegram, sms, puente, cuenta, qr, vinculación"
       }
     },
     "mailbox": {
@@ -1865,6 +1878,60 @@
       "licenseDescription": "La licencia MIT en GitHub",
       "privacy": "Política de privacidad",
       "privacyDescription": "Para la aplicación de Android y el relé push"
+    },
+    "chat": {
+      "title": "Chat",
+      "description": "Tus chats de WhatsApp, Signal y Matrix junto a tu correo.",
+      "turnOnLabel": "El chat está desactivado",
+      "onAs": "El chat está activado como {userId}",
+      "storedHere": "Los mensajes de las redes que conectes se guardan en este servidor para que Rave pueda mostrarlos en el navegador y en la app. Quien administra este servidor puede leerlos, igual que tu correo aquí.",
+      "turnOn": "Activar el chat",
+      "turnOff": "Desactivar el chat",
+      "turnedOn": "El chat está activado",
+      "turnedOff": "El chat está desactivado",
+      "turnOnFailed": "No se pudo activar el chat: {error}",
+      "turnOffFailed": "No se pudo desactivar el chat: {error}",
+      "confirmTurnOff": "¿Desactivar el chat? Rave cierra la sesión del chat y tus chats dejan de aparecer aquí.",
+      "networksTitle": "Redes",
+      "networksDescription": "Conecta tus cuentas de otras redes de chat; sus chats aparecerán en Chat.",
+      "loadingNetworks": "Cargando redes…",
+      "loadFailed": "No se pudieron cargar las redes",
+      "addAccount": "Añadir cuenta",
+      "addAccountNamed": "Añadir cuenta de {network}",
+      "continueLogin": "Continuar el inicio de sesión",
+      "bridgeError": "{network} no está disponible ahora mismo",
+      "whatsappWarning": "WhatsApp no permite oficialmente clientes de terceros. Los bloqueos son raros, pero WhatsApp podría bloquear una cuenta que use uno.",
+      "noAccounts": "Ninguna cuenta conectada",
+      "remove": "Quitar",
+      "removeNamed": "Quitar {name}",
+      "confirmRemove": "¿Quitar {name} de {network}? Sus chats dejarán de actualizarse en Rave.",
+      "removed": "Cuenta quitada",
+      "removeFailed": "No se pudo quitar la cuenta: {error}",
+      "stateConnected": "Conectada",
+      "stateConnecting": "Conectando…",
+      "stateSignedOut": "Sesión cerrada, vuelve a añadir la cuenta",
+      "stateProblem": "Problema de conexión",
+      "dialogTitle": "Añadir cuenta de {network}",
+      "dialogDescription": "Vincula Rave con {network} en tu teléfono, como vincularías un ordenador.",
+      "chooseMethod": "¿Cómo quieres iniciar sesión?",
+      "noMethods": "Esta red no ofrece ningún método de inicio de sesión que Rave pueda usar",
+      "startFailed": "No se pudo iniciar el inicio de sesión: {error}",
+      "scanQr": "Escanea este código con {network} en tu teléfono",
+      "enterCode": "Introduce este código en {network} en tu teléfono",
+      "matchEmoji": "Comprueba que {network} en tu teléfono muestra los mismos emojis",
+      "waiting": "Esperando a tu teléfono…",
+      "phoneNumber": "Número de teléfono",
+      "phoneNumberHint": "Con el prefijo del país, p. ej. +34",
+      "invalidValue": "Revisa lo que has escrito",
+      "continue": "Continuar",
+      "cookiesUnsupported": "Rave aún no admite este método de inicio de sesión. Usa otro método.",
+      "otherMethod": "Usar otro método",
+      "unknownStep": "Rave no puede mostrar este paso del inicio de sesión",
+      "success": "{network} está conectado. Tus chats aparecerán en breve en Chat.",
+      "failed": "Error al iniciar sesión: {error}",
+      "failedUnknown": "Error al iniciar sesión",
+      "cancelled": "Se canceló el inicio de sesión",
+      "tryAgain": "Reintentar"
     }
   },
   "mailList": {
@@ -3325,5 +3392,29 @@
       "remove": "Quitarlas de Rave (siguen en el servidor)",
       "removeHint": "En ningún caso se borra nada del servidor."
     }
+  },
+  "chat": {
+    "title": "Chat",
+    "filters": "Filtros",
+    "people": "Personas",
+    "groups": "Grupos",
+    "filterPlaceholder": "Filtrar por nombre",
+    "noRooms": "Aún no hay chats",
+    "noMatches": "Ningún chat coincide",
+    "loadFailed": "No se pudo cargar el chat",
+    "unreadable": "No se pudo descifrar este mensaje",
+    "unsupported": "Rave aún no muestra este tipo de mensaje",
+    "ownPreview": "Tú: {text}",
+    "senderPreview": "{name}: {text}",
+    "back": "Chats",
+    "selectRoom": "Elige un chat",
+    "loadOlder": "Cargar mensajes anteriores",
+    "loadingOlder": "Cargando mensajes anteriores…",
+    "beginning": "Inicio de la conversación",
+    "composerPlaceholder": "Escribe un mensaje",
+    "send": "Enviar",
+    "sendFailed": "No se pudo enviar: {error}",
+    "sending": "Enviando…",
+    "notSent": "No enviado"
   }
 }

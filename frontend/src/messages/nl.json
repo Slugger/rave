@@ -107,7 +107,8 @@
     "mail": "E-mail",
     "search": "Zoeken",
     "settings": "Instellingen",
-    "tasks": "Taken"
+    "tasks": "Taken",
+    "chat": "Chat"
   },
   "swipe": {
     "actions": {
@@ -892,7 +893,8 @@
       "calendar": "Agenda",
       "server": "Server",
       "admin": "Beheer",
-      "help": "Help"
+      "help": "Help",
+      "chat": "Chat"
     },
     "tabs": {
       "appearance": "Weergave",
@@ -913,7 +915,8 @@
       "status": "Status",
       "users": "Gebruikers",
       "tags": "Labels",
-      "about": "Over Rave"
+      "about": "Over Rave",
+      "chat": "Chat"
     },
     "panel": {
       "title": "Instellingen",
@@ -1367,6 +1370,16 @@
         "label": "Externe afbeeldingen",
         "description": "Afbeeldingen via de proxy, alleen van bekende afzenders of nooit",
         "keywords": "afbeeldingen, privacy, tracking, proxy, externe inhoud, toegestane afzenders"
+      },
+      "chat": {
+        "label": "Chat",
+        "description": "Chat aan- of uitzetten: WhatsApp, Signal en Matrix in Rave",
+        "keywords": "chat, matrix, berichten, whatsapp, signal"
+      },
+      "chatNetworks": {
+        "label": "Chatnetwerken",
+        "description": "WhatsApp, Signal en andere accounts koppelen",
+        "keywords": "whatsapp, signal, telegram, sms, bridge, account, qr, koppelen"
       }
     },
     "mailbox": {
@@ -1865,6 +1878,60 @@
       "licenseDescription": "De MIT-licentie op GitHub",
       "privacy": "Privacybeleid",
       "privacyDescription": "Voor de Android-app en de push-relay"
+    },
+    "chat": {
+      "title": "Chat",
+      "description": "Je chats uit WhatsApp, Signal en Matrix naast je e-mail.",
+      "turnOnLabel": "Chat staat uit",
+      "onAs": "Chat staat aan als {userId}",
+      "storedHere": "Berichten uit de netwerken die je koppelt, worden op deze server opgeslagen, zodat Rave ze in de browser en de app kan tonen. Wie deze server beheert, kan ze lezen, net als je e-mail hier.",
+      "turnOn": "Chat aanzetten",
+      "turnOff": "Chat uitzetten",
+      "turnedOn": "Chat staat aan",
+      "turnedOff": "Chat staat uit",
+      "turnOnFailed": "Kon chat niet aanzetten: {error}",
+      "turnOffFailed": "Kon chat niet uitzetten: {error}",
+      "confirmTurnOff": "Chat uitzetten? Rave meldt zich af bij chat; je chats verschijnen hier niet meer.",
+      "networksTitle": "Netwerken",
+      "networksDescription": "Koppel je accounts op andere chatnetwerken; hun chats verschijnen dan in Chat.",
+      "loadingNetworks": "Netwerken laden…",
+      "loadFailed": "Kon de netwerken niet laden",
+      "addAccount": "Account toevoegen",
+      "addAccountNamed": "{network}-account toevoegen",
+      "continueLogin": "Aanmelden voortzetten",
+      "bridgeError": "{network} is nu niet bereikbaar",
+      "whatsappWarning": "WhatsApp staat officieel geen apps van derden toe. Blokkades zijn zeldzaam, maar WhatsApp kan een account blokkeren dat er een gebruikt.",
+      "noAccounts": "Geen account gekoppeld",
+      "remove": "Verwijderen",
+      "removeNamed": "{name} verwijderen",
+      "confirmRemove": "{name} verwijderen uit {network}? De chats worden in Rave niet meer bijgewerkt.",
+      "removed": "Account verwijderd",
+      "removeFailed": "Kon het account niet verwijderen: {error}",
+      "stateConnected": "Verbonden",
+      "stateConnecting": "Verbinden…",
+      "stateSignedOut": "Afgemeld, voeg het account opnieuw toe",
+      "stateProblem": "Verbindingsprobleem",
+      "dialogTitle": "{network}-account toevoegen",
+      "dialogDescription": "Koppel Rave aan {network} op je telefoon, zoals je een computer koppelt.",
+      "chooseMethod": "Hoe wil je aanmelden?",
+      "noMethods": "Dit netwerk biedt geen aanmeldmethode die Rave kan gebruiken",
+      "startFailed": "Kon het aanmelden niet starten: {error}",
+      "scanQr": "Scan deze code met {network} op je telefoon",
+      "enterCode": "Voer deze code in bij {network} op je telefoon",
+      "matchEmoji": "Controleer of {network} op je telefoon dezelfde emoji toont",
+      "waiting": "Wachten op je telefoon…",
+      "phoneNumber": "Telefoonnummer",
+      "phoneNumberHint": "Met landcode, bijv. +31",
+      "invalidValue": "Controleer wat je hebt ingevuld",
+      "continue": "Doorgaan",
+      "cookiesUnsupported": "Deze aanmeldmethode wordt nog niet ondersteund in Rave. Gebruik een andere methode.",
+      "otherMethod": "Andere methode gebruiken",
+      "unknownStep": "Rave kan deze aanmeldstap niet tonen",
+      "success": "{network} is gekoppeld. Je chats verschijnen zo in Chat.",
+      "failed": "Aanmelden mislukt: {error}",
+      "failedUnknown": "Aanmelden mislukt",
+      "cancelled": "Het aanmelden is geannuleerd",
+      "tryAgain": "Opnieuw proberen"
     }
   },
   "mailList": {
@@ -3325,5 +3392,29 @@
       "remove": "Uit Rave verwijderen (ze blijven op de server)",
       "removeHint": "In geen van beide gevallen wordt er iets op de server verwijderd."
     }
+  },
+  "chat": {
+    "title": "Chat",
+    "filters": "Filters",
+    "people": "Personen",
+    "groups": "Groepen",
+    "filterPlaceholder": "Filteren op naam",
+    "noRooms": "Nog geen chats",
+    "noMatches": "Geen chats gevonden",
+    "loadFailed": "Kon de chat niet laden",
+    "unreadable": "Dit bericht kon niet worden ontsleuteld",
+    "unsupported": "Dit soort bericht toont Rave nog niet",
+    "ownPreview": "Jij: {text}",
+    "senderPreview": "{name}: {text}",
+    "back": "Chats",
+    "selectRoom": "Kies een chat",
+    "loadOlder": "Oudere berichten laden",
+    "loadingOlder": "Oudere berichten laden…",
+    "beginning": "Begin van het gesprek",
+    "composerPlaceholder": "Schrijf een bericht",
+    "send": "Versturen",
+    "sendFailed": "Versturen mislukt: {error}",
+    "sending": "Versturen…",
+    "notSent": "Niet verstuurd"
   }
 }

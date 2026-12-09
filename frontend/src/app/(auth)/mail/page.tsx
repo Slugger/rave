@@ -18,6 +18,7 @@ import { MessageList } from "@/components/mail/MessageList";
 import { ReadingPane } from "@/components/mail/ReadingPane";
 import {
   CalendarPanel,
+  ChatPanel,
   CommandPalette,
   ContactsPanel,
   SettingsPanel,
@@ -80,6 +81,12 @@ export default function MailPage() {
     viewContent = (
       <div className="flex h-full min-h-0 w-full overflow-hidden">
         <TasksPanel />
+      </div>
+    );
+  } else if (viewMode === "chat") {
+    viewContent = (
+      <div className="flex h-full min-h-0 w-full overflow-hidden">
+        <ChatPanel />
       </div>
     );
   } else if (viewMode === "settings") {
