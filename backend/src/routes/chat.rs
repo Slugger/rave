@@ -350,7 +350,10 @@ pub async fn bridges(Extension(session): Extension<SessionState>) -> Result<Resp
                     json!({
                         "id": b.id,
                         "name": b.name,
-                        "network": w["network"],
+                        // The bridge's id (`whatsapp`, `signal`): a string, as in /rooms;
+                        // whoami's `network` is an object (name, icon, id), kept as `network_info`.
+                        "network": w["network"]["network_id"].as_str().unwrap_or(&b.id),
+                        "network_info": w["network"],
                         "login_flows": flows,
                         "logins": w["logins"],
                         "active_login": active,

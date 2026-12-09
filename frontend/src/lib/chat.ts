@@ -24,8 +24,15 @@ const NETWORK_NAMES: Record<string, string> = {
   googlechat: "Google Chat",
 };
 
-export function networkName(network: string | null | undefined): string {
-  const key = (network || "matrix").toLowerCase();
+export function networkName(network: unknown): string {
+  // A string id; tolerate an object from an older server ({network_id, displayname}).
+  const raw =
+    typeof network === "string"
+      ? network
+      : network && typeof network === "object"
+        ? String((network as { network_id?: unknown }).network_id ?? (network as { displayname?: unknown }).displayname ?? "")
+        : "";
+  const key = (raw || "matrix").toLowerCase();
   return NETWORK_NAMES[key] ?? key.charAt(0).toUpperCase() + key.slice(1);
 }
 
