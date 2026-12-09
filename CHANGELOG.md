@@ -6,6 +6,16 @@ version may change configuration or behaviour. Details of each change are in
 
 ## [Unreleased]
 
+## [0.10.4] – 2026-12-09
+
+### Upgrading
+
+- Nothing to do: no migrations and no changed settings.
+- **The all-in-one image `ghcr.io/henrikekblad/rave-aio` is published from this release on**
+  (for [Unraid](docs/unraid.md) and [TrueNAS SCALE](docs/truenas.md)). 0.10.3 was meant to be
+  the first, but its build stopped at a test that could not look into the mail folder from the
+  CI runner's user; the image itself was fine.
+
 ### Added
 
 - **Expandable conversations in the message list** (conversation view): a conversation's count
@@ -28,7 +38,12 @@ version may change configuration or behaviour. Details of each change are in
 - **Opening a message of the conversation in another folder** (a reply in Sent, from the thread
   view) shows its row in the list again: the list loads the pages up to it when it is older than
   the first page, and in conversation view it scrolls to and highlights the conversation's row
-  (an older message of a conversation has no row of its own).
+  (an older message of a conversation has no row of its own). A message opened again after a
+  visit to another folder is scrolled to again as well.
+
+If Rave is useful to you, the best help is telling someone who might need it, or opening an issue
+when something doesn't work for you. Bug reports from setups other than mine are what make it
+better.
 
 ## [0.10.3] – 2026-12-09
 
