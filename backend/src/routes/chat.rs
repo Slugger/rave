@@ -200,6 +200,8 @@ pub struct TimelineQuery {
 const MAX_BACK: usize = 2000;
 /// Events per back-pagination request.
 const PAGE_EVENTS: u16 = 50;
+/// Longest wait for the timeline to show what a pagination brought.
+const SETTLE: std::time::Duration = std::time::Duration::from_millis(500);
 /// Back-pagination requests per timeline call at most (a room of
 /// reactions and state events does not keep it busy).
 const MAX_PAGES: usize = 20;
@@ -229,15 +231,29 @@ pub async fn timeline(
     // A pagination can come back with nothing new (the SDK first shows what
     // it held back, or the server sent only state): go on until there are
     // enough messages, the start or the page limit.
+    let listed_count = |items: &matrix_sdk_ui::eyeball_im::Vector<std::sync::Arc<matrix_sdk_ui::timeline::TimelineItem>>| {
+        items.iter().filter(|i| i.as_event().is_some_and(|e| listed(e.content()))).count()
+    };
     for _ in 0..MAX_PAGES {
         if hit_start {
             break;
         }
-        let have = t.items().await.iter().filter(|i| i.as_event().is_some_and(|e| listed(e.content()))).count();
-        if have >= want {
+        let before = t.items().await;
+        if listed_count(&before) >= want {
             break;
         }
         hit_start = t.paginate_backwards(PAGE_EVENTS).await.map_err(|e| AppError::InternalError(e.to_string()))?;
+        // The timeline takes the new events in a moment after the
+        // pagination returns: wait for them (briefly), or the next round
+        // would count too few and page further than asked.
+        let settle = std::time::Instant::now() + SETTLE;
+        while t.items().await.len() == before.len() && std::time::Instant::now() < settle {
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+    }
+    if hit_start {
+        // The last page, too.
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
     }
     let (mut messages, mut utd) = (Vec::new(), 0);
     let other = |kind: &'static str| Shown { kind, ..Default::default() };
