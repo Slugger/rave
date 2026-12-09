@@ -1,10 +1,13 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import { useQueryClient } from "@tanstack/react-query";
 import { MessageCircle, Plus } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import {
+  chatIsOn,
+  CHAT_STATE_KEY,
   useChatBridges,
   useChatState,
   useConnectChat,
@@ -16,6 +19,7 @@ import { networkName, type ChatLayoutPref } from "@/lib/chat";
 import { useTranslations } from "@/lib/i18n";
 import type { BridgeLogin, ChatBridge } from "@/types/chat";
 import { BridgeLoginDialog, WhatsAppWarning } from "./BridgeLoginDialog";
+import { announceChatConnect, MatrixAccountSection } from "./MatrixAccount";
 import { SegmentedControl, SettingsLoading, SettingsPage, SettingsRow, SettingsSection } from "./SettingsUi";
 import { useSavePrefs } from "./useSavePrefs";
 
@@ -150,6 +154,11 @@ export function ChatSettings() {
   const { data: state } = useChatState();
   const connect = useConnectChat();
   const disconnect = useDisconnectChat();
+  const qc = useQueryClient();
+  // Back from a Matrix homeserver's sign-in page.
+  useEffect(() => {
+    if (announceChatConnect()) void qc.invalidateQueries({ queryKey: CHAT_STATE_KEY });
+  }, [qc]);
 
   if (!state?.mode) return null;
 
@@ -168,24 +177,27 @@ export function ChatSettings() {
 
   return (
     <SettingsPage title={t("title")} description={t("description")}>
-      <SettingsSection id="setting-chat">
-        <SettingsRow
-          label={state.connected ? t("onAs", { userId: state.user_id ?? "" }) : t("turnOnLabel")}
-          description={t("storedHere")}
-        >
-          {state.connected ? (
-            <Button variant="outline" size="sm" onClick={turnOff} disabled={disconnect.isPending}>
-              {t("turnOff")}
-            </Button>
-          ) : (
-            <Button size="sm" onClick={turnOn} disabled={connect.isPending}>
-              {t("turnOn")}
-            </Button>
-          )}
-        </SettingsRow>
-      </SettingsSection>
-      {state.connected && <LayoutSetting />}
+      {state.mode === "internal" && (
+        <SettingsSection id="setting-chat">
+          <SettingsRow
+            label={state.connected ? t("onAs", { userId: state.user_id ?? "" }) : t("turnOnLabel")}
+            description={t("storedHere")}
+          >
+            {state.connected ? (
+              <Button variant="outline" size="sm" onClick={turnOff} disabled={disconnect.isPending}>
+                {t("turnOff")}
+              </Button>
+            ) : (
+              <Button size="sm" onClick={turnOn} disabled={connect.isPending}>
+                {t("turnOn")}
+              </Button>
+            )}
+          </SettingsRow>
+        </SettingsSection>
+      )}
       {state.connected && state.bridges_available && <Networks />}
+      {state.external_available !== false && <MatrixAccountSection account={state.external ?? null} />}
+      {chatIsOn(state) && <LayoutSetting />}
     </SettingsPage>
   );
 }

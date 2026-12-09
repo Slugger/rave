@@ -2,11 +2,12 @@
 
 import { useEffect } from "react";
 import { MessageCircle } from "lucide-react";
-import { useChatRooms, useChatState } from "@/hooks/useChat";
+import { chatIsOn, useChatRooms, useChatState } from "@/hooks/useChat";
 import { useIsMobile } from "@/hooks/useIsMobile";
 import { useTranslations } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
 import { useUiStore } from "@/stores/useUiStore";
+import { Invites } from "./Invites";
 import { RoomList } from "./RoomList";
 import { RoomView } from "./RoomView";
 
@@ -21,7 +22,7 @@ export function ChatPanel() {
   const setRoom = useUiStore((s) => s.setChatRoom);
   const setViewMode = useUiStore((s) => s.setViewMode);
   const state = useChatState();
-  const connected = !!state.data?.mode && state.data.connected;
+  const connected = chatIsOn(state.data);
   // A #/chat link on a server without chat, or with chat turned off: mail instead.
   const unavailable = !state.isPending && !connected;
   useEffect(() => {
@@ -40,6 +41,7 @@ export function ChatPanel() {
     <div className="flex h-full min-w-0 flex-1" data-testid="chat-panel">
       {showList && (
         <div className={cn("flex min-h-0 flex-col border-r border-border", isMobile ? "w-full" : "w-[320px] shrink-0")}>
+          <Invites invites={data?.invite_list ?? []} />
           <RoomList rooms={rooms} loading={isLoading} error={isError} activeId={roomId} onOpen={setRoom} />
         </div>
       )}

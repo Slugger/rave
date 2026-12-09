@@ -211,8 +211,13 @@ export function RoomView({ room, onBack }: { room: ChatRoom; onBack?: () => void
         )}
         <RoomAvatar room={room} className="size-8" />
         <h2 className="min-w-0 truncate text-sm font-semibold">{roomTitle(room)}</h2>
-        <NetworkBadge network={room.network} />
+        <NetworkBadge network={room.network} server={room.homeserver} />
       </div>
+      {room.account === "external" && (timeline.data?.utd ?? 0) > 0 && (
+        <p className="border-b border-border bg-muted/40 px-3 py-1.5 text-xs text-muted-foreground" data-testid="chat-utd-hint">
+          {t("utdHint")}
+        </p>
+      )}
 
       <div
         ref={scroller}
