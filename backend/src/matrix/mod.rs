@@ -65,6 +65,9 @@ const ACCOUNT_FILE: &str = "matrix-account.bin";
 /// How often invites are looked over for bridge portals to join, besides
 /// when one arrives.
 const INVITE_SWEEP: Duration = Duration::from_secs(10);
+/// How often rooms still shown as invites are checked against the rooms the
+/// homeserver says the user has joined (first after this long, too).
+const STALE_INVITE_SWEEP: Duration = Duration::from_secs(60);
 /// Joining a portal is tried this often before it is left as an invite.
 const MAX_JOIN_ATTEMPTS: u8 = 3;
 /// Starting a stored client at boot is retried this often.
@@ -614,6 +617,20 @@ impl MatrixManager {
             }));
         }
 
+        // A room the user joined elsewhere (another client, or an invite not
+        // from a bridge) can stay an invite here: sliding sync does not
+        // always send the join (seen with Continuwuity), also not after a
+        // restart. Invites the homeserver lists as joined are marked joined.
+        {
+            let (client, user) = (client.clone(), user.to_string());
+            tasks.push(tokio::spawn(async move {
+                loop {
+                    tokio::time::sleep(STALE_INVITE_SWEEP).await;
+                    settle_joined_invites(&client, &user).await;
+                }
+            }));
+        }
+
         // Spike measurements: first sync (polled; the state may change before
         // a subscriber sees it).
         {
@@ -793,6 +810,34 @@ async fn join_bridge_invites(client: &Client, bridges: &BridgeLogins, user: &str
             Err(e) => tracing::warn!(user = %short(user), bridge = %bridge.id, error = %e, "Matrix: could not join a bridge portal"),
         }
     }
+}
+
+/// Mark the rooms that are invites here but joined at the homeserver as
+/// joined. Joining a room one is in changes nothing on the server; the SDK
+/// then records the room as joined.
+async fn settle_joined_invites(client: &Client, user: &str) {
+    let invited = client.invited_rooms();
+    if invited.is_empty() {
+        return;
+    }
+    let joined = match client.send(matrix_sdk::ruma::api::client::membership::joined_rooms::v3::Request::new()).await {
+        Ok(r) => r.joined_rooms.into_iter().collect::<HashSet<_>>(),
+        Err(e) => {
+            tracing::debug!(user = %short(user), error = %e, "Matrix: joined rooms");
+            return;
+        }
+    };
+    for room in stale_invites(invited.iter().map(|r| r.room_id()), &joined) {
+        match client.join_room_by_id(room).await {
+            Ok(_) => tracing::info!(user = %short(user), "Matrix: an invite joined elsewhere is now a joined room"),
+            Err(e) => tracing::warn!(user = %short(user), error = %e, "Matrix: could not settle a room joined elsewhere"),
+        }
+    }
+}
+
+/// The invited rooms that the homeserver lists as joined.
+fn stale_invites<'a>(invited: impl Iterator<Item = &'a RoomId>, joined: &HashSet<OwnedRoomId>) -> Vec<&'a RoomId> {
+    invited.filter(|r| joined.contains(*r)).collect()
 }
 
 #[derive(serde::Serialize, serde::Deserialize)]
