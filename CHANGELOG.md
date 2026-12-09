@@ -27,6 +27,9 @@ version may change configuration or behaviour. Details of each change are in
 
 ### Fixed
 
+- **Cleanup at the source works off a large archive in hours:** it moves at most 2,000 messages a
+  run and ran once a day, so a big Gmail archive took weeks. After a run that stopped at 2,000,
+  the next one now follows an hour later, until the old mail is gone; then once a day again.
 - **Mail dated in the future**: spam (or mail from a sender with a wrong clock) whose Date lies
   more than a day after it arrived no longer sorts to the top of the message list and stays
   there. It is listed, and shown, at the time it arrived on the server; the date it claims is
