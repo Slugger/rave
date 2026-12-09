@@ -1941,7 +1941,27 @@
       "layoutDescription": "Bobler viser dine egne beskeder til højre, som på en telefon; kompakt viser alle beskeder til venstre under afsenderens navn, som i Slack. Automatisk bruger bobler til WhatsApp, Signal, SMS og Telegram og kompakt til Slack og Matrix.",
       "layoutAuto": "Automatisk (pr. netværk)",
       "layoutBubbles": "Bobler",
-      "layoutCompact": "Kompakt"
+      "layoutCompact": "Kompakt",
+      "unofficialWarning": "{network} tillader ikke apps fra tredjepart. Konti, der bruger en, bliver sjældent spærret, men det kan ske.",
+      "dialogDescriptionAccount": "Log ind på din {network}-konto, så dens chats vises i Chat.",
+      "gmessagesQr": "QR-kode",
+      "gmessagesQrDescription": "Kun hvis Google Beskeder på telefonen har en QR-kodescanner under Enhedsparring (ikke når den er parret med en Google-konto)",
+      "optional": "(valgfrit)",
+      "waitingNetwork": "Venter på {network}…",
+      "cookiesIntro": "{network} logger ind på sit websted. Log ind der i en browser på en computer, og kopiér derefter login'et fra browserens udviklerværktøjer:",
+      "cookiesStepOpen": "Åbn login-siden i et privat vindue, og log ind:",
+      "cookiesStepDevtools": "Åbn udviklerværktøjerne (F12, eller ⌥⌘I på Mac), vælg Netværk, og genindlæs siden.",
+      "cookiesStepCopy": "Højreklik på en forespørgsel til {host}, og vælg Kopiér → Kopiér som cURL. I Chrome og Edge skal du først slå \"Allow to generate HAR with sensitive data\" til i udviklerværktøjernes indstillinger, ellers udelades cookies; Firefox tager dem med.",
+      "cookiesStepPaste": "Indsæt den nedenfor, og luk derefter det private vindue uden at logge ud (at logge ud afslutter også denne session).",
+      "cookiesHintGmessages": "Brug den Google-konto, som Google Beskeder på telefonen er parret med. Åbn messages.google.com/web efter login, og kopiér en forespørgsel til {host}. Bekræft derefter på telefonen.",
+      "cookiesHintSlack": "Åbn dit workspace i browseren (ikke appen), skriv api i netværksfilteret, og kopiér en forespørgsel til …slack.com/api/: den indeholder token. Det er lettere at logge ind med din e-mailadresse.",
+      "cookiesHintMeta": "Åbn dine chats én gang efter login, og kopiér derefter en forespørgsel til {host}.",
+      "cookiesHintSession": "Kopiér en forespørgsel til {host}, der blev lavet, efter du loggede ind.",
+      "cookiesPasteLabel": "Kopieret forespørgsel (cURL, headers eller cookies)",
+      "cookiesFoundLabel": "Værdier, login'et skal bruge",
+      "cookiesMissing": "Ikke i det, du indsatte; indtast dem selv:",
+      "cookiesIncomplete": "Nogle værdier mangler stadig",
+      "cookiesSecurity": "Disse værdier logger ind som dig. De sendes til {network}-broen på denne server, som gemmer dem for at holde forbindelsen; den, der driver serveren, kan bruge dem."
     }
   },
   "mailList": {

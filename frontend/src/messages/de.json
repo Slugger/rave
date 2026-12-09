@@ -1941,7 +1941,27 @@
       "layoutDescription": "Blasen zeigen deine eigenen Nachrichten rechts, wie auf dem Handy; kompakt zeigt alle Nachrichten links unter dem Namen des Absenders, wie in Slack. Automatisch nutzt Blasen für WhatsApp, Signal, SMS und Telegram und kompakt für Slack und Matrix.",
       "layoutAuto": "Automatisch (je Netzwerk)",
       "layoutBubbles": "Blasen",
-      "layoutCompact": "Kompakt"
+      "layoutCompact": "Kompakt",
+      "unofficialWarning": "{network} erlaubt keine Apps von Drittanbietern. Konten, die eine nutzen, werden selten gesperrt, aber es kann passieren.",
+      "dialogDescriptionAccount": "Melde dich bei deinem {network}-Konto an, damit seine Chats im Chat erscheinen.",
+      "gmessagesQr": "QR-Code",
+      "gmessagesQrDescription": "Nur wenn Google Messages auf deinem Telefon unter Gerätekopplung einen QR-Code-Scanner anbietet (nicht, wenn es mit einem Google-Konto gekoppelt ist)",
+      "optional": "(optional)",
+      "waitingNetwork": "Warte auf {network}…",
+      "cookiesIntro": "{network} meldet dich auf seiner Website an. Melde dich dort in einem Browser auf einem Computer an und kopiere dann die Anmeldung aus den Entwicklertools des Browsers:",
+      "cookiesStepOpen": "Öffne die Anmeldeseite in einem privaten Fenster und melde dich an:",
+      "cookiesStepDevtools": "Öffne die Entwicklertools (F12, auf dem Mac ⌥⌘I), wähle Netzwerk und lade die Seite neu.",
+      "cookiesStepCopy": "Klicke mit der rechten Maustaste auf eine Anfrage an {host} und wähle Kopieren → Als cURL kopieren. In Chrome und Edge musst du zuerst \"Allow to generate HAR with sensitive data\" in den Einstellungen der Entwicklertools einschalten, sonst fehlen die Cookies; Firefox nimmt sie mit.",
+      "cookiesStepPaste": "Füge sie unten ein und schließe dann das private Fenster, ohne dich abzumelden (eine Abmeldung beendet auch diese Sitzung).",
+      "cookiesHintGmessages": "Verwende das Google-Konto, mit dem Google Messages auf deinem Telefon gekoppelt ist. Öffne nach der Anmeldung messages.google.com/web und kopiere eine Anfrage an {host}. Bestätige dann auf dem Telefon.",
+      "cookiesHintSlack": "Öffne deinen Workspace im Browser (nicht in der App), tippe api in den Netzwerkfilter und kopiere eine Anfrage an …slack.com/api/: Sie enthält das Token. Die Anmeldung mit deiner E-Mail-Adresse ist einfacher.",
+      "cookiesHintMeta": "Öffne nach der Anmeldung einmal deine Chats und kopiere dann eine Anfrage an {host}.",
+      "cookiesHintSession": "Kopiere eine Anfrage an {host}, die nach deiner Anmeldung gestellt wurde.",
+      "cookiesPasteLabel": "Kopierte Anfrage (cURL, Anfrage-Header oder Cookies)",
+      "cookiesFoundLabel": "Werte, die die Anmeldung braucht",
+      "cookiesMissing": "Nicht im Eingefügten; gib sie selbst ein:",
+      "cookiesIncomplete": "Es fehlen noch Werte",
+      "cookiesSecurity": "Diese Werte melden dich an. Sie gehen an die {network}-Bridge auf diesem Server, die sie behält, um verbunden zu bleiben; wer diesen Server betreibt, könnte sie nutzen."
     }
   },
   "mailList": {

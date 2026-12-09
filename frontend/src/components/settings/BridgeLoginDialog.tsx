@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { Dialog } from "radix-ui";
 import QRCode from "react-qr-code";
-import { AlertTriangle, CheckCircle2, Loader2, X } from "lucide-react";
+import { AlertTriangle, Check, CheckCircle2, Circle, ExternalLink, Loader2, X } from "lucide-react";
 import { useQueryClient } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -16,10 +16,13 @@ import {
   useBridgeLoginStatus,
   useStartBridgeLogin,
 } from "@/hooks/useChat";
+import { fieldLabel, fieldsFromPaste, fieldValueOk } from "@/lib/bridgeCookies";
 import { networkName } from "@/lib/chat";
 import { useTranslations } from "@/lib/i18n";
-import type { BridgeInputField, BridgeStep, ChatBridge } from "@/types/chat";
-import { fieldLabelClass } from "./SettingsUi";
+import type { BridgeCookiesParams, BridgeInputAttachment, BridgeInputField, BridgeStep, ChatBridge } from "@/types/chat";
+import { NetworkIcon } from "@/components/chat/NetworkIcon";
+import { COOKIE_HINTS, cookiesHost, cookiesUrl, fieldDefault, loginFlows, PHONE_NETWORKS, UNOFFICIAL_NETWORKS } from "./bridgeNetworks";
+import { fieldLabelClass, inputClass } from "./SettingsUi";
 
 export function WhatsAppWarning() {
   const t = useTranslations("settings.chat");
@@ -31,7 +34,20 @@ export function WhatsAppWarning() {
   );
 }
 
-function fieldMatches(field: BridgeInputField, value: string): boolean {
+/** The warning for networks that forbid third-party clients, if any. */
+export function NetworkWarning({ network }: { network: string }) {
+  const t = useTranslations("settings.chat");
+  if (network === "whatsapp") return <WhatsAppWarning />;
+  if (!UNOFFICIAL_NETWORKS.has(network)) return null;
+  return (
+    <p role="note" className="flex gap-2 rounded-md bg-amber-500/10 px-3 py-2 text-xs text-amber-700 dark:text-amber-400">
+      <AlertTriangle className="mt-px size-3.5 shrink-0" aria-hidden />
+      {t("unofficialWarning", { network: networkName(network) })}
+    </p>
+  );
+}
+
+function fieldMatches(field: { pattern?: string }, value: string): boolean {
   if (!field.pattern) return true;
   try {
     return new RegExp(`^(?:${field.pattern})$`).test(value);
@@ -40,37 +56,100 @@ function fieldMatches(field: BridgeInputField, value: string): boolean {
   }
 }
 
-function InputStep({ fields, busy, onSubmit }: { fields: BridgeInputField[]; busy: boolean; onSubmit: (v: Record<string, string>) => void }) {
+const INPUT_TYPES: Record<string, string> = {
+  phone_number: "tel",
+  email: "email",
+  password: "password",
+  url: "url",
+};
+
+const AUTOCOMPLETE: Record<string, string> = {
+  phone_number: "tel",
+  email: "email",
+  username: "username",
+  password: "current-password",
+  "2fa_code": "one-time-code",
+};
+
+/** Images shown with an input step (a captcha, say): base64 images only. */
+function Attachments({ items }: { items: BridgeInputAttachment[] }) {
+  const images = items.filter((a) => a.content && /^image\/(png|jpeg|gif|webp)$/.test(a.info?.mimetype ?? ""));
+  if (images.length === 0) return null;
+  return (
+    <div className="flex flex-wrap justify-center gap-2">
+      {images.map((a, i) => (
+        // eslint-disable-next-line @next/next/no-img-element -- a data: URL from the bridge, not a page asset
+        <img key={i} alt={a.filename ?? ""} src={`data:${a.info?.mimetype};base64,${a.content}`} className="max-h-40 rounded border border-border" />
+      ))}
+    </div>
+  );
+}
+
+function InputStep({
+  fields,
+  network,
+  busy,
+  onSubmit,
+}: {
+  fields: BridgeInputField[];
+  network: string;
+  busy: boolean;
+  onSubmit: (v: Record<string, string>) => void;
+}) {
   const t = useTranslations("settings.chat");
-  const [values, setValues] = useState<Record<string, string>>({});
+  const [values, setValues] = useState<Record<string, string>>(() =>
+    Object.fromEntries(fields.map((f) => [f.id, f.default_value || fieldDefault(network, f.id) || (f.type === "select" ? (f.options?.[0] ?? "") : "")])),
+  );
   const [tried, setTried] = useState(false);
+  const invalid = (f: BridgeInputField, v: string) => (v ? !fieldMatches(f, v) : !f.optional);
   const submit = (e: FormEvent) => {
     e.preventDefault();
     setTried(true);
-    const clean = Object.fromEntries(fields.map((f) => [f.id, (values[f.id] ?? "").trim()]));
-    if (fields.some((f) => !clean[f.id] || !fieldMatches(f, clean[f.id]))) return;
+    // Passwords as typed; everything else trimmed.
+    const clean = Object.fromEntries(fields.map((f) => [f.id, f.type === "password" ? (values[f.id] ?? "") : (values[f.id] ?? "").trim()]));
+    if (fields.some((f) => invalid(f, clean[f.id]))) return;
     onSubmit(clean);
   };
   return (
     <form onSubmit={submit} className="space-y-3" data-testid="bridge-input-step">
       {fields.map((f, i) => {
         const value = values[f.id] ?? "";
-        const bad = tried && (!value.trim() || !fieldMatches(f, value.trim()));
+        const bad = tried && invalid(f, f.type === "password" ? value : value.trim());
+        const id = `bridge-field-${f.id}`;
+        const label = f.type === "phone_number" ? t("phoneNumber") : f.name || f.id;
         return (
           <div key={f.id}>
-            <label htmlFor={`bridge-field-${f.id}`} className={fieldLabelClass}>
-              {f.type === "phone_number" ? t("phoneNumber") : f.name}
+            <label htmlFor={id} className={fieldLabelClass}>
+              {label}
+              {f.optional && <span className="font-normal"> {t("optional")}</span>}
             </label>
-            <Input
-              id={`bridge-field-${f.id}`}
-              autoFocus={i === 0}
-              type={f.type === "phone_number" ? "tel" : f.type === "password" ? "password" : "text"}
-              inputMode={f.type === "phone_number" ? "tel" : undefined}
-              placeholder={f.type === "phone_number" ? "+46 70 123 45 67" : undefined}
-              value={value}
-              aria-invalid={bad || undefined}
-              onChange={(e) => setValues((v) => ({ ...v, [f.id]: e.target.value }))}
-            />
+            {f.type === "select" && f.options?.length ? (
+              <select
+                id={id}
+                className={inputClass}
+                value={value}
+                onChange={(e) => setValues((v) => ({ ...v, [f.id]: e.target.value }))}
+              >
+                {f.options.map((o) => (
+                  <option key={o} value={o}>
+                    {o}
+                  </option>
+                ))}
+              </select>
+            ) : (
+              <Input
+                id={id}
+                autoFocus={i === 0}
+                type={INPUT_TYPES[f.type] ?? "text"}
+                inputMode={f.type === "phone_number" ? "tel" : f.type === "2fa_code" ? "numeric" : undefined}
+                autoComplete={AUTOCOMPLETE[f.type] ?? "off"}
+                spellCheck={false}
+                placeholder={f.type === "phone_number" ? "+46 70 123 45 67" : undefined}
+                value={value}
+                aria-invalid={bad || undefined}
+                onChange={(e) => setValues((v) => ({ ...v, [f.id]: e.target.value }))}
+              />
+            )}
             {f.type === "phone_number" ? (
               <p className="mt-1 text-xs text-muted-foreground">{t("phoneNumberHint")}</p>
             ) : (
@@ -90,15 +169,150 @@ function InputStep({ fields, busy, onSubmit }: { fields: BridgeInputField[]; bus
   );
 }
 
+/**
+ * The cookie sign-in without a webview: the user signs in on the network's
+ * site in their own browser, copies a request from the developer tools and
+ * pastes it; the fields the bridge asks for are picked out here
+ * (lib/bridgeCookies). What cannot be found can be typed in.
+ */
+function CookiesStep({
+  params,
+  network,
+  busy,
+  onSubmit,
+  onOtherMethod,
+}: {
+  params: BridgeCookiesParams | undefined;
+  network: string;
+  busy: boolean;
+  onSubmit: (v: Record<string, string>) => void;
+  onOtherMethod: () => void;
+}) {
+  const t = useTranslations("settings.chat");
+  const name = networkName(network);
+  const fields = params?.fields ?? [];
+  const url = cookiesUrl(params);
+  const host = cookiesHost(params);
+  const hint = COOKIE_HINTS[network];
+  const [paste, setPaste] = useState("");
+  const [typed, setTyped] = useState<Record<string, string>>({});
+  const [tried, setTried] = useState(false);
+  const found = fieldsFromPaste(fields, paste);
+  const value = (id: string) => (typed[id] ?? "").trim() || found[id] || "";
+  const required = fields.filter((f) => f.required);
+  const ok = (f: (typeof fields)[number]) => !!value(f.id) && fieldValueOk(f, value(f.id));
+  // Inputs for what the paste lacks (required ones), once something is pasted.
+  const missing = paste.trim() ? required.filter((f) => !found[f.id] || !fieldValueOk(f, found[f.id])) : [];
+
+  const submit = (e: FormEvent) => {
+    e.preventDefault();
+    setTried(true);
+    if (required.some((f) => !ok(f))) return;
+    const out: Record<string, string> = {};
+    for (const f of fields) if (value(f.id)) out[f.id] = value(f.id);
+    onSubmit(out);
+  };
+
+  if (fields.length === 0) {
+    return (
+      <div className="space-y-3">
+        <p className="text-sm">{t("cookiesUnsupported")}</p>
+        <div className="flex justify-end">
+          <Button size="sm" variant="outline" onClick={onOtherMethod}>
+            {t("otherMethod")}
+          </Button>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <form onSubmit={submit} className="space-y-3" data-testid="bridge-cookies-step">
+      <p className="text-sm">{t("cookiesIntro", { network: name })}</p>
+      <ol className="list-decimal space-y-1.5 pl-5 text-xs text-muted-foreground">
+        <li>
+          {t("cookiesStepOpen")}{" "}
+          {url && (
+            <a href={url} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-0.5 text-primary underline">
+              {new URL(url).hostname}
+              <ExternalLink className="size-3" aria-hidden />
+            </a>
+          )}
+        </li>
+        <li>{t("cookiesStepDevtools")}</li>
+        <li>{t("cookiesStepCopy", { host })}</li>
+        <li>{t("cookiesStepPaste")}</li>
+      </ol>
+      {hint && <p className="text-xs text-muted-foreground">{t(hint, { host })}</p>}
+      <div>
+        <label htmlFor="bridge-cookies-paste" className={fieldLabelClass}>
+          {t("cookiesPasteLabel")}
+        </label>
+        <textarea
+          id="bridge-cookies-paste"
+          rows={4}
+          spellCheck={false}
+          autoComplete="off"
+          className={`${inputClass} font-mono text-xs`}
+          placeholder="curl 'https://…' -H 'cookie: …'"
+          value={paste}
+          onChange={(e) => setPaste(e.target.value)}
+        />
+      </div>
+      <ul className="flex flex-wrap gap-x-3 gap-y-1 text-xs" aria-label={t("cookiesFoundLabel")} data-testid="bridge-cookie-fields">
+        {required.map((f) => (
+          <li key={f.id} className={ok(f) ? "text-green-700 dark:text-green-500" : "text-muted-foreground"} data-found={ok(f) || undefined}>
+            {ok(f) ? <Check className="mr-0.5 inline size-3" aria-hidden /> : <Circle className="mr-0.5 inline size-2.5" aria-hidden />}
+            <span className="font-mono">{fieldLabel(f)}</span>
+          </li>
+        ))}
+      </ul>
+      {missing.length > 0 && (
+        <div className="space-y-2">
+          <p className="text-xs text-muted-foreground">{t("cookiesMissing")}</p>
+          {missing.map((f) => (
+            <div key={f.id}>
+              <label htmlFor={`bridge-cookie-${f.id}`} className={`${fieldLabelClass} font-mono`}>
+                {fieldLabel(f)}
+              </label>
+              <Input
+                id={`bridge-cookie-${f.id}`}
+                autoComplete="off"
+                spellCheck={false}
+                value={typed[f.id] ?? ""}
+                aria-invalid={(tried && !ok(f)) || undefined}
+                onChange={(e) => setTyped((v) => ({ ...v, [f.id]: e.target.value }))}
+              />
+            </div>
+          ))}
+        </div>
+      )}
+      {tried && required.some((f) => !ok(f)) && <p className="text-xs text-destructive">{t("cookiesIncomplete")}</p>}
+      <p className="text-xs text-muted-foreground">{t("cookiesSecurity", { network: name })}</p>
+      <div className="flex justify-between gap-2">
+        <Button type="button" size="sm" variant="outline" onClick={onOtherMethod}>
+          {t("otherMethod")}
+        </Button>
+        <Button type="submit" size="sm" disabled={busy}>
+          {busy && <Loader2 className="size-3.5 animate-spin" />}
+          {t("continue")}
+        </Button>
+      </div>
+    </form>
+  );
+}
+
 function StepView({
   step,
   network,
+  networkId,
   busy,
   onInput,
   onOtherMethod,
 }: {
   step: BridgeStep;
   network: string;
+  networkId: string;
   busy: boolean;
   onInput: (v: Record<string, string>) => void;
   onOtherMethod: () => void;
@@ -131,10 +345,10 @@ function StepView({
               <p className="text-4xl">{d.data}</p>
             </>
           )}
-          {step.instructions && <p className="text-xs text-muted-foreground">{step.instructions}</p>}
+          {step.instructions && <p className="whitespace-pre-line text-xs text-muted-foreground">{step.instructions}</p>}
           <p className="flex items-center justify-center gap-2 text-xs text-muted-foreground">
             <Loader2 className="size-3.5 animate-spin" />
-            {t("waiting")}
+            {PHONE_NETWORKS.has(networkId) ? t("waiting") : t("waitingNetwork", { network })}
           </p>
         </div>
       );
@@ -142,20 +356,21 @@ function StepView({
     case "user_input":
       return (
         <div className="space-y-3">
-          {step.instructions && <p className="text-sm text-muted-foreground">{step.instructions}</p>}
-          <InputStep key={step.step_id} fields={step.user_input?.fields ?? []} busy={busy} onSubmit={onInput} />
+          {step.instructions && <p className="whitespace-pre-line text-sm text-muted-foreground">{step.instructions}</p>}
+          <Attachments items={step.user_input?.attachments ?? []} />
+          <InputStep key={step.step_id} fields={step.user_input?.fields ?? []} network={networkId} busy={busy} onSubmit={onInput} />
         </div>
       );
     case "cookies":
       return (
-        <div className="space-y-3">
-          <p className="text-sm">{t("cookiesUnsupported")}</p>
-          <div className="flex justify-end">
-            <Button size="sm" variant="outline" onClick={onOtherMethod}>
-              {t("otherMethod")}
-            </Button>
-          </div>
-        </div>
+        <CookiesStep
+          key={step.step_id}
+          params={step.cookies}
+          network={networkId}
+          busy={busy}
+          onSubmit={onInput}
+          onOtherMethod={onOtherMethod}
+        />
       );
     default:
       return <p className="text-sm text-muted-foreground">{t("unknownStep")}</p>;
@@ -172,7 +387,8 @@ export function BridgeLoginDialog({ bridge, onClose }: { bridge: ChatBridge; onC
   const t = useTranslations("settings.chat");
   const tc = useTranslations("common");
   const qc = useQueryClient();
-  const network = networkName(bridge.network ?? bridge.id);
+  const networkId = String(typeof bridge.network === "string" ? bridge.network : bridge.id).toLowerCase();
+  const network = networkName(networkId);
   // A sign-in already running (another tab, a reload) is picked up.
   const [active, setActive] = useState(!!bridge.active_login);
   const initialLogin = useRef(bridge.active_login);
@@ -185,7 +401,7 @@ export function BridgeLoginDialog({ bridge, onClose }: { bridge: ChatBridge; onC
   const status = useBridgeLoginStatus(bridge.id, active);
   const current = active ? status.data : undefined;
   const over = loginIsOver(current);
-  const flows = bridge.login_flows ?? [];
+  const flows = loginFlows(networkId, bridge.login_flows, (k) => t(k));
 
   const result: "complete" | "error" | "cancelled" | null = current?.finished
     ? current.finished.result
@@ -265,7 +481,14 @@ export function BridgeLoginDialog({ bridge, onClose }: { bridge: ChatBridge; onC
             {t("failed", { error: input.error.message })}
           </p>
         )}
-        <StepView step={current.step} network={network} busy={input.isPending} onInput={submitInput} onOtherMethod={restart} />
+        <StepView
+          step={current.step}
+          network={network}
+          networkId={networkId}
+          busy={input.isPending}
+          onInput={submitInput}
+          onOtherMethod={restart}
+        />
       </>
     );
   } else if (active || start.isPending) {
@@ -309,8 +532,13 @@ export function BridgeLoginDialog({ bridge, onClose }: { bridge: ChatBridge; onC
           data-testid="bridge-login-dialog"
           className="fixed left-1/2 top-1/2 z-50 max-h-[90vh] w-[calc(100%-2rem)] max-w-md -translate-x-1/2 -translate-y-1/2 overflow-y-auto rounded-xl border border-border bg-background p-6 shadow-2xl"
         >
-          <Dialog.Title className="mb-1 text-lg font-semibold">{t("dialogTitle", { network })}</Dialog.Title>
-          <Dialog.Description className="mb-4 text-sm text-muted-foreground">{t("dialogDescription", { network })}</Dialog.Description>
+          <Dialog.Title className="mb-1 flex items-center gap-2 text-lg font-semibold">
+            <NetworkIcon network={networkId} className="size-5" />
+            {t("dialogTitle", { network })}
+          </Dialog.Title>
+          <Dialog.Description className="mb-4 text-sm text-muted-foreground">
+            {PHONE_NETWORKS.has(networkId) ? t("dialogDescription", { network }) : t("dialogDescriptionAccount", { network })}
+          </Dialog.Description>
           <Dialog.Close asChild>
             <button
               type="button"
@@ -320,9 +548,9 @@ export function BridgeLoginDialog({ bridge, onClose }: { bridge: ChatBridge; onC
               <X className="size-4" />
             </button>
           </Dialog.Close>
-          {(bridge.network ?? bridge.id) === "whatsapp" && !result && (
+          {!result && (networkId === "whatsapp" || UNOFFICIAL_NETWORKS.has(networkId)) && (
             <div className="mb-4">
-              <WhatsAppWarning />
+              <NetworkWarning network={networkId} />
             </div>
           )}
           {body}

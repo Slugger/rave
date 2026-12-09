@@ -1,0 +1,81 @@
+/**
+ * What the Add account dialog knows about each network beyond what its
+ * bridge says: which sign-in methods to offer, warnings, and hints for the
+ * cookie sign-in. Keys are the bridges' network ids (`m.bridge` protocol).
+ */
+import type { BridgeCookiesParams, BridgeLoginFlow } from "@/types/chat";
+
+/** Networks you link like a computer to your phone (the rest: sign in to an account). */
+export const PHONE_NETWORKS = new Set(["whatsapp", "signal", "telegram", "gmessages"]);
+
+/** Networks that forbid third-party clients and have locked accounts for it (WhatsApp has its own text). */
+export const UNOFFICIAL_NETWORKS = new Set(["facebook", "instagram", "twitter", "linkedin"]);
+
+/** Methods not offered: Telegram's bot token (a bot, not you) and raw session import. */
+const HIDDEN_FLOWS: Record<string, string[]> = {
+  telegram: ["bot", "manual"],
+};
+
+/**
+ * Methods the bridge has but does not list. Google Messages lists only the
+ * Google account sign-in; QR pairing works too when the phone's Messages is
+ * not tied to a Google account. `name`/`description` are translation keys.
+ */
+const EXTRA_FLOWS: Record<string, { id: string; nameKey: "gmessagesQr"; descriptionKey: "gmessagesQrDescription" }[]> = {
+  gmessages: [{ id: "qr", nameKey: "gmessagesQr", descriptionKey: "gmessagesQrDescription" }],
+};
+
+/** The cookie-sign-in hint for a network, as a translation key, if it has one. */
+export const COOKIE_HINTS: Record<string, "cookiesHintGmessages" | "cookiesHintSlack" | "cookiesHintMeta" | "cookiesHintSession"> = {
+  gmessages: "cookiesHintGmessages",
+  slack: "cookiesHintSlack",
+  facebook: "cookiesHintMeta",
+  instagram: "cookiesHintMeta",
+  linkedin: "cookiesHintSession",
+  twitter: "cookiesHintSession",
+};
+
+/** Defaults for input fields the bridge leaves empty. */
+const FIELD_DEFAULTS: Record<string, Record<string, string>> = {
+  bluesky: { domain: "bsky.social" },
+};
+
+export function fieldDefault(network: string, fieldId: string): string | undefined {
+  return FIELD_DEFAULTS[network]?.[fieldId];
+}
+
+/** The sign-in methods to offer, with names to show. */
+export function loginFlows(
+  network: string,
+  flows: BridgeLoginFlow[] | null | undefined,
+  t: (key: "gmessagesQr" | "gmessagesQrDescription") => string,
+): BridgeLoginFlow[] {
+  const hidden = HIDDEN_FLOWS[network] ?? [];
+  const out = (flows ?? []).filter((f) => !hidden.includes(f.id));
+  for (const extra of EXTRA_FLOWS[network] ?? []) {
+    if (!out.some((f) => f.id === extra.id)) out.push({ id: extra.id, name: t(extra.nameKey), description: t(extra.descriptionKey) });
+  }
+  return out;
+}
+
+/** The sign-in page to open, if it is a plain https link. */
+export function cookiesUrl(params: BridgeCookiesParams | undefined): string | null {
+  try {
+    const u = new URL(params?.url ?? "");
+    return u.protocol === "https:" ? u.toString() : null;
+  } catch {
+    return null;
+  }
+}
+
+/** The site whose requests carry the cookies: the most specific cookie domain, else the sign-in page's. */
+export function cookiesHost(params: BridgeCookiesParams | undefined): string {
+  const domains = (params?.fields ?? [])
+    .flatMap((f) => f.sources ?? [])
+    .map((s) => (s.cookie_domain ?? "").replace(/^\./, ""))
+    .filter(Boolean)
+    .sort((a, b) => b.length - a.length);
+  if (domains[0]) return domains[0];
+  const url = cookiesUrl(params);
+  return url ? new URL(url).hostname.replace(/^(www|accounts)\./, "") : "";
+}

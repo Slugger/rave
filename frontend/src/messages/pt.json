@@ -1941,7 +1941,27 @@
       "layoutDescription": "Os balões mostram suas próprias mensagens à direita, como no celular; o layout compacto mostra todas as mensagens à esquerda sob o nome do remetente, como no Slack. Automático usa balões para WhatsApp, Signal, SMS e Telegram e compacto para Slack e Matrix.",
       "layoutAuto": "Automático (por rede)",
       "layoutBubbles": "Balões",
-      "layoutCompact": "Compacto"
+      "layoutCompact": "Compacto",
+      "unofficialWarning": "{network} não permite apps de terceiros. Contas que usam um raramente são bloqueadas, mas pode acontecer.",
+      "dialogDescriptionAccount": "Inicie sessão na sua conta {network} para que as conversas apareçam no Chat.",
+      "gmessagesQr": "Código QR",
+      "gmessagesQrDescription": "Apenas se o Google Mensagens no telefone oferecer um leitor de códigos QR em Emparelhamento de dispositivos (não quando estiver ligado a uma conta Google)",
+      "optional": "(opcional)",
+      "waitingNetwork": "A aguardar {network}…",
+      "cookiesIntro": "{network} inicia sessão no próprio site. Inicie sessão lá num navegador de um computador e depois copie a sessão a partir das ferramentas de programador do navegador:",
+      "cookiesStepOpen": "Abra a página de início de sessão numa janela privada e inicie sessão:",
+      "cookiesStepDevtools": "Abra as ferramentas de programador (F12, ou ⌥⌘I no Mac), escolha Rede e recarregue a página.",
+      "cookiesStepCopy": "Clique com o botão direito num pedido para {host} e escolha Copiar → Copiar como cURL. No Chrome e no Edge, ative primeiro \"Allow to generate HAR with sensitive data\" nas definições das ferramentas de programador, ou os cookies ficam de fora; o Firefox inclui-os.",
+      "cookiesStepPaste": "Cole-o abaixo e feche depois a janela privada sem terminar sessão (terminar sessão acabaria também com esta sessão).",
+      "cookiesHintGmessages": "Use a conta Google à qual o Google Mensagens no telefone está ligado. Depois de iniciar sessão, abra messages.google.com/web e copie um pedido para {host}. Depois confirme no telefone.",
+      "cookiesHintSlack": "Abra o seu espaço de trabalho no navegador (não na app), escreva api no filtro de Rede e copie um pedido para …slack.com/api/: contém o token. É mais fácil iniciar sessão com o seu endereço de email.",
+      "cookiesHintMeta": "Abra as suas conversas uma vez depois de iniciar sessão e copie depois um pedido para {host}.",
+      "cookiesHintSession": "Copie um pedido para {host} feito depois de iniciar sessão.",
+      "cookiesPasteLabel": "Pedido copiado (cURL, cabeçalhos ou cookies)",
+      "cookiesFoundLabel": "Valores de que o início de sessão precisa",
+      "cookiesMissing": "Não estão no que colou; introduza-os:",
+      "cookiesIncomplete": "Ainda faltam valores",
+      "cookiesSecurity": "Estes valores iniciam sessão como si. Vão para a ponte {network} deste servidor, que os guarda para se manter ligada; quem gere este servidor poderia usá-los."
     }
   },
   "mailList": {

@@ -1941,7 +1941,27 @@
       "layoutDescription": "Bubbels tonen je eigen berichten rechts, zoals op een telefoon; compact toont alle berichten links onder de naam van de afzender, zoals in Slack. Automatisch gebruikt bubbels voor WhatsApp, Signal, sms en Telegram en compact voor Slack en Matrix.",
       "layoutAuto": "Automatisch (per netwerk)",
       "layoutBubbles": "Bubbels",
-      "layoutCompact": "Compact"
+      "layoutCompact": "Compact",
+      "unofficialWarning": "{network} staat geen apps van derden toe. Accounts die er een gebruiken worden zelden geblokkeerd, maar het kan gebeuren.",
+      "dialogDescriptionAccount": "Meld je aan bij je {network}-account zodat de chats in Chat verschijnen.",
+      "gmessagesQr": "QR-code",
+      "gmessagesQrDescription": "Alleen als Google Berichten op je telefoon een QR-codescanner heeft onder Apparaat koppelen (niet als het aan een Google-account is gekoppeld)",
+      "optional": "(optioneel)",
+      "waitingNetwork": "Wachten op {network}…",
+      "cookiesIntro": "{network} meldt je aan op de eigen website. Meld je daar aan in een browser op een computer en kopieer daarna de aanmelding uit de ontwikkelaarstools van de browser:",
+      "cookiesStepOpen": "Open de aanmeldpagina in een privévenster en meld je aan:",
+      "cookiesStepDevtools": "Open de ontwikkelaarstools (F12, of ⌥⌘I op een Mac), kies Netwerk en laad de pagina opnieuw.",
+      "cookiesStepCopy": "Klik met rechts op een verzoek aan {host} en kies Kopiëren → Kopiëren als cURL. Zet in Chrome en Edge eerst \"Allow to generate HAR with sensitive data\" aan in de instellingen van de ontwikkelaarstools, anders ontbreken de cookies; Firefox neemt ze mee.",
+      "cookiesStepPaste": "Plak het hieronder en sluit daarna het privévenster zonder af te melden (afmelden beëindigt ook deze sessie).",
+      "cookiesHintGmessages": "Gebruik het Google-account waaraan Google Berichten op je telefoon is gekoppeld. Open na het aanmelden messages.google.com/web en kopieer een verzoek aan {host}. Bevestig daarna op je telefoon.",
+      "cookiesHintSlack": "Open je workspace in de browser (niet de app), typ api in het netwerkfilter en kopieer een verzoek aan …slack.com/api/: daarin staat het token. Aanmelden met je e-mailadres is eenvoudiger.",
+      "cookiesHintMeta": "Open na het aanmelden één keer je chats en kopieer dan een verzoek aan {host}.",
+      "cookiesHintSession": "Kopieer een verzoek aan {host} dat na je aanmelding is gedaan.",
+      "cookiesPasteLabel": "Gekopieerd verzoek (cURL, verzoekheaders of cookies)",
+      "cookiesFoundLabel": "Waarden die de aanmelding nodig heeft",
+      "cookiesMissing": "Niet in wat je plakte; vul ze zelf in:",
+      "cookiesIncomplete": "Er ontbreken nog waarden",
+      "cookiesSecurity": "Met deze waarden word je aangemeld als jezelf. Ze gaan naar de {network}-brug op deze server, die ze bewaart om verbonden te blijven; wie deze server beheert, zou ze kunnen gebruiken."
     }
   },
   "mailList": {

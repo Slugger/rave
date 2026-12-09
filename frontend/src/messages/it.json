@@ -1941,7 +1941,27 @@
       "layoutDescription": "Le bolle mostrano i tuoi messaggi a destra, come sul telefono; la disposizione compatta mostra tutti i messaggi a sinistra sotto il nome del mittente, come in Slack. Automatica usa le bolle per WhatsApp, Signal, SMS e Telegram e la disposizione compatta per Slack e Matrix.",
       "layoutAuto": "Automatica (per rete)",
       "layoutBubbles": "Bolle",
-      "layoutCompact": "Compatta"
+      "layoutCompact": "Compatta",
+      "unofficialWarning": "{network} non consente app di terze parti. Gli account che ne usano una vengono bloccati di rado, ma può succedere.",
+      "dialogDescriptionAccount": "Accedi al tuo account {network} perché le sue chat compaiano in Chat.",
+      "gmessagesQr": "Codice QR",
+      "gmessagesQrDescription": "Solo se Google Messaggi sul telefono offre uno scanner di codici QR in Accoppiamento dispositivo (non quando è collegato a un account Google)",
+      "optional": "(facoltativo)",
+      "waitingNetwork": "In attesa di {network}…",
+      "cookiesIntro": "{network} accede dal proprio sito web. Accedi lì in un browser su un computer, poi copia l'accesso dagli strumenti per sviluppatori del browser:",
+      "cookiesStepOpen": "Apri la pagina di accesso in una finestra privata e accedi:",
+      "cookiesStepDevtools": "Apri gli strumenti per sviluppatori (F12, o ⌥⌘I su Mac), scegli Rete e ricarica la pagina.",
+      "cookiesStepCopy": "Fai clic destro su una richiesta a {host} e scegli Copia → Copia come cURL. In Chrome ed Edge attiva prima \"Allow to generate HAR with sensitive data\" nelle impostazioni degli strumenti per sviluppatori, altrimenti i cookie vengono omessi; Firefox li include.",
+      "cookiesStepPaste": "Incollala qui sotto, poi chiudi la finestra privata senza uscire (uscire chiuderebbe anche questa sessione).",
+      "cookiesHintGmessages": "Usa l'account Google a cui è collegato Google Messaggi sul telefono. Dopo l'accesso apri messages.google.com/web e copia una richiesta a {host}. Poi conferma sul telefono.",
+      "cookiesHintSlack": "Apri il tuo workspace nel browser (non nell'app), scrivi api nel filtro Rete e copia una richiesta a …slack.com/api/: contiene il token. Accedere con l'indirizzo email è più semplice.",
+      "cookiesHintMeta": "Apri una volta le tue chat dopo l'accesso, poi copia una richiesta a {host}.",
+      "cookiesHintSession": "Copia una richiesta a {host} fatta dopo l'accesso.",
+      "cookiesPasteLabel": "Richiesta copiata (cURL, intestazioni o cookie)",
+      "cookiesFoundLabel": "Valori necessari per l'accesso",
+      "cookiesMissing": "Non presenti in ciò che hai incollato; inseriscili tu:",
+      "cookiesIncomplete": "Mancano ancora alcuni valori",
+      "cookiesSecurity": "Questi valori accedono a tuo nome. Vanno al bridge {network} di questo server, che li conserva per restare connesso; chi gestisce il server potrebbe usarli."
     }
   },
   "mailList": {
