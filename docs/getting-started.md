@@ -31,6 +31,10 @@ them from Debian packages and the release tarball.
 **On CasaOS or ZimaOS:** the same three pieces as one app, installed from the dashboard with no
 shell: [CasaOS and ZimaOS](casaos.md).
 
+**On Unraid or TrueNAS SCALE:** Rave and Dovecot in one container with one data folder, every
+setting a field in the platform's form, Tika as a second container if you want attachment search:
+[Unraid](unraid.md), [TrueNAS SCALE](truenas.md) ([the image](../deploy/aio/README.md)).
+
 <p align="center">
   <img src="screenshots/desktop-inbox.webp" alt="Rave after sign-in, with mail in it: folders with the Inbox expanded into its accounts, the message list with quick filters, and an open message" width="100%">
 </p>
