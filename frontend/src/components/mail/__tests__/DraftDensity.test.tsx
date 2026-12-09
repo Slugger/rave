@@ -160,6 +160,8 @@ vi.mock("@/hooks/useMessages", () => ({
   useUpdateFlags: () => ({ mutate: vi.fn() }),
 }));
 
+// Expanded conversations' messages (none loaded here).
+vi.mock("@/hooks/useConversationThreads", () => ({ useConversationThreads: () => new Map() }));
 import { MessageList } from "../MessageList";
 
 describe("Draft message in IMAP list", () => {

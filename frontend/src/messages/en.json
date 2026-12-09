@@ -1895,7 +1895,10 @@
     "filterHint": "Same as {operator} in search",
     "emptyFiltered": "No messages match the filters",
     "clearFilters": "Clear filters",
-    "mailFor": "Mail for {account}"
+    "mailFor": "Mail for {account}",
+    "expandConversation": "Show the conversation's {count} messages",
+    "collapseConversation": "Hide the conversation's messages",
+    "conversationLoading": "Loading the conversation…"
   },
   "bulk": {
     "confirmDeleteForever": "{count, plural, one {Delete this message for good? This can't be undone.} other {Delete these # messages for good? This can't be undone.}}",

@@ -1895,7 +1895,10 @@
     "filterHint": "Sama kuin {operator} haussa",
     "emptyFiltered": "Mikään viesti ei vastaa suodattimia",
     "clearFilters": "Tyhjennä suodattimet",
-    "mailFor": "Postia tilille {account}"
+    "mailFor": "Postia tilille {account}",
+    "expandConversation": "Näytä keskustelun {count} viestiä",
+    "collapseConversation": "Piilota keskustelun viestit",
+    "conversationLoading": "Ladataan keskustelua…"
   },
   "bulk": {
     "confirmDeleteForever": "{count, plural, one {Poistetaanko viesti pysyvästi? Tätä ei voi perua.} other {Poistetaanko nämä # viestiä pysyvästi? Tätä ei voi perua.}}",

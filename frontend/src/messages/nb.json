@@ -1895,7 +1895,10 @@
     "filterHint": "Det samme som {operator} i søk",
     "emptyFiltered": "Ingen meldinger samsvarer med filtrene",
     "clearFilters": "Fjern filtre",
-    "mailFor": "E-post til {account}"
+    "mailFor": "E-post til {account}",
+    "expandConversation": "Vis samtalens {count} meldinger",
+    "collapseConversation": "Skjul samtalens meldinger",
+    "conversationLoading": "Henter samtalen…"
   },
   "bulk": {
     "confirmDeleteForever": "{count, plural, one {Slette denne meldingen permanent? Det kan ikke angres.} other {Slette disse # meldingene permanent? Det kan ikke angres.}}",

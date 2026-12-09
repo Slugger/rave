@@ -71,6 +71,8 @@ vi.mock("@tanstack/react-query", () => ({
   useQueryClient: () => ({ invalidateQueries: vi.fn() }),
 }));
 
+// Expanded conversations' messages (none loaded here).
+vi.mock("@/hooks/useConversationThreads", () => ({ useConversationThreads: () => new Map() }));
 import { MessageList } from "../MessageList";
 import { SearchBar } from "../SearchBar";
 import { useKeyboardShortcuts } from "@/hooks/useKeyboardShortcuts";

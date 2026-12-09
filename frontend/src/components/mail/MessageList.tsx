@@ -25,7 +25,10 @@ import { useIsMobile } from "@/hooks/useIsMobile";
 import { useLayoutPrefs } from "@/hooks/useLayoutPrefs";
 import { useComposeStore } from "@/stores/useComposeStore";
 import { MessageListItem } from "./MessageListItem";
-import type { MessageHeader } from "@/types/message";
+import { ConversationSubRow } from "./ConversationSubRow";
+import type { MessageHeader, ThreadMessage } from "@/types/message";
+import { useConversationThreads } from "@/hooks/useConversationThreads";
+import { conversationRowKey, useConversationRowsStore, type ListRowRef } from "@/stores/useConversationRowsStore";
 import { SnoozeSheet } from "./SnoozeSheet";
 import { useRowSwipe } from "@/hooks/useSwipeActions";
 import { formatFolderName, isDraftsFolder } from "./FolderTree";
@@ -50,6 +53,25 @@ const SEEK_PAGES = 20;
 const ROW_MOTION_VARIANTS_BY_MODE: Record<AnimationMode, MotionVariants> = Object.fromEntries(
   ANIMATION_MODES.map((mode) => [mode, createFadeSlideVariants(mode, "y")]),
 ) as Record<AnimationMode, MotionVariants>;
+
+/**
+ * A line of the list: a message's (or conversation's) row, a message of an
+ * expanded conversation under it, or the line shown while an expanded
+ * conversation's messages load.
+ */
+type DisplayRow =
+  | { kind: "message"; key: MessageSelectionKey; message: MessageHeader; expanded: boolean }
+  | { kind: "sub"; key: string; parent: MessageHeader; message: ThreadMessage }
+  | { kind: "loading"; key: string; parent: MessageHeader };
+
+/** Newest first, as the list itself (and j goes down to the older ones). */
+function newestFirst(thread: ThreadMessage[]): ThreadMessage[] {
+  const time = (m: ThreadMessage) => {
+    const t = Date.parse(m.date);
+    return Number.isNaN(t) ? 0 : t;
+  };
+  return [...thread].sort((a, b) => time(b) - time(a));
+}
 
 function SkeletonRows({ count, height, compact }: { count: number; height: number; compact: boolean }) {
   return (
@@ -178,9 +200,12 @@ export function MessageList() {
   const isFetchingNextPage = isTagView ? false : folderQuery.isFetchingNextPage;
 
   // Flatten all pages into a single array of messages.
-  const folderMessages = data?.pages.flatMap((page) => page.messages) ?? [];
-  const tagMessages = isTagView ? (tagQuery.data?.messages ?? []) : [];
-  const messages = isTagView ? tagMessages : folderMessages;
+  const folderMessages = useMemo(() => data?.pages.flatMap((page) => page.messages) ?? [], [data]);
+  const tagData = tagQuery.data;
+  const messages = useMemo(
+    () => (isTagView ? (tagData?.messages ?? []) : folderMessages),
+    [isTagView, tagData, folderMessages],
+  );
   const totalCount = isTagView
     ? (tagQuery.data?.total_count ?? 0)
     : (data?.pages[0]?.total_count ?? 0);
@@ -335,33 +360,11 @@ export function MessageList() {
     isMobile && !isLoading && !isError && messages.length > 0,
   );
   const rowHeight = density === "compact" ? 36 : isMobile ? 84 : 64;
+  // An expanded conversation's messages are one line each.
+  const subRowHeight = density === "compact" ? 28 : isMobile ? 52 : 36;
   // The row last scrolled into view, as "open|cursor" (see below).
   const scrolledToRef = useRef<string | null>(null);
 
-  const lastScrollRef = useRef<{ offset: number; at: number } | null>(null);
-  // eslint-disable-next-line react-hooks/incompatible-library -- useVirtualizer is designed for this usage
-  const virtualizer = useVirtualizer({
-    count: messages.length,
-    getScrollElement: () => parentRef.current,
-    estimateSize: () => rowHeight,
-    overscan: 10,
-    // A fast scroll (wheel flicks, the scrollbar dragged) looks up no sender
-    // images for the rows flying past; the rows shown when it settles are.
-    onChange: (instance) => {
-      const offset = instance.scrollOffset ?? 0;
-      const at = performance.now();
-      const last = lastScrollRef.current;
-      if (!instance.isScrolling) {
-        lastScrollRef.current = null;
-        setSenderImageLookupsPaused(false);
-        return;
-      }
-      lastScrollRef.current = { offset, at };
-      if (last && at > last.at && Math.abs(offset - last.offset) / (at - last.at) > FAST_SCROLL_PX_PER_MS) {
-        setSenderImageLookupsPaused(true);
-      }
-    },
-  });
   useEffect(() => () => setSenderImageLookupsPaused(false), []);
 
   // Another folder or tag starts at its newest message: the list element stays
@@ -373,6 +376,8 @@ export function MessageList() {
     // Back at the top, a message scrolled to before (opened again from the
     // thread view after a visit to another folder) is scrolled to again.
     scrolledToRef.current = null;
+    // Conversations expanded by hand belong to the list they were expanded in.
+    useConversationRowsStore.getState().resetExpanded();
   }, [listLocation, activeYear, activeSource, listFilters]);
 
   // Scroll the virtualizer to keep the open message (or the cursor's row once
@@ -384,14 +389,15 @@ export function MessageList() {
   // it are loaded below.
   const scrollTargetUid = selectedMessageUid ?? listCursorUid;
   const scrollKey = `${activeFolder}|${selectedMessageUid ?? ""}|${listCursorUid ?? ""}`;
-  // The open message's details (the reading pane's query, so from its cache):
+  // The open message's details (the reading pane's query, so from its cache;
+  // after Escape the message under the list's cursor, opened just before):
   // in conversation view the list has a row per conversation, the newest
   // message of it in this folder, so an older message of the conversation
-  // (opened from the thread view) is shown by that row.
+  // (opened from the thread view) is shown by that row, expanded.
   const conversationView = useUiStore((s) => s.conversationView);
-  const openDetailQuery = useMessage(isTagView ? "" : activeFolder, selectedMessageUid ?? 0);
+  const openDetailQuery = useMessage(isTagView ? "" : activeFolder, scrollTargetUid ?? 0);
   const openDetail =
-    openDetailQuery.data && openDetailQuery.data.uid === selectedMessageUid && openDetailQuery.data.folder_name === activeFolder
+    openDetailQuery.data && openDetailQuery.data.uid === scrollTargetUid && openDetailQuery.data.folder_name === activeFolder
       ? openDetailQuery.data
       : null;
   const exactIdx = useMemo(
@@ -419,21 +425,199 @@ export function MessageList() {
     // otherwise only once its own row can no longer follow.
     return messages[idx].thread_count >= inThread.size || !ownRowMayFollow ? idx : -1;
   }, [exactIdx, messages, activeFolder, conversationView, openDetail, ownRowMayFollow]);
-  // The row shown as open: the open message's, or its conversation's.
-  const openRowUid = selectedMessageUid !== null && targetIdx >= 0 ? messages[targetIdx].uid : selectedMessageUid;
 
+  // ----- Expanded conversations (conversation view, not in a tag's list) -----
+  // The rules are in useConversationRowsStore: expanded by hand with a row's
+  // count badge, or by itself for the open message's conversation when its
+  // row stands for it (no row of its own: an older message opened from the
+  // thread view). That one collapses again when another conversation is
+  // opened, as it follows the open message.
+  const canExpand = conversationView && !isTagView;
+  const expandedByHand = useConversationRowsStore((s) => s.expanded);
+  const folded = useConversationRowsStore((s) => s.folded);
+  const openKey = scrollTargetUid == null ? null : conversationRowKey(activeFolder, scrollTargetUid);
+  const standingRow = canExpand && exactIdx < 0 && targetIdx >= 0 ? messages[targetIdx] : null;
+  const standingKey = standingRow ? conversationRowKey(standingRow.folder_name, standingRow.uid) : null;
+  const autoExpandedKey =
+    standingKey && !(folded && folded.row === standingKey && folded.open === openKey) ? standingKey : null;
+  const expandedRows = useMemo(() => {
+    if (!canExpand) return [];
+    const keys = new Set(expandedByHand);
+    if (autoExpandedKey) keys.add(autoExpandedKey);
+    return messages.filter((m) => keys.has(conversationRowKey(m.folder_name, m.uid)));
+  }, [canExpand, expandedByHand, autoExpandedKey, messages]);
+  const threads = useConversationThreads(expandedRows);
+
+  // The list's lines: the rows, each expanded conversation's messages under it.
+  const rows = useMemo<DisplayRow[]>(() => {
+    const expandedKeys = new Set(expandedRows.map((m) => conversationRowKey(m.folder_name, m.uid)));
+    const out: DisplayRow[] = [];
+    for (const message of messages) {
+      const key = messageSelectionKey(message, isTagView);
+      const rowKey = conversationRowKey(message.folder_name, message.uid);
+      const expanded = expandedKeys.has(rowKey);
+      out.push({ kind: "message", key, message, expanded });
+      if (!expanded) continue;
+      // The open message's thread is there at once (the reading pane's);
+      // another conversation's is loaded.
+      const ownsOpen =
+        openDetail?.thread?.some((m) => m.folder_name === message.folder_name && m.uid === message.uid) ?? false;
+      const thread = threads.get(rowKey) ?? (ownsOpen ? openDetail?.thread : undefined);
+      if (!thread) {
+        out.push({ kind: "loading", key: `loading:${key}`, parent: message });
+        continue;
+      }
+      for (const m of newestFirst(thread)) {
+        out.push({ kind: "sub", key: `sub:${key}:${m.folder_name}:${m.uid}`, parent: message, message: m });
+      }
+    }
+    return out;
+  }, [messages, expandedRows, threads, openDetail, isTagView]);
+
+  const sizeOf = useCallback(
+    (row: DisplayRow | undefined) => (row && row.kind !== "message" ? subRowHeight : rowHeight),
+    [rowHeight, subRowHeight],
+  );
+  // Where each line starts: the lines are of two heights.
+  const rowStarts = useMemo(() => {
+    const starts: number[] = [];
+    let top = 0;
+    for (const row of rows) {
+      starts.push(top);
+      top += sizeOf(row);
+    }
+    return starts;
+  }, [rows, sizeOf]);
+
+  // The line shown as open (or under the cursor): the message's sub-row in
+  // its expanded conversation, else its own row, else its conversation's.
+  const highlightIdx = useMemo(() => {
+    if (scrollTargetUid == null) return -1;
+    const sub = rows.findIndex(
+      (r) => r.kind === "sub" && r.message.folder_name === activeFolder && r.message.uid === scrollTargetUid,
+    );
+    if (sub >= 0) return sub;
+    if (targetIdx < 0) return -1;
+    const target = messages[targetIdx];
+    return rows.findIndex((r) => r.kind === "message" && r.message === target);
+  }, [rows, scrollTargetUid, activeFolder, targetIdx, messages]);
+  const highlightIsSub = rows[highlightIdx]?.kind === "sub";
+
+  // What j / k step through (useKeyboardShortcuts): the rows, an expanded
+  // conversation's messages in this folder instead of its row (those in other
+  // folders are a click away; stepping onto them would leave the folder).
+  const setOrder = useConversationRowsStore((s) => s.setOrder);
   useEffect(() => {
-    if (scrollTargetUid == null || scrollKey === scrolledToRef.current) return;
+    if (!canExpand || showingPrevious) {
+      setOrder(null);
+      return;
+    }
+    const order: ListRowRef[] = [];
+    let at = -1;
+    rows.forEach((row, i) => {
+      if (row.kind === "loading") return;
+      if (row.kind === "message") {
+        const subs = row.expanded
+          ? rows.filter(
+              (r): r is Extract<DisplayRow, { kind: "sub" }> =>
+                r.kind === "sub" && r.parent === row.message && r.message.folder_name === activeFolder,
+            )
+          : [];
+        const ownSub = subs.some((r) => r.message.uid === row.message.uid);
+        if (subs.length > 0 && ownSub) return;
+      } else if (row.message.folder_name !== activeFolder) {
+        return;
+      }
+      if (i === highlightIdx) at = order.length;
+      order.push({ folder: row.message.folder_name, uid: row.message.uid });
+    });
+    // The line standing for the open message, when it is not in the order itself.
+    if (at < 0 && highlightIdx >= 0) {
+      const row = rows[highlightIdx];
+      if (row.kind === "message") at = order.findIndex((r) => r.folder === row.message.folder_name && r.uid === row.message.uid);
+    }
+    setOrder(order, at);
+  }, [rows, canExpand, showingPrevious, activeFolder, highlightIdx, setOrder]);
+  useEffect(() => () => setOrder(null), [setOrder]);
 
-    const idx = targetIdx;
+  // Expand or collapse a conversation with its row's count badge. Reads the
+  // state when called, so the memoized rows keep the same callback.
+  const expansionRef = useRef({ autoExpandedKey, standingKey, openKey });
+  useEffect(() => {
+    expansionRef.current = { autoExpandedKey, standingKey, openKey };
+  });
+  const toggleConversation = useCallback((message: MessageHeader) => {
+    const key = conversationRowKey(message.folder_name, message.uid);
+    const { autoExpandedKey, standingKey, openKey } = expansionRef.current;
+    const store = useConversationRowsStore.getState();
+    const byHand = store.expanded.includes(key);
+    if (byHand || key === autoExpandedKey) {
+      if (byHand) store.toggleExpanded(key);
+      // The open message's conversation stays collapsed while it is open.
+      if (key === standingKey && openKey) store.setFolded({ row: key, open: openKey });
+      return;
+    }
+    if (store.folded?.row === key) store.setFolded(null);
+    store.toggleExpanded(key);
+  }, []);
+
+  // A message of an expanded conversation: opened in its own folder (a reply
+  // in Sent switches the list to Sent), as the thread view does.
+  const showingPreviousRef = useRef(showingPrevious);
+  useEffect(() => {
+    showingPreviousRef.current = showingPrevious;
+  });
+  const openSubRow = useCallback((m: ThreadMessage) => {
+    if (showingPreviousRef.current) return;
+    const ui = useUiStore.getState();
+    if (m.folder_name !== ui.activeFolder) ui.setActiveFolder(m.folder_name);
+    ui.selectMessage(m.uid);
+  }, []);
+
+  // A new key function when the lines change: the virtualizer then measures
+  // them again (sub-rows are lower than rows).
+  const rowKeyAt = useCallback((i: number) => String(rows[i]?.key ?? i), [rows]);
+  const lastScrollRef = useRef<{ offset: number; at: number } | null>(null);
+  // eslint-disable-next-line react-hooks/incompatible-library -- useVirtualizer is designed for this usage
+  const virtualizer = useVirtualizer({
+    count: rows.length,
+    getScrollElement: () => parentRef.current,
+    estimateSize: (i) => sizeOf(rows[i]),
+    getItemKey: rowKeyAt,
+    overscan: 10,
+    // A fast scroll (wheel flicks, the scrollbar dragged) looks up no sender
+    // images for the rows flying past; the rows shown when it settles are.
+    onChange: (instance) => {
+      const offset = instance.scrollOffset ?? 0;
+      const at = performance.now();
+      const last = lastScrollRef.current;
+      if (!instance.isScrolling) {
+        lastScrollRef.current = null;
+        setSenderImageLookupsPaused(false);
+        return;
+      }
+      lastScrollRef.current = { offset, at };
+      if (last && at > last.at && Math.abs(offset - last.offset) / (at - last.at) > FAST_SCROLL_PX_PER_MS) {
+        setSenderImageLookupsPaused(true);
+      }
+    },
+  });
+
+  // Scroll the open line into view (see above). Once more when it turns into
+  // a sub-row (the conversation's messages arrived after its row was shown).
+  useEffect(() => {
+    const key = `${scrollKey}|${highlightIsSub ? "sub" : "row"}`;
+    if (scrollTargetUid == null || key === scrolledToRef.current) return;
+
+    const idx = highlightIdx;
     if (idx < 0) return;
 
     const scrollEl = parentRef.current;
     if (!scrollEl) return;
-    scrolledToRef.current = scrollKey;
+    scrolledToRef.current = key;
 
-    const itemTop = idx * rowHeight;
-    const itemBottom = itemTop + rowHeight;
+    const itemTop = rowStarts[idx];
+    const itemBottom = itemTop + sizeOf(rows[idx]);
     const viewTop = scrollEl.scrollTop;
     const viewBottom = viewTop + scrollEl.clientHeight;
     const buffer = rowHeight * 3;
@@ -443,7 +627,7 @@ export function MessageList() {
     } else if (itemBottom > viewBottom - buffer) {
       scrollEl.scrollTop = itemBottom - scrollEl.clientHeight + buffer;
     }
-  }, [scrollTargetUid, scrollKey, targetIdx, rowHeight]);
+  }, [scrollTargetUid, scrollKey, highlightIdx, highlightIsSub, rowStarts, rows, sizeOf, rowHeight]);
 
   // The open message is not among the loaded rows (it is older than the first
   // page: a reply in Sent opened from the thread view, a search result): load
@@ -453,9 +637,9 @@ export function MessageList() {
   const seekRef = useRef<{ key: string; pages: number } | null>(null);
   useEffect(() => {
     if (scrollTargetUid == null || isTagView || showingPrevious || targetIdx >= 0 || pastTarget) return;
-    if (!hasNextPage || isFetchingNextPage || scrollKey === scrolledToRef.current) return;
+    if (!hasNextPage || isFetchingNextPage || scrolledToRef.current?.startsWith(`${scrollKey}|`)) return;
     // Its date tells where to stop.
-    if (selectedMessageUid !== null && openDetailQuery.isLoading) return;
+    if (openDetailQuery.isLoading) return;
     if (seekRef.current?.key !== scrollKey) seekRef.current = { key: scrollKey, pages: 0 };
     if (seekRef.current.pages >= SEEK_PAGES) return;
     seekRef.current.pages += 1;
@@ -470,7 +654,6 @@ export function MessageList() {
     showingPrevious,
     hasNextPage,
     isFetchingNextPage,
-    selectedMessageUid,
     openDetailQuery.isLoading,
     fetchNextPage,
   ]);
@@ -478,16 +661,16 @@ export function MessageList() {
   // Fetch next page when scrolling near the bottom.
   const virtualItems = virtualizer.getVirtualItems();
   const rowMotionVariants = ROW_MOTION_VARIANTS_BY_MODE[effectiveAnimationMode];
-  const prevVisibleUidsRef = useRef<Set<MessageSelectionKey>>(new Set());
+  const prevVisibleUidsRef = useRef<Set<DisplayRow["key"]>>(new Set());
 
-  const changedVisibleDelays = new Map<MessageSelectionKey, number>();
+  const changedVisibleDelays = new Map<DisplayRow["key"], number>();
   if (shouldAnimateRows) {
     const previous = prevVisibleUidsRef.current;
     let changedVisibleIndex = 0;
     for (const item of virtualItems) {
-      const message = messages[item.index];
-      if (!message) continue;
-      const key = messageSelectionKey(message, isTagView);
+      const row = rows[item.index];
+      if (!row) continue;
+      const key = row.key;
       if (!previous.has(key)) {
         const boundedIndex = Math.min(changedVisibleIndex, 6);
         changedVisibleDelays.set(key, boundedIndex * 0.03);
@@ -497,25 +680,23 @@ export function MessageList() {
   }
 
   useEffect(() => {
-    const nextVisible = new Set<MessageSelectionKey>();
+    const nextVisible = new Set<DisplayRow["key"]>();
     for (const item of virtualItems) {
-      const message = messages[item.index];
-      if (message) {
-        nextVisible.add(messageSelectionKey(message, isTagView));
-      }
+      const row = rows[item.index];
+      if (row) nextVisible.add(row.key);
     }
     prevVisibleUidsRef.current = nextVisible;
-  }, [messages, virtualItems, isTagView]);
+  }, [rows, virtualItems]);
 
   const lastItem = virtualItems[virtualItems.length - 1];
   const lastItemIndex = lastItem?.index;
 
   useEffect(() => {
     if (lastItemIndex == null) return;
-    if (lastItemIndex >= messages.length - 10 && hasNextPage && !isFetchingNextPage) {
+    if (lastItemIndex >= rows.length - 10 && hasNextPage && !isFetchingNextPage) {
       fetchNextPage();
     }
-  }, [lastItemIndex, messages.length, hasNextPage, isFetchingNextPage, fetchNextPage]);
+  }, [lastItemIndex, rows.length, hasNextPage, isFetchingNextPage, fetchNextPage]);
 
   // Anchor UID for shift-click range selection.
   const anchorUidRef = useRef<MessageSelectionKey | null>(null);
@@ -789,12 +970,12 @@ export function MessageList() {
           >
             <AnimatePresence initial={false}>
               {virtualItems.map((virtualRow) => {
-                const message = messages[virtualRow.index];
-                if (!message) return null;
-
-                const isDraftMessage = message.flags.includes("\\Draft");
-                const key = messageSelectionKey(message, isTagView);
-                const isActiveFolder = message.folder_name === activeFolder;
+                const row = rows[virtualRow.index];
+                if (!row) return null;
+                const key = row.key;
+                const highlighted = virtualRow.index === highlightIdx;
+                const isOpen = highlighted && selectedMessageUid !== null;
+                const isCursor = highlighted && selectedMessageUid === null && listCursorUid !== null;
                 const staggerDelay = changedVisibleDelays.get(key) ?? 0;
                 const animateValue = {
                   ...rowMotionVariants.animate,
@@ -803,14 +984,59 @@ export function MessageList() {
                     delay: staggerDelay,
                   },
                 };
+                const position = {
+                  position: "absolute",
+                  top: virtualRow.start,
+                  left: 0,
+                  width: "100%",
+                  height: virtualRow.size,
+                } as const;
+
+                if (row.kind !== "message") {
+                  return (
+                    <AnimatedDiv
+                      key={key}
+                      data-testid="message-list-row-transition"
+                      data-sub-row={row.kind === "sub" ? `${row.message.folder_name}:${row.message.uid}` : "loading"}
+                      data-row-cursor={isCursor ? "true" : undefined}
+                      variants={rowMotionVariants}
+                      initial={rowMotionVariants.initial}
+                      animate={animateValue}
+                      exit={rowMotionVariants.exit}
+                      exposeMotionProps={false}
+                      style={position}
+                    >
+                      {row.kind === "sub" ? (
+                        <ConversationSubRow
+                          message={row.message}
+                          activeFolder={activeFolder}
+                          isSelected={isOpen}
+                          isCursor={isCursor}
+                          density={density}
+                          mobile={isMobile}
+                          suppressHover={keyboardNav}
+                          onOpen={openSubRow}
+                        />
+                      ) : (
+                        <div className="flex h-full items-center border-b border-border/60 bg-muted/30 pl-12 text-xs text-muted-foreground">
+                          {t("conversationLoading")}
+                        </div>
+                      )}
+                    </AnimatedDiv>
+                  );
+                }
+
+                const message = row.message;
+                const isDraftMessage = message.flags.includes("\\Draft");
+                const isActiveFolder = message.folder_name === activeFolder;
 
                 return (
                   <AnimatedDiv
                     key={key}
                     data-testid="message-list-row-transition"
                     data-row-uid={String(message.uid)}
-                    data-row-cursor={isActiveFolder && listCursorUid === message.uid ? "true" : undefined}
-                    className={isActiveFolder && listCursorUid === message.uid ? "ring-2 ring-inset ring-primary/50" : undefined}
+                    data-row-cursor={isCursor ? "true" : undefined}
+                    className={isCursor ? "ring-2 ring-inset ring-primary/50" : undefined}
                     data-row-changed={changedVisibleDelays.has(key) ? "true" : "false"}
                     data-row-stagger-delay={String(staggerDelay)}
                     variants={rowMotionVariants}
@@ -823,29 +1049,25 @@ export function MessageList() {
                       animate: animateValue,
                       exit: rowMotionVariants.exit,
                     })}
-                    style={{
-                      position: "absolute",
-                      top: virtualRow.start,
-                      left: 0,
-                      width: "100%",
-                      height: virtualRow.size,
-                    }}
+                    style={position}
                   >
                     <MessageListItem
                       message={message}
-                      isSelected={isActiveFolder && openRowUid !== null && openRowUid === message.uid}
+                      isSelected={isOpen}
                       density={density}
                       onClick={rowClick(message)}
                       mobile={isMobile}
                       snoozedUntil={message.folder_name === snoozedFolder ? snoozeTimes.get(message.uid) : undefined}
                       scheduledFor={isDraftMessage && isActiveFolder ? scheduledDrafts.get(message.uid) : undefined}
                       bulkSelectMode={isMobile ? phoneSelecting : bulkSelectMode}
-                      isBulkSelected={selectedMessageUids.includes(key)}
+                      isBulkSelected={selectedMessageUids.includes(row.key)}
                       onBulkToggle={handleBulkToggle}
                       suppressHover={keyboardNav}
                       effectiveAnimationMode={effectiveAnimationMode}
                       swipe={swipe}
                       showAvatar={showAvatars}
+                      expanded={row.expanded}
+                      onToggleExpand={canExpand ? toggleConversation : undefined}
                     />
                   </AnimatedDiv>
                 );

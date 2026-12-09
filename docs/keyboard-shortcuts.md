@@ -35,8 +35,8 @@ The keys of [Gmail's list](https://support.google.com/mail/answer/6594), for wha
 
 | Key | Action |
 |---|---|
-| `j` or ↓ | Next message (older) |
-| `k` or ↑ | Previous message (newer) |
+| `j` or ↓ | Next message (older); in an expanded conversation, its next message in the folder |
+| `k` or ↑ | Previous message (newer); in an expanded conversation, its previous message in the folder |
 | `n` / `p` | Next / previous message in the conversation (conversation view) |
 | `o` or Enter | Open message |
 | `u` or Esc | Back to the list (Esc also clears a search) |

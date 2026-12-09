@@ -165,6 +165,8 @@ vi.mock("@/hooks/useMessages", async () => {
   };
 });
 
+// Expanded conversations' messages (none loaded here).
+vi.mock("@/hooks/useConversationThreads", () => ({ useConversationThreads: () => new Map() }));
 import { MessageList } from "../MessageList";
 import type { FolderId } from "@/types/folder";
 

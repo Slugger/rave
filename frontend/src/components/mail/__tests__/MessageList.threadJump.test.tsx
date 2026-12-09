@@ -5,29 +5,40 @@ import { useUiStore } from "@/stores/useUiStore";
 // Opening a message of the conversation that lives in another folder (a reply
 // in Sent) from the thread view switches the list to that folder: the list
 // shows the message's row, even when it is older than the folder's first
-// page, and in conversation view the row of the conversation it belongs to.
+// page, and in conversation view the row of the conversation it belongs to,
+// expanded, with the message's own line under it.
 
-const { mockUseMessages, mockUseMessage } = vi.hoisted(() => ({
+const { mockUseMessages, mockUseMessage, lines } = vi.hoisted(() => ({
   mockUseMessages: vi.fn(),
   mockUseMessage: vi.fn(),
+  /** The list's lines as last laid out: key, top and height. */
+  lines: { all: [] as { key: string; start: number; size: number }[] },
 }));
 
 // The rows from the top to a little past the visible part, as the real one
 // (whose near-the-end check loads the next page).
+// Lines are of two heights (an expanded conversation's are lower).
 vi.mock("@tanstack/react-virtual", () => ({
-  useVirtualizer: ({ count, estimateSize, getScrollElement }: {
+  useVirtualizer: ({ count, estimateSize, getItemKey, getScrollElement }: {
     count: number;
-    estimateSize: () => number;
+    estimateSize: (index: number) => number;
+    getItemKey: (index: number) => string;
     getScrollElement: () => HTMLElement | null;
   }) => {
-    const size = estimateSize();
+    const items: { index: number; start: number; size: number }[] = [];
+    let start = 0;
+    for (let index = 0; index < count; index++) {
+      const size = estimateSize(index);
+      items.push({ index, start, size });
+      start += size;
+    }
+    lines.all = items.map((item) => ({ key: getItemKey(item.index), start: item.start, size: item.size }));
     return {
       getVirtualItems: () => {
-        const top = getScrollElement()?.scrollTop ?? 0;
-        const end = Math.min(count, Math.ceil((top + 5 * size) / size) + 10);
-        return Array.from({ length: end }, (_, index) => ({ index, start: index * size, size }));
+        const bottom = (getScrollElement()?.scrollTop ?? 0) + 5 * 64 + 10 * 64;
+        return items.filter((item) => item.start < bottom);
       },
-      getTotalSize: () => count * size,
+      getTotalSize: () => start,
     };
   },
 }));
@@ -71,11 +82,19 @@ vi.mock("@tanstack/react-query", () => ({
   useQueryClient: () => ({ invalidateQueries: vi.fn() }),
 }));
 
+// Expanded conversations' messages (none loaded here).
+vi.mock("@/hooks/useConversationThreads", () => ({ useConversationThreads: () => new Map() }));
 import { MessageList } from "../MessageList";
 
 const ROW = 64; // comfortable density on a wide screen
 const VIEW = 5 * ROW; // the list shows five rows
 const PAGE = 50;
+
+/** A message of a conversation, as the message's details list them. */
+function threadMessage(folder: string, uid: number) {
+  const m = message(folder, uid);
+  return { ...m, message_id: `<${folder}-${uid}@example.com>`, in_reply_to: null, cc_addresses: "", flags: "\\Seen" };
+}
 
 /** Message uid n is dated n days after the epoch, so a higher uid is newer. */
 function message(folder: string, uid: number) {
@@ -106,7 +125,7 @@ let folders: Record<string, { uids: number[]; loaded: number }> = {};
 /** Rows that stand for more than one message of their conversation ("folder:uid" → count). */
 let threadCounts: Record<string, number> = {};
 let fetchNextPage = vi.fn();
-let detail: { uid: number; folder_name: string; date: string; thread: { uid: number; folder_name: string; date: string }[] } | null = null;
+let detail: { uid: number; folder_name: string; date: string; thread: ReturnType<typeof threadMessage>[] } | null = null;
 
 function listQuery(folder: string) {
   const f = folders[folder];
@@ -151,15 +170,22 @@ afterAll(() => {
 function list(): HTMLElement {
   return document.querySelector("[data-row-uid]")!.parentElement!.parentElement as HTMLElement;
 }
-/** Whether the row of this message is inside the list's visible part, with the 3-row buffer. */
-function inView(folder: string, uid: number): boolean {
-  const idx = folders[folder].uids.slice(0, folders[folder].loaded * PAGE).indexOf(uid);
-  if (idx < 0) return false;
-  const top = idx * ROW;
+/**
+ * Whether the line of this message is inside the list's visible part: its
+ * row, or with `sub` its line in an expanded conversation ("folder:uid").
+ */
+function inView(folder: string, uid: number, sub = false): boolean {
+  const line = lines.all.find((l) => (sub ? l.key.startsWith("sub:") && l.key.endsWith(`:${folder}:${uid}`) : l.key === String(uid)));
+  if (!line) return false;
   const scrollTop = list().scrollTop;
-  return top >= scrollTop && top + ROW <= scrollTop + VIEW;
+  return line.start >= scrollTop && line.start + line.size <= scrollTop + VIEW;
 }
-const selectedRow = () => document.querySelector('[aria-selected="true"]')?.closest("[data-row-uid]")?.getAttribute("data-row-uid");
+/** The open line: a row's uid, or "sub:folder:uid" for a line in an expanded conversation. */
+const selectedRow = () => {
+  const line = document.querySelector('[aria-selected="true"]')?.closest("[data-row-uid], [data-sub-row]");
+  const sub = line?.getAttribute("data-sub-row");
+  return sub ? `sub:${sub}` : line?.getAttribute("data-row-uid");
+};
 
 /** Open a message of the conversation in another folder, as the thread view does. */
 function jump(folder: string, uid: number, thread: number[] = [uid]) {
@@ -167,7 +193,7 @@ function jump(folder: string, uid: number, thread: number[] = [uid]) {
     uid,
     folder_name: folder,
     date: message(folder, uid).date,
-    thread: thread.map((u) => ({ uid: u, folder_name: folder, date: message(folder, u).date })),
+    thread: thread.map((u) => threadMessage(folder, u)),
   };
   act(() => {
     useUiStore.getState().setActiveFolder(folder);
@@ -234,29 +260,29 @@ describe("a thread message opened in another folder", () => {
     expect(folders.Sent.loaded).toBe(3);
   });
 
-  it("scrolls to the conversation's row when the message is an older one of it", () => {
+  it("expands the conversation's row and scrolls to the message when it is an older one of it", () => {
     // The conversation's row in Sent is its newest message there, uid 460.
     folders.Sent.uids = folders.Sent.uids.filter((u) => u !== 330 && u !== 320);
     threadCounts = { "Sent:460": 3 };
     const { rerender } = render(<MessageList />);
-    jump("Sent", 330, [460, 330, 320]);
+    jump("Sent", 330, [320, 330, 460]);
     rerender(<MessageList />);
-    expect(inView("Sent", 460)).toBe(true);
+    expect(inView("Sent", 330, true)).toBe(true);
     rerender(<MessageList />);
-    expect(selectedRow()).toBe("460");
+    expect(selectedRow()).toBe("sub:Sent:330");
   });
 
   it("loads the pages up to the conversation's row", () => {
     folders.Sent.uids = folders.Sent.uids.filter((u) => u !== 330 && u !== 320);
     threadCounts = { "Sent:380": 3 };
     const { rerender } = render(<MessageList />);
-    jump("Sent", 330, [380, 330, 320]); // its row, 380, is on the third page
+    jump("Sent", 330, [320, 330, 380]); // its row, 380, is on the third page
     for (let i = 0; i < 5 && folders.Sent.loaded < 3; i++) rerender(<MessageList />);
     rerender(<MessageList />);
     expect(folders.Sent.loaded).toBe(3);
-    expect(inView("Sent", 380)).toBe(true);
+    expect(inView("Sent", 330, true)).toBe(true);
     rerender(<MessageList />);
-    expect(selectedRow()).toBe("380");
+    expect(selectedRow()).toBe("sub:Sent:330");
   });
 
   it("waits for the folder's rows while the previous folder's are still shown", () => {
@@ -301,7 +327,7 @@ describe("a thread message opened in another folder", () => {
       uid: 380,
       folder_name: "Sent",
       date: message("Sent", 380).date,
-      thread: [460, 380].map((u) => ({ uid: u, folder_name: "Sent", date: message("Sent", u).date })),
+      thread: [460, 380].map((u) => threadMessage("Sent", u)),
     };
     act(() => useUiStore.getState().selectMessage(380));
     for (let i = 0; i < 5 && folders.Sent.loaded < 3; i++) rerender(<MessageList />);
@@ -321,12 +347,12 @@ describe("a thread message opened in another folder", () => {
       uid: 380,
       folder_name: "Sent",
       date: message("Sent", 380).date,
-      thread: [490, 380].map((u) => ({ uid: u, folder_name: "Sent", date: message("Sent", u).date })),
+      thread: [490, 380].map((u) => threadMessage("Sent", u)),
     };
     act(() => useUiStore.getState().selectMessage(380));
     rerender(<MessageList />);
     expect(fetchNextPage).not.toHaveBeenCalled();
-    expect(selectedRow()).toBe("490");
+    expect(selectedRow()).toBe("sub:Sent:380");
   });
 
   // Opened, then a message of the conversation in another folder, then the

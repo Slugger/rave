@@ -3,7 +3,7 @@
 import { formatListDate } from "@/lib/i18n/format";
 import { memo, useState, useCallback, useMemo, useRef } from "react";
 import { motion } from "framer-motion";
-import { Star, Paperclip } from "lucide-react";
+import { Star, Paperclip, ChevronDown, ChevronRight } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { usePrefetchMessage, useUpdateFlags } from "@/hooks/useMessages";
 import { createScaleFadeVariants } from "@/lib/motion/variants";
@@ -41,6 +41,10 @@ interface MessageListItemProps {
   /** The sender's image or letter circle at the start of the row
    *  (Settings → Reading: on phones by default, off in wider layouts). */
   showAvatar?: boolean;
+  /** Conversation view: the conversation's messages are listed under the row. */
+  expanded?: boolean;
+  /** Conversation view: the count badge expands or collapses the conversation. */
+  onToggleExpand?: (message: MessageHeader) => void;
 }
 
 const formatDate = (dateStr: string) => formatListDate(dateStr);
@@ -103,6 +107,57 @@ export function RowCheckbox({
   );
 }
 
+/**
+ * A conversation's message count. With `onToggle` it is the control that
+ * lists the conversation's messages under the row (and hides them again).
+ */
+function ThreadBadge({
+  count,
+  expanded,
+  onToggle,
+  className,
+}: {
+  count: number;
+  expanded: boolean;
+  onToggle?: () => void;
+  className?: string;
+}) {
+  const t = useTranslations("mailList");
+  if (!onToggle) {
+    return (
+      <span className={cn("shrink-0 rounded-full bg-muted px-1.5 text-[10px] font-medium text-muted-foreground", className)}>
+        {count}
+      </span>
+    );
+  }
+  const Chevron = expanded ? ChevronDown : ChevronRight;
+  return (
+    <button
+      type="button"
+      aria-expanded={expanded}
+      aria-label={expanded ? t("collapseConversation") : t("expandConversation", { count })}
+      title={expanded ? t("collapseConversation") : t("expandConversation", { count })}
+      data-testid="conversation-toggle"
+      onClick={(e) => {
+        e.stopPropagation();
+        onToggle();
+      }}
+      // The row opens the message on Enter/Space; the badge's own click toggles.
+      onKeyDown={(e) => {
+        if (e.key === "Enter" || e.key === " ") e.stopPropagation();
+      }}
+      draggable={false}
+      className={cn(
+        "flex shrink-0 items-center gap-0.5 rounded-full px-1 text-[10px] font-medium outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring",
+        expanded ? "bg-primary/15 text-primary" : "bg-muted text-muted-foreground hover:bg-muted-foreground/20",
+        className,
+      )}
+    >
+      <Chevron className="size-3" />
+      {count}
+    </button>
+  );
+}
 
 export const MessageListItem = memo(function MessageListItem({
   message,
@@ -119,6 +174,8 @@ export const MessageListItem = memo(function MessageListItem({
   scheduledFor,
   swipe,
   showAvatar = mobile,
+  expanded = false,
+  onToggleExpand,
 }: MessageListItemProps) {
   // Also re-renders this memoized row when the language changes.
   const t = useTranslations("mailList");
@@ -154,6 +211,10 @@ export const MessageListItem = memo(function MessageListItem({
     });
   };
 
+  const toggleExpand = useMemo(
+    () => (onToggleExpand && isThread ? () => onToggleExpand(message) : undefined),
+    [onToggleExpand, isThread, message],
+  );
   const toggleBulk = useCallback((shift: boolean) => onBulkToggle(message, shift), [onBulkToggle, message]);
   // Without circles every row has a checkbox at its left edge; with circles the
   // circle is the selection toggle.
@@ -302,11 +363,9 @@ export const MessageListItem = memo(function MessageListItem({
         {/* Subject */}
         <span className={cn("min-w-0 flex-1 truncate")}>{subject}</span>
 
-        {/* Thread count badge */}
+        {/* Thread count badge (expands the conversation) */}
         {isThread && (
-          <span className="shrink-0 rounded-full bg-muted px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground">
-            {message.thread_count}
-          </span>
+          <ThreadBadge count={message.thread_count} expanded={expanded} onToggle={toggleExpand} className="py-0.5" />
         )}
 
         {/* Tag color dots */}
@@ -405,9 +464,7 @@ export const MessageListItem = memo(function MessageListItem({
               {sender}
             </span>
             {isThread && (
-              <span className="shrink-0 rounded-full bg-muted px-1.5 text-[10px] font-medium text-muted-foreground">
-                {message.thread_count}
-              </span>
+              <ThreadBadge count={message.thread_count} expanded={expanded} onToggle={toggleExpand} className="px-2 py-1" />
             )}
             <MailSourceIcon fetchedFrom={message.fetched_from} />
             {message.has_attachments && <Paperclip className="size-3.5 shrink-0 text-muted-foreground" />}
@@ -551,11 +608,9 @@ export const MessageListItem = memo(function MessageListItem({
           )}
         </span>
 
-        {/* Thread count badge */}
+        {/* Thread count badge (expands the conversation) */}
         {isThread && (
-          <span className="shrink-0 rounded-full bg-muted px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground">
-            {message.thread_count}
-          </span>
+          <ThreadBadge count={message.thread_count} expanded={expanded} onToggle={toggleExpand} className="py-0.5" />
         )}
 
         {/* Tag color dots */}

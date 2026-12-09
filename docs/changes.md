@@ -364,6 +364,15 @@ branch (search index, sync, sessions, UI and ports of oxi fixes), and two securi
 - **Attachment reminder**: *Send* and *Send later* ask "You mentioned an attachment but none is
   added. Send anyway?" when the text you wrote (not the quote or the signature) mentions one, in
   English, Swedish or German (attach, enclosed, bifogad, bilaga, Anhang, angehängt, …).
+- **Expandable conversation rows** (conversation view, not in tag lists): a row's count badge
+  lists the conversation's messages under it (`ConversationSubRow`), newest first like the list,
+  across folders with a folder chip; a click opens one as the thread view does (switching folder).
+  The open message's conversation expands by itself when its row stands for the message (no row
+  of its own); rules in `stores/useConversationRowsStore.ts`. The list publishes its lines there
+  for `j`/`k`, which step through an expanded conversation's messages in the folder. Threads
+  come from `GET /api/messages/{folder}/{uid}/thread` (cache only: no IMAP, no `\Seen`, no
+  body-cache "opened" time), so expanding marks nothing read. Sub-rows are not bulk-selectable,
+  draggable or swipeable.
 
 *Calendars*
 

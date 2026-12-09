@@ -68,6 +68,7 @@ vi.mock("@/hooks/useReplyIdentity", () => ({
 }));
 
 import { useKeyboardShortcuts } from "../useKeyboardShortcuts";
+import { useConversationRowsStore } from "@/stores/useConversationRowsStore";
 import { useShortcutHandlers } from "@/lib/shortcuts/handlers";
 
 const press = (key: string, init: KeyboardEventInit = {}) =>
@@ -226,6 +227,40 @@ describe("useKeyboardShortcuts", () => {
       mockUiState.selectedMessageUid = null;
       mockUiState.selectedMessageUids = [];
       mockMessages.splice(0);
+    });
+
+    // Conversation view: the list publishes its lines, an expanded
+    // conversation's messages (5 and 4, no rows of their own) among them.
+    it("j / k step through an expanded conversation's messages", () => {
+      act(() => useConversationRowsStore.getState().setOrder([
+        { folder: "INBOX", uid: 7 },
+        { folder: "INBOX", uid: 5 },
+        { folder: "INBOX", uid: 4 },
+        { folder: "INBOX", uid: 8 },
+      ], 0));
+      try {
+        const { rerender } = renderHook(() => useKeyboardShortcuts());
+        press("j");
+        expect(mockUiState.selectMessage).toHaveBeenLastCalledWith(5);
+        mockUiState.selectedMessageUid = 5;
+        rerender();
+        press("j");
+        expect(mockUiState.selectMessage).toHaveBeenLastCalledWith(4);
+        mockUiState.selectedMessageUid = 4;
+        rerender();
+        press("j");
+        expect(mockUiState.selectMessage).toHaveBeenLastCalledWith(8);
+        press("k");
+        expect(mockUiState.selectMessage).toHaveBeenLastCalledWith(5);
+        // A message shown by its collapsed conversation's row (at 1): from there.
+        mockUiState.selectedMessageUid = 3;
+        rerender();
+        act(() => useConversationRowsStore.getState().setOrder([{ folder: "INBOX", uid: 7 }, { folder: "INBOX", uid: 9 }, { folder: "INBOX", uid: 8 }], 1));
+        press("j");
+        expect(mockUiState.selectMessage).toHaveBeenLastCalledWith(8);
+      } finally {
+        act(() => useConversationRowsStore.getState().setOrder(null));
+      }
     });
 
     it("u goes back to the list (it no longer toggles read)", () => {

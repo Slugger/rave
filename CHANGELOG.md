@@ -6,6 +6,17 @@ version may change configuration or behaviour. Details of each change are in
 
 ## [Unreleased]
 
+### Added
+
+- **Expandable conversations in the message list** (conversation view): a conversation's count
+  badge lists its messages under its row, newest first, one line each, those in other folders
+  (a reply in Sent) with the folder's name. A click opens one, in its own folder. Opening an
+  older message of a conversation (from the thread view) expands its row by itself, with that
+  message highlighted and scrolled to; it folds away again when another conversation is opened,
+  unless it was expanded by hand. `j`/`k` step through an expanded conversation's messages in
+  the folder. Expanding marks nothing read: the list asks the new
+  `GET /api/messages/{folder}/{uid}/thread`, which reads the cache only.
+
 ### Fixed
 
 - **Opening a message of the conversation in another folder** (a reply in Sent, from the thread

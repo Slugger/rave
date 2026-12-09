@@ -1895,7 +1895,10 @@
     "filterHint": "Wie {operator} in der Suche",
     "emptyFiltered": "Keine Nachrichten entsprechen den Filtern",
     "clearFilters": "Filter löschen",
-    "mailFor": "Post für {account}"
+    "mailFor": "Post für {account}",
+    "expandConversation": "Die {count} Nachrichten der Unterhaltung anzeigen",
+    "collapseConversation": "Nachrichten der Unterhaltung ausblenden",
+    "conversationLoading": "Unterhaltung wird geladen…"
   },
   "bulk": {
     "confirmDeleteForever": "{count, plural, one {Diese Nachricht endgültig löschen? Das lässt sich nicht rückgängig machen.} other {Diese # Nachrichten endgültig löschen? Das lässt sich nicht rückgängig machen.}}",

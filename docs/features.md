@@ -81,6 +81,10 @@ More in [attachment search](attachment-search.md).
 ### Reading and writing
 
 - Conversations as a tree: the replies of a thread in order, with the open message marked.
+- In conversation view the message list has one row per conversation; its count badge expands it
+  into its messages (newest first, those in other folders such as Sent marked with the folder),
+  as in Outlook. Opening an older message of a conversation expands its row by itself and marks
+  the message there; another conversation opened folds it away again, unless you expanded it.
 - Compose in a window you can move and enlarge; recipients complete from your contacts and the
   people you write to most recently (or A–Z). Templates, *Send later*, undo send, a
   reminder when the text mentions an attachment that is not there, and in-browser PGP.

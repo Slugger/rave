@@ -15,6 +15,7 @@ import { createMatcher, isTypingTarget } from "@/lib/shortcuts/engine";
 import { ALLOWED_WHILE_TYPING, resolveBindings, type ShortcutAction } from "@/lib/shortcuts/presets";
 import { runLastUndo, runShortcutHandler } from "@/lib/shortcuts/handlers";
 import { snoozedFolderName } from "@/lib/snoozedFolder";
+import { useConversationRowsStore } from "@/stores/useConversationRowsStore";
 
 /** Focus the settings search on screen; on a phone's tab page, go to the list first. */
 function focusSettingsSearch() {
@@ -101,6 +102,9 @@ export function useKeyboardShortcuts() {
    * results or the folder), or after / before the list's cursor when the
    * message was closed. With neither: the first (next) or, in search
    * results, the last (previous); in a folder the first either way.
+   * In conversation view the folder's order is the list's lines
+   * (useConversationRowsStore): an expanded conversation's messages are
+   * stepped through one by one.
    */
   const neighbour = useCallback(
     (direction: "next" | "prev"): Target | null => {
@@ -119,13 +123,22 @@ export function useKeyboardShortcuts() {
             : searchResults[direction === "next" ? i + 1 : i - 1];
         return r ? { folder: r.folder_name, uid: r.uid } : null;
       }
+      const { order, orderAt } = useConversationRowsStore.getState();
+      if (order && !activeTagId) {
+        if (order.length === 0) return null;
+        let i = anchor === null ? -1 : order.findIndex((r) => r.folder === activeFolder && r.uid === anchor);
+        // A message shown by its conversation's (collapsed) row.
+        if (i === -1 && anchor !== null) i = orderAt;
+        if (i === -1) return order[0];
+        return order[direction === "next" ? i + 1 : i - 1] ?? null;
+      }
       if (folderMessages.length === 0) return null;
       const i = anchor === null ? -1 : folderMessages.findIndex((m) => m.uid === anchor && m.folder_name === activeFolder);
       if (i === -1) return { folder: folderMessages[0].folder_name, uid: folderMessages[0].uid };
       const m = folderMessages[direction === "next" ? i + 1 : i - 1];
       return m ? { folder: m.folder_name, uid: m.uid } : null;
     },
-    [hasActiveSearch, searchResults, folderMessages, selectedMessageUid, listCursorUid, activeFolder],
+    [hasActiveSearch, searchResults, folderMessages, selectedMessageUid, listCursorUid, activeFolder, activeTagId],
   );
 
   const goTo = useCallback(
@@ -253,10 +266,12 @@ export function useKeyboardShortcuts() {
           if (uid === null) {
             // The row under the list's cursor (a message just closed), else the first.
             const cursor = ui.listCursorUid;
+            const order = useConversationRowsStore.getState().order;
             const onScreen = (u: number) =>
               hasActiveSearch
                 ? searchResults.some((r) => r.folder_name === activeFolder && r.uid === u)
-                : folderMessages.some((m) => m.uid === u && m.folder_name === activeFolder);
+                : folderMessages.some((m) => m.uid === u && m.folder_name === activeFolder) ||
+                  (!!order && order.some((r) => r.folder === activeFolder && r.uid === u));
             if (cursor !== null && onScreen(cursor)) {
               goTo({ folder: activeFolder, uid: cursor });
               return true;

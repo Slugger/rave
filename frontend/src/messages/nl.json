@@ -1895,7 +1895,10 @@
     "filterHint": "Hetzelfde als {operator} bij zoeken",
     "emptyFiltered": "Geen berichten voldoen aan de filters",
     "clearFilters": "Filters wissen",
-    "mailFor": "Mail voor {account}"
+    "mailFor": "Mail voor {account}",
+    "expandConversation": "De {count} berichten van het gesprek tonen",
+    "collapseConversation": "Berichten van het gesprek verbergen",
+    "conversationLoading": "Gesprek laden…"
   },
   "bulk": {
     "confirmDeleteForever": "{count, plural, one {Dit bericht definitief verwijderen? Dit kan niet ongedaan worden gemaakt.} other {Deze # berichten definitief verwijderen? Dit kan niet ongedaan worden gemaakt.}}",

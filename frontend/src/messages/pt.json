@@ -1895,7 +1895,10 @@
     "filterHint": "O mesmo que {operator} na busca",
     "emptyFiltered": "Nenhuma mensagem corresponde aos filtros",
     "clearFilters": "Limpar filtros",
-    "mailFor": "E-mail para {account}"
+    "mailFor": "E-mail para {account}",
+    "expandConversation": "Mostrar as {count} mensagens da conversa",
+    "collapseConversation": "Ocultar as mensagens da conversa",
+    "conversationLoading": "A carregar a conversa…"
   },
   "bulk": {
     "confirmDeleteForever": "{count, plural, one {Excluir esta mensagem permanentemente? Não é possível desfazer.} other {Excluir estas # mensagens permanentemente? Não é possível desfazer.}}",

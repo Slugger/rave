@@ -1895,7 +1895,10 @@
     "filterHint": "Samma som {operator} i sökningen",
     "emptyFiltered": "Inga meddelanden matchar filtren",
     "clearFilters": "Rensa filter",
-    "mailFor": "Post till {account}"
+    "mailFor": "Post till {account}",
+    "expandConversation": "Visa konversationens {count} meddelanden",
+    "collapseConversation": "Dölj konversationens meddelanden",
+    "conversationLoading": "Hämtar konversationen…"
   },
   "bulk": {
     "confirmDeleteForever": "{count, plural, one {Radera meddelandet för gott? Det går inte att ångra.} other {Radera de # meddelandena för gott? Det går inte att ångra.}}",
