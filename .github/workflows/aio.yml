@@ -1,0 +1,156 @@
+name: AIO image
+
+# The all-in-one image (deploy/aio: Rave + Dovecot in one container, for
+# Unraid and TrueNAS SCALE), published as ghcr.io/<owner>/rave-aio:
+#
+#   <version>   e.g. 0.11.0, the release's Rave with the Dovecot pinned in it
+#   <minor>     e.g. 0.11
+#   latest      the newest release
+#
+# Built from the published Rave image of that release (nothing is compiled
+# here) on top of the Dovecot image deploy/aio/Dockerfile pins, so Rave and
+# Dovecot move in lockstep: a Dovecot upgrade comes with a Rave release.
+#
+#   - On a release: called by ci.yml once the release's Rave image is pushed.
+#   - Weekly: the newest release is built again from scratch (fresh base
+#     image, Debian's security updates applied) under the same tags, so an
+#     install that pulls `latest` or its version tag gets them.
+#   - By hand (workflow_dispatch): any release, e.g. after a Dovecot image
+#     rebuild; `latest` moves only for the newest release.
+
+on:
+  workflow_call:
+    inputs:
+      version:
+        description: Release tag (v0.11.0); empty for the newest
+        type: string
+        required: false
+        default: ""
+  schedule:
+    # Mondays 04:17 UTC.
+    - cron: "17 4 * * 1"
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Release tag (v0.11.0); empty for the newest
+        type: string
+        required: false
+        default: ""
+
+permissions:
+  contents: read
+  packages: write
+
+concurrency:
+  group: aio-${{ inputs.version || 'newest' }}
+  cancel-in-progress: false
+
+jobs:
+  aio:
+    name: AIO image (build, test, push)
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Which release
+        id: rel
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
+        run: |
+          set -euo pipefail
+          newest=$(git tag -l 'v*' --sort=-v:refname | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | head -1)
+          tag=${INPUT_VERSION:-$newest}
+          [[ $tag == v* ]] || tag="v$tag"
+          git rev-parse -q --verify "refs/tags/$tag" >/dev/null || { echo "::error::no tag $tag"; exit 1; }
+          version=${tag#v}
+          {
+            echo "tag=$tag"
+            echo "version=$version"
+            echo "minor=$(cut -d. -f1-2 <<<"$version")"
+            echo "latest=$([[ $tag == "$newest" ]] && echo true || echo false)"
+          } >> "$GITHUB_OUTPUT"
+          echo "Building rave-aio $version (newest release: $newest)"
+
+      # The release's own deploy/aio files (and test.sh).
+      - name: Check out the release
+        run: |
+          git checkout -q "${{ steps.rel.outputs.tag }}"
+          test -f deploy/aio/Dockerfile || { echo "::error::${{ steps.rel.outputs.tag }} has no deploy/aio (the AIO image starts with a later release)"; exit 1; }
+
+      - name: Dovecot version
+        id: dovecot
+        run: |
+          pin=$(sed -n 's/^ARG DOVECOT_IMAGE=//p' deploy/aio/Dockerfile)
+          version=${pin#*:}
+          echo "image=$pin" >> "$GITHUB_OUTPUT"
+          echo "version=${version%-root}" >> "$GITHUB_OUTPUT"
+
+      - name: Image name
+        run: echo "AIO_IMAGE=ghcr.io/${GITHUB_REPOSITORY,,}-aio" >> "$GITHUB_ENV"
+
+      - name: Set up QEMU (arm64)
+        uses: docker/setup-qemu-action@v3
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Log in to GHCR
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.repository_owner }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Docker metadata
+        id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ${{ env.AIO_IMAGE }}
+          tags: |
+            type=raw,value=${{ steps.rel.outputs.version }}
+            type=raw,value=${{ steps.rel.outputs.minor }}
+            type=raw,value=latest,enable=${{ steps.rel.outputs.latest }}
+          labels: |
+            org.opencontainers.image.title=rave-aio
+            org.opencontainers.image.version=${{ steps.rel.outputs.version }}
+
+      # No cache and a fresh pull: the point of the weekly run is the newest
+      # Debian packages and Dovecot image. Only an apt upgrade and copies, so
+      # it is quick even for arm64 under QEMU.
+      - name: Build (amd64, for the test)
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: deploy/aio/Dockerfile
+          platforms: linux/amd64
+          pull: true
+          no-cache: true
+          load: true
+          tags: rave-aio:ci
+          build-args: |
+            RAVE_IMAGE=ghcr.io/${{ github.repository }}:${{ steps.rel.outputs.version }}
+            RAVE_VERSION=${{ steps.rel.outputs.version }}
+            DOVECOT_VERSION=${{ steps.dovecot.outputs.version }}
+
+      - name: Test (deploy/aio/test.sh)
+        run: RAVE_AIO_TEST_IMAGE=rave-aio:ci bash deploy/aio/test.sh
+
+      - name: Build and push (amd64, arm64)
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: deploy/aio/Dockerfile
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          build-args: |
+            RAVE_IMAGE=ghcr.io/${{ github.repository }}:${{ steps.rel.outputs.version }}
+            RAVE_VERSION=${{ steps.rel.outputs.version }}
+            DOVECOT_VERSION=${{ steps.dovecot.outputs.version }}
+
+      - name: Inspect
+        run: docker buildx imagetools inspect "$AIO_IMAGE:${{ steps.rel.outputs.version }}"
