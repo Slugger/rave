@@ -2,6 +2,8 @@
 
 Rave speaks plain HTTP on port 3001. Put a reverse proxy with HTTPS in front of it: browsers
 only allow the parts below on a secure origin.
+Without a domain or an open port, [Reaching Rave from outside your home](remote-access.md)
+covers Tailscale, VPNs and Cloudflare Tunnel.
 
 | Needs HTTPS | Why |
 |---|---|

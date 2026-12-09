@@ -38,6 +38,10 @@ shell: [CasaOS and ZimaOS](casaos.md).
 setting a field in the platform's form, Tika as a second container if you want attachment search:
 [Unraid](unraid.md), [TrueNAS SCALE](truenas.md) ([the image](../deploy/aio/README.md)).
 
+**From outside your home:** the home-server apps answer over plain http on the LAN; for your phone
+away from home, app install, notifications and passkeys, see
+[Reaching Rave from outside your home](remote-access.md) (Tailscale is the easy way).
+
 <p align="center">
   <img src="screenshots/desktop-inbox.webp" alt="Rave after sign-in, with mail in it: folders with the Inbox expanded into its accounts, the message list with quick filters, and an open message" width="100%">
 </p>
@@ -87,7 +91,8 @@ Podman: [Virtualmin](virtualmin.md).
   the Proxmox/LXC install; `docker compose pull && docker compose up -d` for Rave alone. Migrations run at start. Images:
   `latest`, `sha-<commit>` per build, and version tags such as `0.3.0`.
 - **Configuration:** [all settings](configuration.md).
-- **Phones and desktops:** [Browser, PWA and Android app](apps.md).
+- **Phones and desktops:** [Browser, PWA and Android app](apps.md); from outside your home:
+  [remote access](remote-access.md).
 
 More: [changelog](../CHANGELOG.md) · [what Rave adds to Rav](changes.md) ·
 [Google calendars](google-calendar.md) · [roadmap](../ROADMAP.md)

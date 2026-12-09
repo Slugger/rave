@@ -34,6 +34,10 @@ version may change configuration or behaviour. Details of each change are in
   Advanced → View logs). Dovecot and Tika are only on the app's own network. umbrelOS does not
   pass on the client's address, so `TRUSTED_PROXIES` stays empty and the sign-in limits count
   all clients together. Tested on umbrelOS 2.0.1 (amd64).
+- **Remote access guide** ([docs/remote-access.md](docs/remote-access.md)): reaching a home-server
+  Rave from outside, with Tailscale (`tailscale serve`), a VPN, or Cloudflare Tunnel and an open
+  port; what needs https, the settings each way needs, why notifications arrive with the VPN off,
+  and what is tied to the address (passkeys, the installed app, push).
 
 ### Fixed
 
