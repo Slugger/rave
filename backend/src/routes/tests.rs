@@ -3489,6 +3489,79 @@
         assert_eq!(body.as_ref(), b"From: test@example.com\r\nSubject: Test\r\n\r\nBody");
     }
 
+    /// `GET /api/messages/{folder}/{uid}/thread`: the conversation across
+    /// folders, oldest first, from the cache; asks IMAP nothing and leaves
+    /// the flags and the body cache alone (the list expands conversations
+    /// with it, which must not mark anything read).
+    #[tokio::test]
+    async fn get_thread_lists_the_conversation_without_reading_it() {
+        let static_dir = setup_static_dir();
+        let data_dir = TempDir::new().unwrap();
+        let data_path = data_dir.path().to_str().unwrap();
+        let config = test_config_with_imap(static_dir.path().to_str().unwrap(), data_path);
+        let store = test_store();
+        let (browser_id, account_id, token) = setup_test_account(&store, "alice@example.com");
+        let cipher = crate::folder_cipher::FolderCipher::from_session_token(&token);
+        let inbox_id = cipher.encrypt("INBOX");
+        let user_hash = crate::auth::user_data::hash_email("alice@example.com");
+        provision_user_db(data_path, &user_hash);
+        {
+            let conn = test_open_db(data_path, &user_hash);
+            for name in ["INBOX", "Sent"] {
+                crate::db::folders::upsert_folder(&conn, UpsertFolderParams { name, delimiter: None, parent: None, flags_csv: "", is_subscribed: true, total_count: 2, unread_count: 1, uid_validity: 0, highest_modseq: 0 }).unwrap();
+            }
+            let msg = |message_id: Option<&'static str>, in_reply_to: Option<&'static str>, refs: Option<&'static str>, subject: &'static str, epoch: i64, flags: &'static str| UpsertMessageParams { message_id, in_reply_to, references_header: refs, subject, from_address: "a@example.com", from_name: "A", to_json: "[]", cc_json: "[]", date: "", date_epoch: epoch, flags_csv: flags, size: 64, has_attachments: false, snippet: "", reaction: None };
+            crate::db::messages::upsert_message(&conn, "INBOX", 1, msg(Some("<a@x>"), None, None, "Plan", 100, "")).unwrap();
+            crate::db::messages::upsert_message(&conn, "Sent", 5, msg(Some("<b@x>"), Some("<a@x>"), Some("<a@x>"), "Re: Plan", 200, "\\Seen")).unwrap();
+            crate::db::messages::upsert_message(&conn, "INBOX", 2, msg(Some("<c@x>"), Some("<b@x>"), Some("<a@x> <b@x>"), "Re: Plan", 300, "")).unwrap();
+            crate::db::messages::upsert_message(&conn, "INBOX", 3, msg(None, None, None, "Alone", 400, "")).unwrap();
+        }
+        // Any IMAP call would fail: the thread comes from the cache.
+        let imap_client: Arc<dyn ImapClient> = Arc::new(MockImapClient::new());
+        let app = create_router(AppServices { config, store, imap_client, search_engine: test_search_engine(data_path), db_pool_manager: test_db_pool_manager(data_path), ..test_services("/tmp") });
+
+        let req = Request::builder().uri(format!("/api/messages/{inbox_id}/1/thread")).header("x-requested-with", "XMLHttpRequest");
+        let response = app.clone().oneshot(req.body(Body::empty()).unwrap()).await.unwrap();
+        assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+
+        let get = |uid: u32| {
+            let mut req = Request::builder().uri(format!("/api/messages/{inbox_id}/{uid}/thread")).header("x-requested-with", "XMLHttpRequest");
+            for (name, value) in auth_headers(&browser_id, &account_id, &token) {
+                req = req.header(name, value);
+            }
+            req.body(Body::empty()).unwrap()
+        };
+        let thread_of = |body: &[u8]| -> Vec<(String, u64)> {
+            let v: serde_json::Value = serde_json::from_slice(body).unwrap();
+            v["thread"].as_array().unwrap().iter().map(|m| (m["folder_name"].as_str().unwrap().to_string(), m["uid"].as_u64().unwrap())).collect()
+        };
+
+        // From the newest message: all three, oldest first, the Sent reply included.
+        let response = app.clone().oneshot(get(2)).await.unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let body = response.into_body().collect().await.unwrap().to_bytes();
+        assert_eq!(thread_of(&body), vec![("INBOX".into(), 1), ("Sent".into(), 5), ("INBOX".into(), 2)]);
+        let v: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert!(v["thread"][1]["folder_id"].is_string());
+
+        // Without a Message-ID: the message alone.
+        let response = app.clone().oneshot(get(3)).await.unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let body = response.into_body().collect().await.unwrap().to_bytes();
+        assert_eq!(thread_of(&body), vec![("INBOX".into(), 3)]);
+
+        // Not in the cache.
+        let response = app.oneshot(get(99)).await.unwrap();
+        assert_eq!(response.status(), StatusCode::NOT_FOUND);
+
+        // Nothing was marked read or noted as opened.
+        let conn = test_open_db(data_path, &user_hash);
+        let flags: String = conn.query_row("SELECT flags FROM messages WHERE folder = 'INBOX' AND uid = 2", [], |r| r.get(0)).unwrap();
+        assert!(!flags.contains("Seen"));
+        let opened: i64 = conn.query_row("SELECT body_opened_at FROM messages WHERE folder = 'INBOX' AND uid = 2", [], |r| r.get(0)).unwrap();
+        assert_eq!(opened, 0);
+    }
+
     /// Download attachment 0 of INBOX/42, sent as application/octet-stream
     /// with the given name and data. Returns (content-type, content-disposition).
     async fn download_octet_stream(filename: &str, data: &[u8]) -> (String, String) {

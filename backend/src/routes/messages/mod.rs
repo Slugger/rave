@@ -652,6 +652,61 @@ pub async fn get_message_by_message_id(
 /// Fetches from IMAP and caches if not already cached: never fetched yet, or
 /// dropped by the body cache policy (`crate::body_cache`). Either way the
 /// message counts as opened now, which keeps its body cached for a while.
+/// A cached message as a member of a conversation.
+fn thread_message(cipher: &crate::folder_cipher::FolderCipher, m: db::messages::CachedMessage) -> ThreadMessage {
+    ThreadMessage {
+        uid: m.uid,
+        folder_id: cipher.encrypt(&m.folder),
+        folder_name: m.folder,
+        message_id: m.message_id,
+        in_reply_to: m.in_reply_to,
+        subject: m.subject,
+        from_address: m.from_address,
+        from_name: m.from_name,
+        to_addresses: m.to_addresses,
+        cc_addresses: m.cc_addresses,
+        date: m.date,
+        flags: m.flags,
+        size: m.size,
+        has_attachments: m.has_attachments,
+        snippet: m.snippet,
+    }
+}
+
+/// `GET /api/messages/{folder}/{uid}/thread`: the message's conversation
+/// across folders, oldest first, as the reading pane's `thread` lists it, from
+/// the cache only. For the message list's expanded conversations: unlike
+/// opening the message it fetches no body and notes nothing (no `\Seen`, no
+/// body-cache "opened" time). A message without a Message-ID is a
+/// conversation of its own; one not in the cache is 404.
+pub async fn get_thread(
+    Extension(session): Extension<SessionState>,
+    Extension(db_pool_manager): Extension<Arc<db::pool::DbPoolManager>>,
+    Path((folder_id, uid)): Path<(FolderId, u32)>,
+) -> Result<Json<ThreadResponse>, AppError> {
+    let cipher = cipher_for(&session);
+    let folder = cipher.decrypt(&folder_id)?;
+    let members = {
+        let folder = folder.clone();
+        db::pool::with_user_db(&db_pool_manager, &session.user_hash, move |conn| {
+            let Some(msg) = db::messages::get_single_message(conn, &folder, uid)? else {
+                return Ok(None);
+            };
+            let thread = match msg.message_id.as_deref().filter(|id| !id.is_empty()) {
+                Some(id) => db::messages::get_full_thread(conn, id, msg.references_header.as_deref())?,
+                None => vec![],
+            };
+            // The message itself is always a member (a thread lookup by
+            // Message-ID that misses it would leave it out).
+            Ok(Some(if thread.iter().any(|m| m.uid == msg.uid && m.folder == msg.folder) { thread } else { vec![msg] }))
+        })
+        .await
+        .map_err(AppError::InternalError)?
+    };
+    let members = members.ok_or_else(|| AppError::NotFound(format!("Message UID {uid} not found in folder {folder}")))?;
+    Ok(Json(ThreadResponse { thread: members.into_iter().map(|m| thread_message(&cipher, m)).collect() }))
+}
+
 pub async fn get_message(
     Extension(session): Extension<SessionState>,
     Extension(config): Extension<Arc<AppConfig>>,
@@ -881,26 +936,7 @@ pub async fn get_message(
     }
 
     let resp_cipher = cipher_for(&session);
-    let thread: Vec<ThreadMessage> = thread_messages
-        .into_iter()
-        .map(|m| ThreadMessage {
-            uid: m.uid,
-            folder_id: resp_cipher.encrypt(&m.folder),
-            folder_name: m.folder.clone(),
-            message_id: m.message_id,
-            in_reply_to: m.in_reply_to,
-            subject: m.subject,
-            from_address: m.from_address,
-            from_name: m.from_name,
-            to_addresses: m.to_addresses,
-            cc_addresses: m.cc_addresses,
-            date: m.date,
-            flags: m.flags,
-            size: m.size,
-            has_attachments: m.has_attachments,
-            snippet: m.snippet,
-        })
-        .collect();
+    let thread: Vec<ThreadMessage> = thread_messages.into_iter().map(|m| thread_message(&resp_cipher, m)).collect();
 
     // If link proxy is enabled, rewrite all http(s) hrefs in the HTML body.
     // We do this at response time (not cache time) so toggling the feature

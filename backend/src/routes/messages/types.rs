@@ -355,6 +355,16 @@ pub(crate) struct MessageDetailResponse {
     pub(crate) fetched_from: Option<String>,
 }
 
+/// Response for `GET /api/messages/:folder/:uid/thread`: the message's
+/// conversation across folders, oldest first (the reading pane's `thread`),
+/// without the body. Reading it changes nothing: no flag, no body fetch.
+#[derive(Serialize)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts-export", ts(export))]
+pub(crate) struct ThreadResponse {
+    pub(crate) thread: Vec<ThreadMessage>,
+}
+
 /// A message summary within a thread.
 #[derive(Serialize)]
 #[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]

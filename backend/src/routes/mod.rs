@@ -740,6 +740,7 @@ pub fn create_router(svc: AppServices) -> Router {
         .route("/messages/{folder}/{uid}/unsubscribe", post(messages::unsubscribe::unsubscribe))
         .route("/messages/{folder}/{uid}", get(messages::get_message))
         .route("/messages/{folder}/{uid}/raw", get(messages::raw::download_raw))
+        .route("/messages/{folder}/{uid}/thread", get(messages::get_thread))
         .route(
             "/messages/{folder}/{uid}/invite",
             get(messages::invite::get_invite).post(messages::invite::reply_invite),
