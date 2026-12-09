@@ -34,8 +34,11 @@ administrator in the browser.
    shows **Create the first administrator**.
 2. Find the **setup code** in Rave's log. Rave prints it when it starts, between the lines
    `Rave first-run setup`:
-   - **CasaOS:** the app's menu → *Settings*, the *Terminal and Logs* icon at the top → *Logs*.
-   - **ZimaOS:** the app's menu → *Logs*.
+   - **CasaOS:** the **⋮** at the top right of the Rave card → *Settings*, then the terminal
+     icon at the top right of the *rave Settings* window → the *Logs* tab. It shows all three
+     services in one log; the code is in the lines that start with `rave`.
+   - **ZimaOS:** the **⋯** at the top right of the Rave card → *Logs*, and the *rave* tab (or
+     *All*).
    - **A shell on the host:** `docker logs rave 2>&1 | grep -A4 'first-run setup'`.
 
    Copy the code into the page, choose a login (`admin`, or an address such as
@@ -102,19 +105,20 @@ trusted every private address in `TRUSTED_PROXIES`; empty it (or narrow it to yo
 
 **From the App Store:** the app's update when a new version is listed.
 
-**A custom install:** open the app's settings (CasaOS: the app's menu → *Settings*; ZimaOS:
-*Manage*), and on the **rave** tab change the tag to the new version, for example `0.11.0`. Press
-*Save*: the new image is pulled and the container recreated. Database migrations run at start;
-the mail, users and settings in `/DATA/AppData/rave` stay. Read the [changelog](../CHANGELOG.md)
-first.
+**A custom install:** open the app's settings (CasaOS: the **⋮** on the Rave card → *Settings*;
+ZimaOS: the **⋯** on the Rave card → *Manage*), and on the **rave** tab change the tag to the new
+version, for example `0.11.0`. Press *Save*: the new image is pulled and the container
+recreated. Database migrations run at start; the mail, users and settings in
+`/DATA/AppData/rave` stay. Read the [changelog](../CHANGELOG.md) first.
 
 ## A shell when you need one
 
 Everything day to day is in the web: users (Settings → Administration → Users), passwords,
 accounts and filters. For the rest, the [stack guide](../deploy/stack/README.md) applies, with
-`docker exec` in place of `./rave-stack`. ZimaOS has a terminal in each app's menu
-(*Terminal*), and CasaOS one in the app's settings (the terminal icon at the top). For example, a
-new password for a user when no administrator can sign in, from the **rave** container:
+`docker exec` in place of `./rave-stack`. ZimaOS has a terminal in each app's menu (the **⋯**
+on the card → *Terminal*, with a tab per container), and CasaOS one in the app's settings (the
+terminal icon at the top right → *Terminal*). For example, a new password for a user when no
+administrator can sign in, from the **rave** container:
 
 ```bash
 printf '{"op":"set_password","username":"anna","password":"new password here"}' |

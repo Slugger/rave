@@ -154,8 +154,12 @@ services:
       - type: bind
         source: /DATA/AppData/$AppID/mail
         target: /srv/vmail
+    # The doveadm HTTP port, not IMAP: a bare connection to IMAP logs
+    # "Login aborted" every 10 s, and CasaOS shows all three services in
+    # one log, where that buried the setup code. Dovecot opens all its
+    # ports together.
     healthcheck:
-      test: ["CMD", "nc", "-z", "127.0.0.1", "143"]
+      test: ["CMD", "nc", "-z", "127.0.0.1", "8080"]
       interval: 10s
       timeout: 3s
       retries: 6
@@ -433,7 +437,7 @@ x-casaos:
   tips:
     before_install:
       en_US: |
-        After the install, open Rave: it asks you to create the first administrator. It wants a setup code, which Rave prints in its log when it starts: open the app's log (CasaOS: the app's settings, Terminal and Logs; ZimaOS: the app's menu, Logs) and copy the code from the lines "Rave first-run setup". The code changes when Rave restarts.
+        After the install, open Rave: it asks you to create the first administrator. It wants a setup code, which Rave prints in its log when it starts: open the app's log (CasaOS: the app card's menu, Settings, the terminal icon at the top right, Logs tab; ZimaOS: the app card's menu, Logs, rave tab) and copy the code from the lines "Rave first-run setup". The code changes when Rave restarts.
 
         Then sign in and add your mail accounts under Settings -> My account -> Accounts. More people: Settings -> Administration -> Users (the administrator needs an authenticator app first).
 
@@ -442,7 +446,7 @@ x-casaos:
   repo: https://github.com/henrikekblad/rave
   docs: https://rave.sensnology.se/docs/casaos
   support: https://github.com/henrikekblad/rave/issues
-  version: "0.10.0"
-  update_at: "2026-12-08"
+  version: "0.10.2"
+  update_at: "2026-12-09"
   release_notes:
     en_US: First version in the App Store.
