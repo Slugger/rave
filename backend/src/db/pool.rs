@@ -369,6 +369,7 @@ const MIGRATIONS: &[(u32, &str)] = &[
     (106, include_str!("../../migrations/V106__contacts_without_address.sql")),
     (107, include_str!("../../migrations/V107__inbox_source_known_accounts.sql")),
     (108, include_str!("../../migrations/V108__inbox_source_filtered_accounts.sql")),
+    (109, include_str!("../../migrations/V109__date_recheck.sql")),
 ];
 
 #[cfg(test)]
@@ -558,6 +559,42 @@ mod tests {
         assert_eq!(migrate("Company", 0), unchanged);
         assert_eq!(migrate("", 1), unchanged);
         assert_eq!(migrate("inbox", 1), unchanged);
+    }
+
+    /// V109 notes the cached rows still dated in the future for the sync to
+    /// read again, per folder on the (folder, date_epoch) index.
+    #[test]
+    fn date_recheck_migration_notes_future_rows() {
+        let conn = Connection::open_in_memory().unwrap();
+        for &(version, sql) in MIGRATIONS.iter().filter(|(v, _)| *v < 109) {
+            conn.execute_batch(sql).unwrap();
+            conn.execute_batch(&format!("PRAGMA user_version = {version};")).unwrap();
+        }
+        conn.execute_batch("INSERT INTO folders (name) VALUES ('INBOX'), ('Junk');").unwrap();
+        let now = chrono::Utc::now().timestamp();
+        for (folder, uid, epoch) in [("INBOX", 1, now - 86_400), ("INBOX", 2, now + 16 * 86_400), ("Junk", 3, now + 3600), ("Junk", 4, 0)] {
+            conn.execute(
+                "INSERT INTO messages (folder, uid, subject, from_address, from_name, to_addresses, cc_addresses, date, flags, date_epoch) VALUES (?1, ?2, '', '', '', '[]', '[]', '', '', ?3)",
+                rusqlite::params![folder, uid, epoch],
+            )
+            .unwrap();
+        }
+        let (_, v109) = MIGRATIONS.iter().find(|(v, _)| *v == 109).unwrap();
+        conn.execute_batch(v109).unwrap();
+        let mut stmt = conn.prepare("SELECT folder, uid FROM date_recheck ORDER BY uid").unwrap();
+        let got: Vec<(String, u32)> = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?))).unwrap().map(Result::unwrap).collect();
+        assert_eq!(got, vec![("INBOX".to_string(), 2), ("Junk".to_string(), 3)]);
+
+        let plan: Vec<String> = conn
+            .prepare(
+                "EXPLAIN QUERY PLAN SELECT folder, uid FROM messages WHERE folder IN (SELECT name FROM folders) AND date_epoch > CAST(strftime('%s', 'now') AS INTEGER)",
+            )
+            .unwrap()
+            .query_map([], |r| r.get::<_, String>(3))
+            .unwrap()
+            .map(Result::unwrap)
+            .collect();
+        assert!(plan.iter().any(|p| p.contains("USING") && p.contains("INDEX") && p.contains("date_epoch>?")), "{plan:?}");
     }
 
     /// V083 makes CalDAV calendars the server lets the user write to

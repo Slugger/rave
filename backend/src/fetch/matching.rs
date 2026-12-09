@@ -7,6 +7,11 @@
 //! copy here can differ by an added header, or by the DKIM signature Gmail
 //! adds to its Sent copy).
 //!
+//! The copy here is listed at its arrival time when its Date lies more than a
+//! day after it (`crate::db::messages::effective_date_epoch`): then its date
+//! here is an arrival time no earlier than the arrival at the source (APPEND
+//! keeps that, LMTP delivers later) and before the claimed Date.
+//!
 //! Mail the user sent (From one of their own addresses) must be matched by a
 //! copy in the Sent folder here: that is where Rave saves what it sends, while
 //! a forged copy sent to the user lands in the Inbox (or Junk) and must not get
@@ -49,9 +54,23 @@ pub fn same_message(meta: &RemoteMeta, copies: &[LocalCopy], own: &HashSet<Strin
         return false;
     }
     let sent_by_user = in_sent || own.contains(&from);
+    let arrival = meta.internal_date.map(|d| d.timestamp());
     copies.iter().any(|c| {
-        c.from == from && c.date_epoch == date && sizes_match(c.size, meta.size) && (!sent_by_user || c.sent)
+        c.from == from && same_date(c.date_epoch, date, arrival) && sizes_match(c.size, meta.size) && (!sent_by_user || c.sent)
     })
+}
+
+/// Whether a copy listed here at `here` has the Date `header` (both Unix
+/// seconds) of a message that arrived at the source at `arrival`: the same
+/// Date, or, for a Date more than a day after that arrival, a later arrival
+/// here that replaced it (see the module comment).
+fn same_date(here: i64, header: i64, arrival: Option<i64>) -> bool {
+    here == header
+        || arrival.is_some_and(|a| {
+            header > a + crate::db::messages::DATE_TOLERANCE_SECS
+                && here >= a
+                && here < header - crate::db::messages::DATE_TOLERANCE_SECS
+        })
 }
 
 /// Senders of the most recent mail in the source's Sent folder: the
@@ -208,6 +227,25 @@ mod tests {
         let m = meta("Anna <alias@unknown.example>", DATE, 5000);
         assert!(!same_message(&m, &[copy("alias@unknown.example", 5000, false)], &own, true));
         assert!(same_message(&m, &[copy("alias@unknown.example", 5000, true)], &own, true));
+    }
+
+    /// A Date far after the arrival is listed here at the arrival time (APPEND
+    /// keeps it, LMTP delivers a little later): still the same message.
+    #[test]
+    fn a_future_date_matches_the_arrival_time_here() {
+        let own = HashSet::new();
+        let future = "Fri, 25 Dec 2026 10:00:00 +0000";
+        let arrived = chrono::DateTime::parse_from_rfc3339("2026-12-09T10:00:00+00:00").unwrap();
+        let m = RemoteMeta { internal_date: Some(arrived), ..meta("carol@example.com", future, 5000) };
+        let here = |at: i64| LocalCopy { date_epoch: at, ..copy("carol@example.com", 5000, false) };
+        let a = arrived.timestamp();
+        assert!(same_message(&m, &[here(a)], &own, false), "appended with the arrival time");
+        assert!(same_message(&m, &[here(a + 600)], &own, false), "delivered over LMTP later");
+        assert!(same_message(&m, &[here(crate::db::messages::parse_date_epoch(future))], &own, false), "cached before the rule");
+        assert!(!same_message(&m, &[here(a - 600)], &own, false), "before it arrived at the source");
+        // A believable Date still has to match exactly.
+        let near = RemoteMeta { internal_date: Some(arrived), ..meta("carol@example.com", "Wed, 9 Dec 2026 12:00:00 +0000", 5000) };
+        assert!(!same_message(&near, &[here(a)], &own, false));
     }
 
     #[test]

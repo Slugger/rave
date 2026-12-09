@@ -607,7 +607,8 @@ fn build_synthetic_message(uid: u32, folder: &str, raw_headers: &str, attachment
         from_name,
         to_addresses: String::from("[]"),
         cc_addresses: String::from("[]"),
-        date_epoch: crate::db::messages::parse_date_epoch(&date),
+        // No arrival time here: a far-future Date is listed as now.
+        date_epoch: crate::db::messages::effective_date_epoch(crate::db::messages::parse_date_epoch(&date), None, chrono::Utc::now().timestamp()),
         fetched_from: None,
         date,
         flags: String::new(),

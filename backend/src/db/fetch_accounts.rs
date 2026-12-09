@@ -571,7 +571,9 @@ pub struct LocalCopy {
     pub folder: String,
     /// The sender's address, lower case.
     pub from: String,
-    /// From the Date header (Unix seconds).
+    /// The time it is listed at here (Unix seconds): its Date header, or the
+    /// arrival time when the Date lies more than a day after that
+    /// (`crate::db::messages::effective_date_epoch`).
     pub date_epoch: i64,
     pub size: u32,
     /// In the Sent folder.

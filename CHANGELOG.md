@@ -11,6 +11,15 @@ version may change configuration or behaviour. Details of each change are in
 - The SQLite built into the server is 3.54.1 (was 3.49.1; rusqlite 0.41, refinery 0.10). Existing
   databases open as they are: no migrations, and the migration history is read unchanged.
 
+### Fixed
+
+- **Mail dated in the future**: spam (or mail from a sender with a wrong clock) whose Date lies
+  more than a day after it arrived no longer sorts to the top of the message list and stays
+  there. It is listed, and shown, at the time it arrived on the server; the date it claims is
+  still in its headers. Small clock differences and older mail copied or imported later keep
+  their own date. Messages already cached with a date in the future are corrected on the next
+  sync, without loading the folder again (migration V109, runs by itself).
+
 ## [0.10.5] – 2026-12-09
 
 ### Upgrading
