@@ -16,6 +16,12 @@ version may change configuration or behaviour. Details of each change are in
   unless it was expanded by hand. `j`/`k` step through an expanded conversation's messages in
   the folder. Expanding marks nothing read: the list asks the new
   `GET /api/messages/{folder}/{uid}/thread`, which reads the cache only.
+- **Conversations in search results**: a message opened from the thread view that is not a hit
+  itself (an older message, a reply in Sent) is listed under the hit you came from (after a
+  reload, the conversation's newest hit), with the conversation's other messages, highlighted and
+  scrolled to; those that are not hits are subdued. A click opens one. The search stays, also
+  when the thread view changes folder, and `j`/`k` step through those lines too. Search results
+  carry no message counts, so a hit cannot be expanded by hand.
 
 ### Fixed
 

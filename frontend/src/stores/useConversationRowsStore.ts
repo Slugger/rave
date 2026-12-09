@@ -38,10 +38,19 @@ interface ConversationRowsState {
    * conversation's row standing for the open message; -1 when none is.
    */
   orderAt: number;
+  /**
+   * The same for the search results (SearchResults): the hits, and the
+   * messages of a hit's conversation listed under it instead of the hit.
+   * Null while no search results are on screen (the hits are used then).
+   */
+  searchOrder: ListRowRef[] | null;
+  /** The place in `searchOrder` of the line shown as open; -1 when none is. */
+  searchOrderAt: number;
   toggleExpanded: (row: string) => void;
   setFolded: (folded: { row: string; open: string } | null) => void;
   resetExpanded: () => void;
   setOrder: (order: ListRowRef[] | null, at?: number) => void;
+  setSearchOrder: (order: ListRowRef[] | null, at?: number) => void;
 }
 
 export const useConversationRowsStore = create<ConversationRowsState>((set) => ({
@@ -49,9 +58,12 @@ export const useConversationRowsStore = create<ConversationRowsState>((set) => (
   folded: null,
   order: null,
   orderAt: -1,
+  searchOrder: null,
+  searchOrderAt: -1,
   toggleExpanded: (row) =>
     set((s) => ({ expanded: s.expanded.includes(row) ? s.expanded.filter((r) => r !== row) : [...s.expanded, row] })),
   setFolded: (folded) => set({ folded }),
   resetExpanded: () => set({ expanded: [], folded: null }),
   setOrder: (order, at = -1) => set({ order, orderAt: at }),
+  setSearchOrder: (order, at = -1) => set({ searchOrder: order, searchOrderAt: at }),
 }));

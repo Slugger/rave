@@ -2623,6 +2623,7 @@
     "loadFailed": "Kan zoekresultaten niet laden",
     "noResults": "Geen resultaten gevonden",
     "noResultsHint": "Probeer andere zoekwoorden of controleer de spelling",
+    "notAHit": "In het gesprek, geen zoekresultaat",
     "newestFirst": "Nieuwste eerst",
     "oldestFirst": "Oudste eerst",
     "date": "Datum",

@@ -7,6 +7,15 @@ import { cn } from "@/lib/utils";
 import type { ThreadMessage } from "@/types/message";
 import { formatFolderName } from "./FolderTree";
 
+/** Newest first, as the message list itself (and j goes down to the older ones). */
+export function newestFirst(thread: ThreadMessage[]): ThreadMessage[] {
+  const time = (m: ThreadMessage) => {
+    const t = Date.parse(m.date);
+    return Number.isNaN(t) ? 0 : t;
+  };
+  return [...thread].sort((a, b) => time(b) - time(a));
+}
+
 interface ConversationSubRowProps {
   message: ThreadMessage;
   /** The list's folder: a message elsewhere (a reply in Sent) gets a folder chip. */
@@ -18,6 +27,14 @@ interface ConversationSubRowProps {
   density: "compact" | "comfortable";
   mobile: boolean;
   suppressHover?: boolean;
+  /** The folder chip on every line (search results, which span folders). */
+  showFolder?: boolean;
+  /**
+   * Shown subdued: in search results, a message of the hit's conversation
+   * that does not match the search itself. `title` says why.
+   */
+  subdued?: boolean;
+  title?: string;
   onOpen: (message: ThreadMessage) => void;
 }
 
@@ -35,10 +52,14 @@ export const ConversationSubRow = memo(function ConversationSubRow({
   density,
   mobile,
   suppressHover,
+  showFolder = false,
+  subdued = false,
+  title,
   onOpen,
 }: ConversationSubRowProps) {
   const unread = !message.flags.includes("\\Seen");
-  const otherFolder = message.folder_name !== activeFolder ? formatFolderName(message.folder_name) : null;
+  const otherFolder =
+    showFolder || message.folder_name !== activeFolder ? formatFolderName(message.folder_name) : null;
   const sender = message.from_name || message.from_address;
   const open = () => onOpen(message);
 
@@ -49,6 +70,8 @@ export const ConversationSubRow = memo(function ConversationSubRow({
       aria-level={2}
       tabIndex={0}
       data-testid="conversation-sub-row"
+      data-subdued={subdued ? "true" : undefined}
+      title={title}
       onClick={open}
       onKeyDown={(e) => {
         if (e.key === "Enter" || e.key === " ") {
@@ -78,11 +101,20 @@ export const ConversationSubRow = memo(function ConversationSubRow({
         className={cn("size-1.5 shrink-0 rounded-full", unread ? "bg-primary" : "bg-transparent")}
       />
       <span className="min-w-0 flex-1 truncate">
-        <span className={cn("text-foreground", unread ? "font-semibold" : "font-medium")}>{sender}</span>
+        <span
+          className={cn(
+            subdued ? "text-muted-foreground" : "text-foreground",
+            unread && !subdued ? "font-semibold" : subdued ? "font-normal" : "font-medium",
+          )}
+        >
+          {sender}
+        </span>
         {otherFolder && (
           <span className="ml-1.5 rounded bg-muted px-1 text-[10px] text-muted-foreground">{otherFolder}</span>
         )}
-        {message.snippet && <span className="text-muted-foreground"> &mdash; {message.snippet}</span>}
+        {message.snippet && (
+          <span className={subdued ? "text-muted-foreground/70" : "text-muted-foreground"}> &mdash; {message.snippet}</span>
+        )}
       </span>
       {message.has_attachments && <Paperclip className="size-3 shrink-0 text-muted-foreground" />}
       <span className="shrink-0 text-xs text-muted-foreground">{formatListDate(message.date)}</span>

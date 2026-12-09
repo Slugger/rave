@@ -2623,6 +2623,7 @@
     "loadFailed": "Kunne ikke indlæse søgeresultater",
     "noResults": "Ingen resultater",
     "noResultsHint": "Prøv andre søgeord, eller tjek stavningen",
+    "notAHit": "I samtalen, ikke et søgeresultat",
     "newestFirst": "Nyeste først",
     "oldestFirst": "Ældste først",
     "date": "Dato",

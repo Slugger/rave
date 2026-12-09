@@ -2623,6 +2623,7 @@
     "loadFailed": "No se pudieron cargar los resultados de búsqueda",
     "noResults": "No se encontraron resultados",
     "noResultsHint": "Prueba con otras palabras o revisa la ortografía",
+    "notAHit": "En la conversación, no coincide con la búsqueda",
     "newestFirst": "Más recientes primero",
     "oldestFirst": "Más antiguos primero",
     "date": "Fecha",

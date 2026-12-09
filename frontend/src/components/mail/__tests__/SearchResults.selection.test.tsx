@@ -53,6 +53,7 @@ vi.mock("@/hooks/useSearch", () => ({
 vi.mock("@/hooks/useMessages", () => ({
   useMessages: () => ({ data: { pages: [{ total_count: 0, messages: [] }] } }),
   useUpdateFlags: () => ({ mutate: vi.fn() }),
+  useMessage: () => ({ data: undefined }),
   useBulkUpdateFlags: () => ({ mutateAsync: flags }),
   useBulkMoveMessages: () => ({ mutateAsync: bulkMove }),
   useBulkDeleteMessages: () => ({ mutateAsync: bulkDelete }),

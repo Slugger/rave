@@ -263,6 +263,50 @@ describe("useKeyboardShortcuts", () => {
       }
     });
 
+    // Search results: the hit 7 in INBOX expanded into its conversation (no
+    // hit itself: 6 in Sent and 5), opened 6 from the thread view.
+    it("j / k in search results step through the conversation listed under a hit", () => {
+      mockUiState.searchActive = true;
+      mockUiState.searchQuery = "Signering";
+      mockSearchData.data = { pages: [{ results: [
+        { uid: 9, folder_name: "INBOX", flags: "" },
+        { uid: 7, folder_name: "INBOX", flags: "" },
+        { uid: 2, folder_name: "Work", flags: "" },
+      ] }] };
+      mockUiState.activeFolder = "Sent";
+      mockUiState.selectedMessageUid = 6;
+      mockUiState.setActiveFolder.mockClear();
+      act(() => useConversationRowsStore.getState().setSearchOrder([
+        { folder: "INBOX", uid: 9 },
+        { folder: "Sent", uid: 6 },
+        { folder: "INBOX", uid: 7 },
+        { folder: "INBOX", uid: 5 },
+        { folder: "Work", uid: 2 },
+      ], 1));
+      try {
+        const { rerender } = renderHook(() => useKeyboardShortcuts());
+        // To the line under it (not the first or last hit, as before).
+        press("j");
+        expect(mockUiState.setActiveFolder).toHaveBeenLastCalledWith("INBOX");
+        expect(mockUiState.selectMessage).toHaveBeenLastCalledWith(7);
+        press("k");
+        expect(mockUiState.selectMessage).toHaveBeenLastCalledWith(9);
+        // Onto a message that is no hit, in its own folder.
+        mockUiState.activeFolder = "INBOX";
+        mockUiState.selectedMessageUid = 7;
+        rerender();
+        press("j");
+        expect(mockUiState.selectMessage).toHaveBeenLastCalledWith(5);
+      } finally {
+        act(() => useConversationRowsStore.getState().setSearchOrder(null));
+        mockUiState.searchActive = false;
+        mockUiState.searchQuery = "";
+        mockUiState.activeFolder = "INBOX";
+        mockUiState.selectedMessageUid = null;
+        delete mockSearchData.data;
+      }
+    });
+
     it("u goes back to the list (it no longer toggles read)", () => {
       renderHook(() => useKeyboardShortcuts());
       mockUiState.closeMessage.mockClear();

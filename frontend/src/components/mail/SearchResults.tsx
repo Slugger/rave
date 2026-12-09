@@ -11,7 +11,7 @@ import { Highlighted } from "./Highlighted";
 import { cn } from "@/lib/utils";
 import { useUiStore } from "@/stores/useUiStore";
 import { useSearch } from "@/hooks/useSearch";
-import { useUpdateFlags } from "@/hooks/useMessages";
+import { useMessage, useUpdateFlags } from "@/hooks/useMessages";
 import { useIsMobile } from "@/hooks/useIsMobile";
 import { messageSelectionKey, type MessageSelectionKey } from "@/lib/messageSelection";
 import { showListAvatars } from "@/lib/senderImages";
@@ -24,7 +24,7 @@ import {
   parseSearchQuery,
   removeFilterFromQuery,
 } from "@/lib/search-parser";
-import type { SearchResultItem } from "@/types/message";
+import type { SearchResultItem, ThreadMessage } from "@/types/message";
 import { useTranslations } from "@/lib/i18n";
 import { formatFolderName } from "./FolderTree";
 import { SearchQuickFilterChips } from "./QuickFilterChips";
@@ -32,6 +32,19 @@ import { AvatarSelectToggle } from "./SenderAvatar";
 import { RowCheckbox } from "./MessageListItem";
 import { BulkActionBar } from "./BulkActionBar";
 import { SelectAllCheckbox } from "./SelectAllCheckbox";
+import { ConversationSubRow, newestFirst } from "./ConversationSubRow";
+import { conversationRowKey, useConversationRowsStore, type ListRowRef } from "@/stores/useConversationRowsStore";
+
+/**
+ * A line of the results: a hit, or (under the hit it belongs to) a message of
+ * the open message's conversation, when the open message is not a hit itself.
+ */
+type ResultLine =
+  | { kind: "hit"; key: string; result: SearchResultItem; expanded: boolean }
+  | { kind: "sub"; key: string; message: ThreadMessage; hit: boolean };
+
+/** Where a message is, as conversationRowKey. */
+const keyOf = (m: { folder_name: string; uid: number }) => conversationRowKey(m.folder_name, m.uid);
 
 /** Search results span folders: each hit's selection key carries its folder. */
 const resultKey = (result: SearchResultItem): MessageSelectionKey => messageSelectionKey(result, true);
@@ -329,18 +342,102 @@ export function SearchResults() {
     return () => setSearchResultCount(null);
   }, [totalCount, hasValidCommittedSearch, setSearchResultCount]);
 
+  // ----- The open message's conversation under its hit -----
+  // A message opened from the thread view that is not a hit itself (an older
+  // message, a reply in Sent) is shown under the hit of its conversation the
+  // user came from (on a reload, the conversation's newest hit): the hit
+  // expands into the conversation's messages, the open one highlighted. The
+  // others that are no hits are subdued. Derived from the open message, as in
+  // the folder list: opening a hit folds it away again. Search results carry
+  // no thread counts, so there is no badge to expand a hit by hand.
+  // The open message's details are the reading pane's query (from its cache;
+  // after Escape the message under the cursor, open just before), which lists
+  // its conversation: nothing more is loaded and nothing is marked read.
+  const openUid = selectedMessageUid ?? listCursorUid;
+  const openKey = openUid == null ? null : conversationRowKey(activeFolder, openUid);
+  const openDetailQuery = useMessage(openUid == null ? "" : activeFolder, openUid ?? 0);
+  const openDetail =
+    openDetailQuery.data && openDetailQuery.data.uid === openUid && openDetailQuery.data.folder_name === activeFolder
+      ? openDetailQuery.data
+      : null;
+  const hitKeys = useMemo(() => new Set(results.map(keyOf)), [results]);
+  const openIsHit = openKey !== null && hitKeys.has(openKey);
+  // The hit last open: the one a jump in the thread view came from.
+  const [cameFrom, setCameFrom] = useState<string | null>(null);
+  if (openIsHit && openKey !== cameFrom) setCameFrom(openKey);
+  // The last conversation seen, kept while the next message of it loads (a
+  // jump from one of its messages to another), so the hit stays expanded.
+  const detailThread = openDetail?.thread ?? null;
+  const [lastThread, setLastThread] = useState<ThreadMessage[] | null>(null);
+  if (detailThread && detailThread !== lastThread) setLastThread(detailThread);
+  const thread = useMemo(() => {
+    const t = detailThread ?? lastThread;
+    return t && openKey && t.some((m) => keyOf(m) === openKey) ? t : null;
+  }, [detailThread, lastThread, openKey]);
+  const expandedHit = useMemo(() => {
+    if (openIsHit || !thread) return null;
+    const inThread = new Set(thread.map(keyOf));
+    const hits = results.filter((r) => inThread.has(keyOf(r)));
+    if (hits.length === 0) return null;
+    return hits.find((r) => keyOf(r) === cameFrom) ?? hits.reduce((a, b) => (b.date_epoch > a.date_epoch ? b : a));
+  }, [openIsHit, thread, results, cameFrom]);
+
+  const lines = useMemo<ResultLine[]>(() => {
+    const out: ResultLine[] = [];
+    for (const result of results) {
+      const expanded = result === expandedHit;
+      const key = `${result.folder_name}-${result.uid}`;
+      out.push({ kind: "hit", key, result, expanded });
+      if (!expanded || !thread) continue;
+      for (const m of newestFirst(thread)) {
+        out.push({ kind: "sub", key: `sub:${key}:${m.folder_name}:${m.uid}`, message: m, hit: hitKeys.has(keyOf(m)) });
+      }
+    }
+    return out;
+  }, [results, expandedHit, thread, hitKeys]);
+
+  // The line shown as open (or under the cursor): the message's sub-row, else its hit.
+  const highlightIdx = useMemo(() => {
+    if (openKey === null) return -1;
+    const sub = lines.findIndex((l) => l.kind === "sub" && keyOf(l.message) === openKey);
+    return sub >= 0 ? sub : lines.findIndex((l) => l.kind === "hit" && keyOf(l.result) === openKey);
+  }, [lines, openKey]);
+  const highlightIsSub = lines[highlightIdx]?.kind === "sub";
+
+  // What j / k step through (useKeyboardShortcuts): the lines on screen, an
+  // expanded hit's conversation instead of the hit (which is one of its messages).
+  const setSearchOrder = useConversationRowsStore((s) => s.setSearchOrder);
+  useEffect(() => {
+    const order: ListRowRef[] = [];
+    let at = -1;
+    lines.forEach((line, i) => {
+      if (line.kind === "hit" && line.expanded) return;
+      const m = line.kind === "hit" ? line.result : line.message;
+      if (i === highlightIdx) at = order.length;
+      order.push({ folder: m.folder_name, uid: m.uid });
+    });
+    setSearchOrder(order, at);
+  }, [lines, highlightIdx, setSearchOrder]);
+  useEffect(() => () => setSearchOrder(null), [setSearchOrder]);
+
+  // Scroll the open line into view: the open hit, or the open message's line
+  // in its expanded hit (once more when that turns up, its conversation loaded).
   useEffect(() => {
     if (selectedMessageUid == null || results.length === 0) return;
 
-    const selectionKey = `${activeFolder}:${selectedMessageUid}`;
+    const selectionKey = `${activeFolder}:${selectedMessageUid}|${highlightIsSub ? "sub" : "hit"}`;
     if (selectionKey === prevSelectionKeyRef.current) return;
 
     const scrollEl = scrollRef.current;
     if (!scrollEl) return;
 
-    const selectedRow = scrollEl.querySelector(
-      `[data-search-result-folder="${activeFolder}"][data-search-result-uid="${selectedMessageUid}"]`,
-    ) as HTMLElement | null;
+    const selectedRow = highlightIsSub
+      ? Array.from(scrollEl.querySelectorAll<HTMLElement>("[data-search-sub-row]")).find(
+          (el) => el.dataset.searchSubRow === `${activeFolder}:${selectedMessageUid}`,
+        )
+      : (scrollEl.querySelector(
+          `[data-search-result-folder="${activeFolder}"][data-search-result-uid="${selectedMessageUid}"]`,
+        ) as HTMLElement | null);
     if (!selectedRow) return;
 
     prevSelectionKeyRef.current = selectionKey;
@@ -358,7 +455,7 @@ export function SearchResults() {
     } else if (rowBottom > viewBottom - buffer) {
       scrollEl.scrollTop = rowBottom - scrollEl.clientHeight + buffer;
     }
-  }, [selectedMessageUid, activeFolder, results.length]);
+  }, [selectedMessageUid, activeFolder, results.length, highlightIsSub]);
 
   // rootMargin "30%" is 30% of the scroll container's visible height —
   // constant regardless of total content length, adapts to device size.
@@ -377,9 +474,12 @@ export function SearchResults() {
   // Anchor for Shift-click range selection.
   const anchorKeyRef = useRef<MessageSelectionKey | null>(null);
 
-  /** Open a hit; a selection stays, as in a folder (its keys carry each hit's folder). */
+  /**
+   * Open a hit, or a message of an expanded hit's conversation (in its own
+   * folder); a selection stays, as in a folder (its keys carry each hit's folder).
+   */
   const openResult = useCallback(
-    (result: SearchResultItem) => {
+    (result: { folder_name: string; uid: number }) => {
       rememberSearch(searchQuery);
       setActiveFolder(result.folder_name);
       if (selectedMessageUids.length > 0) selectAllMessages(selectedMessageUids);
@@ -387,6 +487,8 @@ export function SearchResults() {
     },
     [rememberSearch, searchQuery, setActiveFolder, selectMessage, selectAllMessages, selectedMessageUids],
   );
+  const subRowHeight = isMobile ? 52 : 36;
+  const notAHit = t("notAHit");
 
   // As in the message list: Ctrl/⌘-click toggles a hit, Shift-click selects the
   // range from the last clicked or toggled one, a plain click opens it.
@@ -561,9 +663,39 @@ export function SearchResults() {
                 className="min-h-0 flex-1 overflow-y-auto"
               >
                 <AnimatePresence initial={false}>
-                  {results.map((result) => (
+                  {lines.map((line, i) => {
+                    if (line.kind === "sub") {
+                      const highlighted = i === highlightIdx;
+                      return (
+                        <AnimatedDiv
+                          key={line.key}
+                          data-testid="search-results-item-transition"
+                          data-search-sub-row={`${line.message.folder_name}:${line.message.uid}`}
+                          variants={itemTransition}
+                          initial={itemTransition.initial}
+                          animate={itemTransition.animate}
+                          exit={itemTransition.exit}
+                          style={{ height: subRowHeight }}
+                        >
+                          <ConversationSubRow
+                            message={line.message}
+                            activeFolder={activeFolder}
+                            showFolder
+                            isSelected={highlighted && selectedMessageUid !== null}
+                            isCursor={highlighted && selectedMessageUid === null && listCursorUid !== null}
+                            density="comfortable"
+                            mobile={isMobile}
+                            subdued={!line.hit}
+                            title={line.hit ? undefined : notAHit}
+                            onOpen={openResult}
+                          />
+                        </AnimatedDiv>
+                      );
+                    }
+                    const result = line.result;
+                    return (
                     <AnimatedDiv
-                      key={`${result.folder_name}-${result.uid}`}
+                      key={line.key}
                       data-testid="search-results-item-transition"
                       variants={itemTransition}
                       initial={itemTransition.initial}
@@ -589,7 +721,8 @@ export function SearchResults() {
                         animationMode={effectiveAnimationMode}
                       />
                     </AnimatedDiv>
-                  ))}
+                    );
+                  })}
                 </AnimatePresence>
                 <div ref={sentinelRef} className="h-px" />
                 {isFetchingNextPage && (

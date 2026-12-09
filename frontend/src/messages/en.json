@@ -2623,6 +2623,7 @@
     "loadFailed": "Failed to load search results",
     "noResults": "No results found",
     "noResultsHint": "Try different keywords or check spelling",
+    "notAHit": "In the conversation, not a search hit",
     "newestFirst": "Newest first",
     "oldestFirst": "Oldest first",
     "date": "Date",

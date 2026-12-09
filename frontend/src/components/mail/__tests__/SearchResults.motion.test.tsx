@@ -88,6 +88,7 @@ vi.mock("@/hooks/useRecentSearches", () => ({
 
 vi.mock("@/hooks/useMessages", () => ({
   useUpdateFlags: () => ({ mutate: vi.fn() }),
+  useMessage: () => ({ data: undefined }),
 }))
 
 /** Wrap a flat result list into the useInfiniteQuery data shape used by SearchResults. */

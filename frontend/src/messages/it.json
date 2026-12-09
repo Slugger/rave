@@ -2623,6 +2623,7 @@
     "loadFailed": "Impossibile caricare i risultati della ricerca",
     "noResults": "Nessun risultato",
     "noResultsHint": "Prova con altre parole chiave o controlla l'ortografia",
+    "notAHit": "Nella conversazione, non corrisponde alla ricerca",
     "newestFirst": "Prima i più recenti",
     "oldestFirst": "Prima i meno recenti",
     "date": "Data",

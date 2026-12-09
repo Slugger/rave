@@ -9,7 +9,7 @@ import { useSearch } from "@/hooks/useSearch";
 import { useListScope } from "@/hooks/useFolderSources";
 import { useReplyToOpenMessage } from "@/hooks/useReplyToOpenMessage";
 import { isValidCommittedSearch, normalizeSearchQuery } from "@/lib/search-parser";
-import type { MessageHeader, SearchResultItem } from "@/types/message";
+import type { MessageHeader } from "@/types/message";
 import { useComposeStore } from "@/stores/useComposeStore";
 import { createMatcher, isTypingTarget } from "@/lib/shortcuts/engine";
 import { ALLOWED_WHILE_TYPING, resolveBindings, type ShortcutAction } from "@/lib/shortcuts/presets";
@@ -85,10 +85,10 @@ export function useKeyboardShortcuts() {
   }, [activeTagId, tagData, data?.pages, isPlaceholderData]);
 
   const selectSearchResult = useCallback(
-    (result: SearchResultItem) => {
+    (result: Target) => {
       // A selection in the results stays (its keys carry each hit's folder).
       const kept = useUiStore.getState().selectedMessageUids;
-      setActiveFolder(result.folder_name);
+      setActiveFolder(result.folder);
       if (kept.length > 0) useUiStore.getState().selectAllMessages(kept);
       selectMessage(result.uid);
       (document.activeElement as HTMLElement)?.blur?.();
@@ -104,12 +104,20 @@ export function useKeyboardShortcuts() {
    * results, the last (previous); in a folder the first either way.
    * In conversation view the folder's order is the list's lines
    * (useConversationRowsStore): an expanded conversation's messages are
-   * stepped through one by one.
+   * stepped through one by one; in the search results likewise the
+   * messages of the open message's conversation listed under its hit (when
+   * the open message is no hit), from SearchResults.
    */
   const neighbour = useCallback(
     (direction: "next" | "prev"): Target | null => {
       const anchor = selectedMessageUid ?? listCursorUid;
       if (hasActiveSearch) {
+        const { searchOrder, searchOrderAt } = useConversationRowsStore.getState();
+        if (searchOrder && searchOrder.length > 0) {
+          let i = anchor === null ? -1 : searchOrder.findIndex((r) => r.folder === activeFolder && r.uid === anchor);
+          if (i === -1 && anchor !== null) i = searchOrderAt;
+          if (i !== -1) return searchOrder[direction === "next" ? i + 1 : i - 1] ?? null;
+        }
         if (searchResults.length === 0) return null;
         const i =
           anchor === null
@@ -145,8 +153,11 @@ export function useKeyboardShortcuts() {
     (target: Target | null) => {
       if (!target) return;
       if (hasActiveSearch) {
-        const r = searchResults.find((x) => x.folder_name === target.folder && x.uid === target.uid);
-        if (r) selectSearchResult(r);
+        // A hit, or a message listed under one (useConversationRowsStore.searchOrder).
+        const onScreen =
+          searchResults.some((x) => x.folder_name === target.folder && x.uid === target.uid) ||
+          !!useConversationRowsStore.getState().searchOrder?.some((x) => x.folder === target.folder && x.uid === target.uid);
+        if (onScreen) selectSearchResult(target);
         return;
       }
       if (activeTagId) selectMessage(target.uid, target.folder);
@@ -269,7 +280,8 @@ export function useKeyboardShortcuts() {
             const order = useConversationRowsStore.getState().order;
             const onScreen = (u: number) =>
               hasActiveSearch
-                ? searchResults.some((r) => r.folder_name === activeFolder && r.uid === u)
+                ? searchResults.some((r) => r.folder_name === activeFolder && r.uid === u) ||
+                  !!useConversationRowsStore.getState().searchOrder?.some((r) => r.folder === activeFolder && r.uid === u)
                 : folderMessages.some((m) => m.uid === u && m.folder_name === activeFolder) ||
                   (!!order && order.some((r) => r.folder === activeFolder && r.uid === u));
             if (cursor !== null && onScreen(cursor)) {

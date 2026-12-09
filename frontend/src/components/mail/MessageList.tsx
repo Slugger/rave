@@ -25,7 +25,7 @@ import { useIsMobile } from "@/hooks/useIsMobile";
 import { useLayoutPrefs } from "@/hooks/useLayoutPrefs";
 import { useComposeStore } from "@/stores/useComposeStore";
 import { MessageListItem } from "./MessageListItem";
-import { ConversationSubRow } from "./ConversationSubRow";
+import { ConversationSubRow, newestFirst } from "./ConversationSubRow";
 import type { MessageHeader, ThreadMessage } from "@/types/message";
 import { useConversationThreads } from "@/hooks/useConversationThreads";
 import { conversationRowKey, useConversationRowsStore, type ListRowRef } from "@/stores/useConversationRowsStore";
@@ -63,15 +63,6 @@ type DisplayRow =
   | { kind: "message"; key: MessageSelectionKey; message: MessageHeader; expanded: boolean }
   | { kind: "sub"; key: string; parent: MessageHeader; message: ThreadMessage }
   | { kind: "loading"; key: string; parent: MessageHeader };
-
-/** Newest first, as the list itself (and j goes down to the older ones). */
-function newestFirst(thread: ThreadMessage[]): ThreadMessage[] {
-  const time = (m: ThreadMessage) => {
-    const t = Date.parse(m.date);
-    return Number.isNaN(t) ? 0 : t;
-  };
-  return [...thread].sort((a, b) => time(b) - time(a));
-}
 
 function SkeletonRows({ count, height, compact }: { count: number; height: number; compact: boolean }) {
   return (

@@ -373,6 +373,15 @@ branch (search index, sync, sessions, UI and ports of oxi fixes), and two securi
   come from `GET /api/messages/{folder}/{uid}/thread` (cache only: no IMAP, no `\Seen`, no
   body-cache "opened" time), so expanding marks nothing read. Sub-rows are not bulk-selectable,
   draggable or swipeable.
+- **Conversations in search results**: when the open message is not a hit (a jump in the thread
+  view), `SearchResults` lists its conversation under the hit last open (`cameFrom`; else the
+  conversation's newest hit, by thread membership: the open message's `thread` matched against
+  the hits' folder and uid), with `ConversationSubRow` lines; the non-hits are subdued (muted,
+  titled "not a search hit"). The thread is the reading pane's `useMessage` (no extra request,
+  nothing marked read); the last one is kept while the next message of it loads. Opening a hit
+  folds it away, as in the folder list. `setActiveFolder` leaves the search alone, so the
+  results and `?q=` stay. The lines are published as `searchOrder` in
+  `useConversationRowsStore` for `j`/`k`. No hand expansion: search hits have no `thread_count`.
 
 *Calendars*
 

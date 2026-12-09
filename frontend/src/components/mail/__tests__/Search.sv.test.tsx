@@ -30,7 +30,7 @@ vi.mock("@/stores/useUiStore", () => ({
   useUiStore: (selector: (state: typeof mockUiState) => unknown) => selector(mockUiState),
 }));
 vi.mock("@/hooks/useSearch", () => ({ useSearch: mockUseSearch }));
-vi.mock("@/hooks/useMessages", () => ({ useUpdateFlags: () => ({ mutate: vi.fn() }) }));
+vi.mock("@/hooks/useMessages", () => ({ useUpdateFlags: () => ({ mutate: vi.fn() }), useMessage: () => ({ data: undefined }) }));
 vi.mock("@/hooks/useSavedSearches", () => ({
   useSavedSearches: () => ({ data: [] }),
   useSaveSearch: () => ({ mutate: vi.fn() }),

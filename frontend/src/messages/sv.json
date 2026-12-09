@@ -2623,6 +2623,7 @@
     "loadFailed": "Det gick inte att läsa in sökresultaten",
     "noResults": "Inga träffar",
     "noResultsHint": "Prova andra sökord eller kontrollera stavningen",
+    "notAHit": "I konversationen, ingen sökträff",
     "newestFirst": "Nyaste först",
     "oldestFirst": "Äldsta först",
     "date": "Datum",

@@ -2623,6 +2623,7 @@
     "loadFailed": "Hakutulosten lataaminen epäonnistui",
     "noResults": "Tuloksia ei löytynyt",
     "noResultsHint": "Kokeile muita hakusanoja tai tarkista kirjoitusasu",
+    "notAHit": "Keskustelussa, ei hakutulos",
     "newestFirst": "Uusin ensin",
     "oldestFirst": "Vanhin ensin",
     "date": "Päivämäärä",
