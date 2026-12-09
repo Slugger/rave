@@ -6,6 +6,14 @@ version may change configuration or behaviour. Details of each change are in
 
 ## [Unreleased]
 
+## [0.10.5] – 2026-12-09
+
+### Upgrading
+
+- Nothing to do: no migrations and no changed settings.
+- **LXC:** `rave-admin update` brings the new `rave-admin` with `mail-backup`; it stays off until
+  `rave-admin mail-backup on`.
+
 ### Added
 
 - **`rave-admin mail-backup on|off|status|run`** (LXC,
@@ -40,6 +48,10 @@ version may change configuration or behaviour. Details of each change are in
   nothing could be typed, e.g. in search. The layout now ignores the keyboard (the width is
   unchanged and a text field has focus); folding, unfolding, rotating and resizing the window
   still change it.
+
+If Rave is useful to you, the best help is telling someone who might need it, or opening an issue
+when something doesn't work for you. Bug reports from setups other than mine are what make it
+better.
 
 ## [0.10.4] – 2026-12-09
 
