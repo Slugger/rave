@@ -273,7 +273,7 @@ check "anna signs in (plain http, COOKIE_SECURE=auto)" login anna anna@example.c
 check "the sign-in cookies are not Secure over http" bash -c "[[ \$(awk -F'\t' 'NF >= 7' '$TMP/jar-anna' | wc -l) -gt 0 && -z \$(awk -F'\t' 'NF >= 7 && \$4 == \"TRUE\"' '$TMP/jar-anna') ]]"
 check "IMAP from Rave to the built-in Dovecot (INBOX, Sent)" wait_for 30 has_folders anna
 check "anna is an administrator" bash -c "$(declare -f api); $(declare -p ACCOUNT TMP API); api anna '$API/auth/accounts' | jq -e '.accounts[] | select(.email == \"anna@example.com\") | .isAdmin == true' >/dev/null"
-check "her home is on the data folder" wait_for 20 test -d "$DATA/mail/example.com/anna/Maildir"
+check "her home is on the data folder" wait_for 20 docker exec "$AIO" test -d /data/mail/example.com/anna/Maildir
 
 # rave-aio adduser (docker exec, password on stdin)
 check "rave-aio adduser bob" bash -c "printf '%s\n' '$PW_BOB' | docker exec -i '$AIO' rave-aio adduser bob@example.com"
