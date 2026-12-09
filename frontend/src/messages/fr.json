@@ -1967,7 +1967,9 @@
       "to": "À :",
       "cc": "Cc :",
       "via": "via <name>{account}</name>",
-      "undisclosed": "destinataires non divulgués"
+      "undisclosed": "destinataires non divulgués",
+      "date": "Date :",
+      "subject": "Objet :"
     },
     "view": {
       "collapseHeader": "Réduire l’en-tête",
@@ -2036,6 +2038,11 @@
       "reply": "Répondre",
       "replyAll": "Répondre à tous",
       "forward": "Transférer",
+      "forwardAsAttachment": "Transférer en pièce jointe",
+      "forwardAsAttachmentFailed": "Le message n’a pas pu être joint : {error}",
+      "forwardAttachmentsFailed": "Les pièces jointes n’ont pas pu être ajoutées : {error}",
+      "forwardAttachmentsTooLarge": "Non joint (plus de 25 Mo) : {files}",
+      "forwardOptions": "Autres façons de transférer",
       "deletePermanently": "Supprimer définitivement",
       "moveToTrash": "Placer dans la corbeille",
       "archive": "Archiver",

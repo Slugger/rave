@@ -1967,7 +1967,9 @@
       "to": "To:",
       "cc": "Cc:",
       "via": "via <name>{account}</name>",
-      "undisclosed": "undisclosed recipients"
+      "undisclosed": "undisclosed recipients",
+      "date": "Date:",
+      "subject": "Subject:"
     },
     "view": {
       "collapseHeader": "Collapse header",
@@ -2036,6 +2038,11 @@
       "reply": "Reply",
       "replyAll": "Reply all",
       "forward": "Forward",
+      "forwardAsAttachment": "Forward as attachment",
+      "forwardAsAttachmentFailed": "The message could not be attached: {error}",
+      "forwardAttachmentsFailed": "The attachments could not be added: {error}",
+      "forwardAttachmentsTooLarge": "Not attached (larger than 25 MB): {files}",
+      "forwardOptions": "More ways to forward",
       "deletePermanently": "Delete permanently",
       "moveToTrash": "Move to Trash",
       "archive": "Archive",

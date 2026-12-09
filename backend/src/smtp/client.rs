@@ -118,8 +118,74 @@ fn map_send_error(e: lettre::transport::smtp::Error, host: &str) -> SmtpError {
 // PGP/MIME wrapping helpers
 // ---------------------------------------------------------------------------
 
-/// Domain for a generated Message-ID: the sender's domain, or the SMTP host when the
-/// sender has none (should not happen for a parsed mailbox, but never emit `<...@>`).
+/// A file attachment. A forwarded message (`message/rfc822`) keeps its own
+/// bytes as 7bit or 8bit, as RFC 2046 asks (mail programs do not decode
+/// quoted-printable or base64 around a message: Thunderbird then loses its
+/// parts), with CRLF line ends. One that cannot go so (a line over 998
+/// octets or a NUL byte, which no mail may have, 8-bit text that is not
+/// UTF-8, or any 8-bit text inside OpenPGP, `seven_bit`) goes as a plain
+/// file, base64 `application/octet-stream` under its .eml name: RFC 2046
+/// allows no other encoding for `message/rfc822`. Inside OpenPGP every other
+/// file is base64 too.
+pub(crate) fn attachment_part(filename: &str, data: &[u8], content_type: &str, seven_bit: bool) -> lettre::message::SinglePart {
+    use lettre::message::{header::ContentTransferEncoding, header::ContentType, Attachment, Body};
+    let ct: ContentType = content_type.parse().unwrap_or(ContentType::TEXT_PLAIN);
+    let attachment = Attachment::new(filename.to_string());
+    if content_type.trim().to_ascii_lowercase().starts_with("message/rfc822") {
+        let crlf = crlf_line_ends(data);
+        // lettre's own choice wants lines under 76 characters for 7bit, so a
+        // message with base64 parts (76 and CRLF) would become quoted-printable.
+        let encoding = match message_encoding(&crlf) {
+            Some(true) => Some(ContentTransferEncoding::SevenBit),
+            Some(false) if !seven_bit && std::str::from_utf8(&crlf).is_ok() => Some(ContentTransferEncoding::EightBit),
+            _ => None,
+        };
+        if let Some(encoding) = encoding {
+            return attachment.body(Body::dangerous_pre_encoded(crlf, encoding), ct);
+        }
+        let file = ContentType::parse("application/octet-stream").unwrap_or(ContentType::TEXT_PLAIN);
+        return match Body::new_with_encoding(data.to_vec(), ContentTransferEncoding::Base64) {
+            Ok(body) => attachment.body(body, file),
+            Err(_) => attachment.body(data.to_vec(), file),
+        };
+    }
+    if seven_bit && let Ok(body) = Body::new_with_encoding(data.to_vec(), ContentTransferEncoding::Base64) {
+        return attachment.body(body, ct);
+    }
+    attachment.body(data.to_vec(), ct)
+}
+
+/// The bytes with every line ending in CRLF (a lone LF or CR becomes one).
+fn crlf_line_ends(data: &[u8]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(data.len() + data.len() / 50);
+    let mut i = 0;
+    while i < data.len() {
+        match data[i] {
+            b'\r' if data.get(i + 1) == Some(&b'\n') => {
+                out.extend_from_slice(b"\r\n");
+                i += 2;
+                continue;
+            }
+            b'\r' | b'\n' => out.extend_from_slice(b"\r\n"),
+            b => out.push(b),
+        }
+        i += 1;
+    }
+    if !out.ends_with(b"\r\n") {
+        out.extend_from_slice(b"\r\n");
+    }
+    out
+}
+
+/// Whether CRLF-ended bytes may go as they are: `Some(true)` for 7bit (ASCII),
+/// `Some(false)` for 8bit, `None` with a NUL byte or a line over 998 octets.
+fn message_encoding(crlf: &[u8]) -> Option<bool> {
+    if crlf.contains(&0) || crlf.split(|&b| b == b'\n').any(|line| line.len() > 999) {
+        return None;
+    }
+    Some(crlf.is_ascii())
+}
+
 /// The `text/calendar` part for an iCalendar object, with `method=` from its METHOD.
 pub(crate) fn calendar_part(ics: &str) -> lettre::message::SinglePart {
     let method = ics
@@ -133,13 +199,28 @@ pub(crate) fn calendar_part(ics: &str) -> lettre::message::SinglePart {
     lettre::message::SinglePart::builder().content_type(ct).body(ics.to_string())
 }
 
+/// Domain for a generated Message-ID: the sender's domain, or the SMTP host when the
+/// sender has none (should not happen for a parsed mailbox, but never emit `<...@>`).
 fn message_id_domain<'a>(from_domain: &'a str, smtp_host: &'a str) -> &'a str {
     if from_domain.is_empty() { smtp_host } else { from_domain }
 }
 
 /// Normalize line endings to CRLF.
 fn to_crlf(s: &str) -> String {
-    s.replace("\r\n", "\n").replace('\r', "\n").replace('\n', "\r\n")
+    // One pass (an armored message can be large): a lone CR or LF becomes CRLF.
+    let mut out = String::with_capacity(s.len() + s.len() / 60 + 2);
+    let mut chars = s.chars().peekable();
+    while let Some(c) = chars.next() {
+        match c {
+            '\r' => {
+                chars.next_if_eq(&'\n');
+                out.push_str("\r\n");
+            }
+            '\n' => out.push_str("\r\n"),
+            c => out.push(c),
+        }
+    }
+    out
 }
 
 /// Extract envelope headers from formatted RFC 822 bytes, stripping MIME-specific
@@ -181,17 +262,28 @@ pub(crate) fn wrap_pgp_mime(inner_bytes: &[u8], pgp: &PgpSendParams) -> Result<V
         .map_err(|e| format!("Message bytes are not valid UTF-8: {e}"))?;
 
     let envelope_headers = filter_envelope_headers(raw);
-    let boundary = format!("----pgpboundary{}", uuid::Uuid::new_v4().simple());
+    // Not a line of the signed part's own (its parts have boundaries too).
+    let boundary = loop {
+        let b = format!("----pgpboundary{}", uuid::Uuid::new_v4().simple());
+        if !pgp.signed_part.as_deref().is_some_and(|p| p.contains(&b)) {
+            break b;
+        }
+    };
 
     let wrapped = match pgp.mode {
         PgpMode::Sign => {
             let sig = pgp.signature.as_deref()
                 .ok_or_else(|| "PGP sign mode requires a signature".to_string())?;
+            // Armor from openpgp.js ends its lines in LF alone; SMTP needs CRLF.
+            let sig = to_crlf(sig);
 
-            // Part 1 is the canonical plain text body that the client signed.
-            // The client signed toCanonical(content), so we reproduce that here.
-            let body_text = extract_text_body(raw);
-            let canonical = to_crlf(&body_text);
+            // Part 1 is the MIME part the client signed, byte for byte (RFC
+            // 3156: headers included). Older clients signed only the text,
+            // which this rebuilds (receivers could not verify that).
+            let part: std::borrow::Cow<str> = match pgp.signed_part.as_deref() {
+                Some(part) => part.into(),
+                None => format!("Content-Type: text/plain; charset=utf-8\r\n\r\n{}", to_crlf(&extract_text_body(raw))).into(),
+            };
 
             format!(
                 "{envelope_headers}\r\n\
@@ -200,9 +292,7 @@ pub(crate) fn wrap_pgp_mime(inner_bytes: &[u8], pgp: &PgpSendParams) -> Result<V
                  micalg={micalg}; boundary=\"{boundary}\"\r\n\
                  \r\n\
                  --{boundary}\r\n\
-                 Content-Type: text/plain; charset=utf-8\r\n\
-                 \r\n\
-                 {canonical}\r\n\
+                 {part}\r\n\
                  --{boundary}\r\n\
                  Content-Type: application/pgp-signature\r\n\
                  Content-Description: OpenPGP digital signature\r\n\
@@ -215,6 +305,9 @@ pub(crate) fn wrap_pgp_mime(inner_bytes: &[u8], pgp: &PgpSendParams) -> Result<V
         PgpMode::Encrypt => {
             let ct = pgp.ciphertext.as_deref()
                 .ok_or_else(|| "PGP encrypt mode requires ciphertext".to_string())?;
+            // Armor from openpgp.js ends its lines in LF alone: SMTP servers
+            // read that as one line and refuse it past 1000 characters.
+            let ct = to_crlf(ct);
 
             format!(
                 "{envelope_headers}\r\n\
@@ -446,13 +539,7 @@ impl SmtpClient for RealSmtpClient {
         } else {
             let mut mixed = MultiPart::mixed().multipart(body_part);
             for att in &file_atts {
-                let ct: ContentType = att
-                    .content_type
-                    .parse()
-                    .unwrap_or(ContentType::TEXT_PLAIN);
-                let attachment =
-                    Attachment::new(att.filename.clone()).body(att.data.clone(), ct);
-                mixed = mixed.singlepart(attachment);
+                mixed = mixed.singlepart(attachment_part(&att.filename, &att.data, &att.content_type, false));
             }
             builder
                 .multipart(mixed)
@@ -526,6 +613,7 @@ mod wrap_tests {
             signature: Some("-----BEGIN PGP SIGNATURE-----\nSIGDATA\n-----END PGP SIGNATURE-----".into()),
             ciphertext: None,
             micalg: "pgp-sha256".into(),
+            signed_part: None,
         };
         let output = wrap_pgp_mime(&inner_message("Hello"), &params).unwrap();
         let text = std::str::from_utf8(&output).unwrap();
@@ -541,12 +629,34 @@ mod wrap_tests {
     }
 
     #[test]
+    fn sign_sends_the_signed_part_byte_for_byte() {
+        let part = "Content-Type: text/plain; charset=utf-8\r\nContent-Transfer-Encoding: quoted-printable\r\n\r\nGr=C3=BC=C3=9Fe\r\n=46rom here";
+        let params = PgpSendParams {
+            mode: PgpMode::Sign,
+            signature: Some("-----BEGIN PGP SIGNATURE-----\nSIGDATA\n-----END PGP SIGNATURE-----".into()),
+            ciphertext: None,
+            micalg: "pgp-sha512".into(),
+            signed_part: Some(part.into()),
+        };
+        let output = wrap_pgp_mime(&inner_message("something else"), &params).unwrap();
+        let text = std::str::from_utf8(&output).unwrap();
+        let boundary = text.split("boundary=\"").nth(1).unwrap().split('"').next().unwrap();
+        // What the receiver verifies: between the first boundary line and the CRLF before the next.
+        let first = text.split(&format!("--{boundary}\r\n")).nth(1).unwrap();
+        let signed = first.strip_suffix("\r\n").unwrap_or(first);
+        assert_eq!(signed, part);
+        assert!(text.contains("micalg=pgp-sha512"));
+        assert!(!text.contains("something else"));
+    }
+
+    #[test]
     fn encrypt_produces_multipart_encrypted_structure() {
         let params = PgpSendParams {
             mode: PgpMode::Encrypt,
             signature: None,
             ciphertext: Some("-----BEGIN PGP MESSAGE-----\nCIPHER\n-----END PGP MESSAGE-----".into()),
             micalg: "pgp-sha256".into(),
+            signed_part: None,
         };
         let output = wrap_pgp_mime(&inner_message("Secret"), &params).unwrap();
         let text = std::str::from_utf8(&output).unwrap();
@@ -559,6 +669,48 @@ mod wrap_tests {
         assert!(text.contains("CIPHER"), "must include ciphertext body");
     }
 
+    /// Every line ends in CRLF and stays within SMTP's 998 characters.
+    fn assert_smtp_lines(text: &str) {
+        assert!(!text.replace("\r\n", "").contains('\n'), "bare LF in the message");
+        assert!(!text.replace("\r\n", "").contains('\r'), "bare CR in the message");
+        assert!(text.split("\r\n").all(|l| l.len() <= 998), "a line over 998 characters");
+    }
+
+    #[test]
+    fn to_crlf_ends_every_line_in_crlf_once() {
+        assert_eq!(to_crlf("a\nb\r\nc\rd\r\n\re"), "a\r\nb\r\nc\r\nd\r\n\r\ne");
+        assert_eq!(to_crlf("Grüße\n"), "Grüße\r\n");
+    }
+
+    #[test]
+        fn armor_with_lf_line_ends_goes_out_in_crlf_lines() {
+        // openpgp.js armors in 64-character lines ending in LF alone; a large
+        // message (attachments) was one 1000+ character line to the server.
+        let armor = |kind: &str| {
+            let body = vec!["A".repeat(64); 200].join("\n");
+            format!("-----BEGIN PGP {kind}-----\n\n{body}\n=ABCD\n-----END PGP {kind}-----\n")
+        };
+        let encrypt = PgpSendParams {
+            mode: PgpMode::Encrypt,
+            signature: None,
+            ciphertext: Some(armor("MESSAGE")),
+            micalg: "pgp-sha256".into(),
+            signed_part: None,
+        };
+        let out = wrap_pgp_mime(&inner_message("Secret"), &encrypt).unwrap();
+        assert_smtp_lines(std::str::from_utf8(&out).unwrap());
+
+        let sign = PgpSendParams {
+            mode: PgpMode::Sign,
+            signature: Some(armor("SIGNATURE")),
+            ciphertext: None,
+            micalg: "pgp-sha256".into(),
+            signed_part: Some("Content-Type: text/plain; charset=us-ascii\r\n\r\nHello\r\n".into()),
+        };
+        let out = wrap_pgp_mime(&inner_message("Hello"), &sign).unwrap();
+        assert_smtp_lines(std::str::from_utf8(&out).unwrap());
+    }
+
     #[test]
     fn sign_without_signature_returns_err() {
         let params = PgpSendParams {
@@ -566,6 +718,7 @@ mod wrap_tests {
             signature: None,
             ciphertext: None,
             micalg: "pgp-sha256".into(),
+            signed_part: None,
         };
         assert!(wrap_pgp_mime(&inner_message("Hi"), &params).is_err());
     }
@@ -577,6 +730,7 @@ mod wrap_tests {
             signature: None,
             ciphertext: None,
             micalg: "pgp-sha256".into(),
+            signed_part: None,
         };
         assert!(wrap_pgp_mime(&inner_message("Hi"), &params).is_err());
     }
@@ -588,6 +742,7 @@ mod wrap_tests {
             signature: Some("SIG".into()),
             ciphertext: None,
             micalg: "pgp-sha256".into(),
+            signed_part: None,
         };
         // 0xFF is not valid UTF-8.
         assert!(wrap_pgp_mime(&[0xFF, 0xFE], &params).is_err());
@@ -667,3 +822,90 @@ mod auth_tests {
         assert!(seen.recv().await.unwrap().starts_with("AUTH XOAUTH2"));
     }
 }
+
+#[cfg(test)]
+mod attachment_part_tests {
+    use super::attachment_part;
+
+    fn formatted(filename: &str, data: &[u8], ct: &str) -> String {
+        String::from_utf8_lossy(&attachment_part(filename, data, ct, false).formatted()).into_owned()
+    }
+
+    #[test]
+    fn a_forwarded_message_keeps_its_bytes() {
+        let eml = b"From: anna@provider.example\r\nSubject: Hello\r\n\r\nSee you.\r\n";
+        let part = formatted("Hello.eml", eml, "message/rfc822");
+        assert!(part.contains("Content-Type: message/rfc822"), "{part}");
+        assert!(part.contains("Content-Transfer-Encoding: 7bit"), "{part}");
+        assert!(part.contains("Subject: Hello\r\n\r\nSee you."), "{part}");
+        assert!(part.contains("filename=\"Hello.eml\""), "{part}");
+    }
+
+    #[test]
+    fn a_forwarded_message_with_a_base64_attachment_stays_7bit() {
+        // 76-character base64 lines, as every mail program writes them.
+        let line = "A".repeat(76);
+        let eml = format!(
+            "Subject: Report\r\nContent-Type: multipart/mixed; boundary=\"XYZ\"\r\n\r\n--XYZ\r\nContent-Type: application/pdf\r\nContent-Transfer-Encoding: base64\r\n\r\n{line}\r\n{line}\r\n--XYZ--\r\n"
+        );
+        let part = formatted("Report.eml", eml.as_bytes(), "message/rfc822");
+        assert!(part.contains("Content-Transfer-Encoding: 7bit"), "{part}");
+        assert!(part.contains("boundary=\"XYZ\"\r\n"), "{part}");
+        assert!(part.contains(&format!("{line}\r\n{line}\r\n--XYZ--")), "{part}");
+    }
+
+    #[test]
+    fn a_forwarded_message_gets_crlf_line_ends() {
+        let part = formatted("Lf.eml", b"Subject: Lf\n\nOne\nTwo\n", "message/rfc822");
+        assert!(part.contains("Subject: Lf\r\n\r\nOne\r\nTwo\r\n"), "{part}");
+    }
+
+    #[test]
+    fn a_forwarded_message_with_8bit_text_is_8bit() {
+        let eml = "Subject: Grüße\r\n\r\nBis bald – Anna\r\n".as_bytes();
+        let part = formatted("Gruesse.eml", eml, "message/rfc822");
+        assert!(part.contains("Content-Transfer-Encoding: 8bit"), "{part}");
+        assert!(part.contains("Bis bald – Anna"), "{part}");
+    }
+
+    #[test]
+    fn a_forwarded_message_with_overlong_lines_falls_back() {
+        let mut eml = b"Subject: Long\r\n\r\n".to_vec();
+        eml.extend(std::iter::repeat_n(b'x', 1200));
+        let part = formatted("Long.eml", &eml, "message/rfc822");
+        assert!(!part.contains("Content-Transfer-Encoding: 7bit"), "{part}");
+        assert!(!part.contains("Content-Transfer-Encoding: 8bit"), "{part}");
+        assert!(part.contains("Content-Transfer-Encoding: base64"), "{part}");
+        // Not base64 under message/rfc822, which RFC 2046 does not allow: a file.
+        assert!(part.contains("Content-Type: application/octet-stream"), "{part}");
+        assert!(part.contains("filename=\"Long.eml\""), "{part}");
+    }
+
+    #[test]
+    fn a_forwarded_message_with_8bit_text_not_utf8_goes_as_a_file() {
+        // Latin-1 "Grüße": a PGP/MIME body (UTF-8) could not hold it.
+        let eml = b"Subject: Gr\xfc\xdfe\r\n\r\nBis bald\r\n";
+        let part = formatted("Gruesse.eml", eml, "message/rfc822");
+        assert!(part.contains("Content-Type: application/octet-stream"), "{part}");
+        assert!(part.contains("Content-Transfer-Encoding: base64"), "{part}");
+        assert!(part.contains("filename=\"Gruesse.eml\""), "{part}");
+    }
+
+    #[test]
+    fn inside_openpgp_an_8bit_message_goes_as_a_file() {
+        // 7-bit only there: not 8bit, and not base64 under message/rfc822.
+        let eml = "Subject: Grüße\r\n\r\nBis bald\r\n".as_bytes();
+        let part = String::from_utf8_lossy(&attachment_part("Gruesse.eml", eml, "message/rfc822", true).formatted()).into_owned();
+        assert!(part.contains("Content-Type: application/octet-stream"), "{part}");
+        assert!(part.contains("Content-Transfer-Encoding: base64"), "{part}");
+        let ascii = attachment_part("Hello.eml", b"Subject: Hello\r\n\r\nHi\r\n", "message/rfc822", true).formatted();
+        assert!(String::from_utf8_lossy(&ascii).contains("Content-Transfer-Encoding: 7bit"));
+    }
+
+    #[test]
+    fn other_files_are_encoded_as_before() {
+        let part = formatted("photo.jpg", &[0xff, 0xd8, 0xff, 0x00, 0x10], "image/jpeg");
+        assert!(part.contains("Content-Transfer-Encoding: base64"), "{part}");
+    }
+}
+

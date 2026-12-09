@@ -54,6 +54,7 @@ import type { MessageDetail } from "@/types/message";
 import { usePgpKeys, useServerCapability } from "@/hooks/usePgp";
 import { officeKind } from "@/lib/officeTypes";
 import { useTranslations } from "@/lib/i18n";
+import { LocalFiles } from "./ReadingPane/LocalFiles";
 import { decryptMessage, verifySignature } from "@/lib/pgp/client";
 import {
   AddressChip,
@@ -97,13 +98,30 @@ type PgpBodyViewProps = {
   lightEmailsDark: LightEmailsDark;
 };
 
+/** Whether a decrypted message has text or HTML that shows something. */
+export function hasDecryptedBody({ text, html }: { text: string; html: string | null }): boolean {
+  if (text.trim() !== "") return true;
+  if (html === null) return false;
+  if (/<(img|video|table|hr|iframe|svg)\b/i.test(html)) return true;
+  return html.replace(/<(style|script|head)\b[\s\S]*?<\/\1>/gi, "").replace(/<[^>]*>|&nbsp;/g, "").trim() !== "";
+}
+
+/**
+ * The files of a decrypted message, to save: decrypted in the browser, so
+ * they are links to the bytes here (the server only has them encrypted).
+ */
+export function DecryptedAttachments({ files }: { files: import("@/lib/pgp/mime").DecryptedAttachment[] }) {
+  return <LocalFiles files={files} testId="pgp-attachments" />;
+}
+
 function PgpBodyView({ message, emailTheme, blockRemoteResources, blockProxiedImages, lightEmailsDark }: PgpBodyViewProps) {
   const t = useTranslations("reader.pgp");
-  const [pgpDecrypted, setPgpDecrypted] = useState<{ text: string; html: string | null; verified: import("@/types/pgp").DecryptResult["verified"] } | null>(null);
+  const [pgpDecrypted, setPgpDecrypted] = useState<import("@/types/pgp").DecryptResult | null>(null);
   const [pgpDecryptPassphrase, setPgpDecryptPassphrase] = useState("");
   const [pgpDecrypting, setPgpDecrypting] = useState(false);
   const [pgpVerifyStatus, setPgpVerifyStatus] = useState<"idle" | "valid" | "invalid" | "no_key">("idle");
   const { data: pgpKeys } = usePgpKeys();
+  const decryptedFiles = pgpDecrypted?.attachments ?? [];
 
   useEffect(() => {
     if (!message.pgp_status || message.pgp_status.kind !== "signed") return;
@@ -173,7 +191,7 @@ function PgpBodyView({ message, emailTheme, blockRemoteResources, blockProxiedIm
         ciphertext: message.pgp_status.ciphertext,
         senderPublicKeyArmored,
       });
-      setPgpDecrypted({ text: result.text, html: result.html, verified: result.verified });
+      setPgpDecrypted(result);
       setPgpDecryptPassphrase("");
     } catch (e) {
       console.error("Decrypt failed:", e);
@@ -272,15 +290,21 @@ function PgpBodyView({ message, emailTheme, blockRemoteResources, blockProxiedIm
         </div>
       )}
 
+      {decryptedFiles.length > 0 && <DecryptedAttachments files={decryptedFiles} />}
+
       {pgpDecrypted ? (
-        <EmailRenderer
-          html={pgpDecrypted.html}
-          text={pgpDecrypted.text}
-          blockRemoteResources={true}
-          theme={emailTheme}
-          emailTheme={message.email_theme}
-          lightEmailsDark={lightEmailsDark}
-        />
+        // Only files (a message forwarded as attachment, its text empty): no
+        // "No content" notice under them.
+        hasDecryptedBody(pgpDecrypted) || decryptedFiles.length === 0 ? (
+          <EmailRenderer
+            html={pgpDecrypted.html}
+            text={pgpDecrypted.text}
+            blockRemoteResources={true}
+            theme={emailTheme}
+            emailTheme={message.email_theme}
+            lightEmailsDark={lightEmailsDark}
+          />
+        ) : null
       ) : message.pgp_status?.kind === "encrypted" ? null : (
         <EmailRenderer
           html={message.html}

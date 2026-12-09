@@ -6,6 +6,20 @@ version may change configuration or behaviour. Details of each change are in
 
 ## [Unreleased]
 
+### Added
+
+- **Forward as attachment** (the arrow next to Forward, and the phone's menu): a new message with
+  "Fwd:" and the subject, and the message attached unchanged as a `.eml` file, with its headers
+  and attachments. Sent as `message/rfc822` in 7bit or 8bit, so mail programs open it as a
+  message; one that cannot go so (lines over 998 characters, 8-bit text that is not UTF-8) goes as
+  a plain `.eml` file.
+- **An attached message opens in the attachment preview** like any other file: its From, To, Cc,
+  Date and Subject, its text or HTML (remote images held back) and its own files, each opening a
+  preview over it, read in the browser. The files of a decrypted message open there too (images,
+  PDF, text, an attached message), from this browser only (the Content-Security-Policy's
+  `connect-src` allows `blob:` for them); HTML and XML files only as downloads, as they would run
+  in Rave's origin, and an SVG from a `data:` URL.
+
 ### Changed
 
 - The SQLite built into the server is 3.54.1 (was 3.49.1; rusqlite 0.41, refinery 0.10). Existing
@@ -19,6 +33,41 @@ version may change configuration or behaviour. Details of each change are in
   still in its headers. Small clock differences and older mail copied or imported later keep
   their own date. Messages already cached with a date in the future are corrected on the next
   sync, without loading the folder again (migration V109, runs by itself).
+- **A forwarded HTML message has no line under its header** (From, Date, Subject, To): a rule
+  across the whole width sat between the header and the message, which the message itself does
+  not have.
+- **Forward takes the attachments along**: a forward had the text and the images in it, but not
+  the message's attachments; they are now put on the new message (shown there, removable), and
+  on that one only, also when another is forwarded meanwhile. Send waits until they are there. A
+  PGP/MIME signature is left out, as it would not verify on the new message, and a file over
+  25 MB, which is named (the others still come).
+- **Attachments over 2 MB** can be added to a message: uploads were held to axum's default of
+  2 MB, far below the 25 MB per file Rave allows (`POST /api/drafts/{uuid}/attachments` now takes
+  one file of up to 25 MB a request). The app puts files up one a request, so several large ones
+  fit a proxy's limit in front (50 MB in the shipped nginx), and a file over 25 MB is named.
+- **Arrow keys in an attachment preview stay in it:** with a PDF or an attached message open, Up
+  and Down also opened the next or previous message in the list behind it. The arrow keys, Page
+  Up/Down, Home, End and Space now scroll the preview (a PDF's pages, a text, an attached message).
+- **An encrypted message opened again can be decrypted:** once its body was cached (when opened, or
+  by the sync), it showed as an empty message ("No content available") with nothing to decrypt, as
+  the cache does not keep its OpenPGP status. OpenPGP/MIME messages (encrypted or signed) are now
+  fetched each time they are opened, also those cached before.
+- **OpenPGP: signed mail verifies, and signed or encrypted mail keeps its HTML and attachments.**
+  Only the text was signed or encrypted: the HTML, inline images and attachments were dropped
+  without a word, and the signature did not cover the part the server put in the message, so
+  Thunderbird and Rave itself called it invalid. The server now builds the whole body for the
+  browser (`POST /api/messages/pgp-body`: text, HTML, inline images, attachments; 7-bit,
+  quoted-printable and base64, as RFC 3156 asks), the browser signs or encrypts exactly those bytes,
+  and the server sends a signed body unchanged (`signed_part` in the send request's `pgp`; checked:
+  7-bit, CRLF, no line over 998 characters, `Content-*` headers only; a line starting "From " is
+  written `=46rom`, RFC 3156 §3). `micalg` names the hash the key signed with, SHA-3 too. Send and
+  the Outbox take requests up to 128 MB for the attachments in them; the Outbox list
+  (`GET /api/outbox`) leaves the signed or encrypted body out (`pgp` says it is one). A decrypted message shows its
+  text and HTML (from a MIME body, as other mail programs send it too), the images in it, and its
+  files to save, a message forwarded as attachment too; decrypted in the browser, so the server
+  never has them in the clear. The armored ciphertext and signature go out in CRLF lines: openpgp.js
+  ends them in LF alone, which a server read as one line and refused past 1000 characters ("line too
+  long", with attachments). Queued sends from before keep the old way.
 - **Copy buttons over plain http** (a LAN address, as the home-server apps use): copying an
   address from a message, a new app or agent token, an agent's setup text, a one-time password
   or the authenticator secret did nothing, as browsers offer their clipboard API only over https.
