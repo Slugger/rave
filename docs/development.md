@@ -12,7 +12,9 @@ cd backend && cargo test && cargo clippy -- -D warnings
 
 Rust (Axum, Tokio, async-imap, Lettre, Tantivy, SQLite) behind a Next.js 16 / React 19 frontend;
 one binary serves both. Contributions are welcome: fork, branch, and open a pull request against
-`main`.
+`main`. For anything larger than a fix, a short post in
+[Discussions](https://github.com/henrikekblad/rave/discussions) (Ideas) first lets us agree on the
+approach before you spend a day on it.
 
 Using an AI assistant is fine; you own and have tested what you send. Leave tool attribution out
 of commits and pull requests: no `Co-Authored-By:` trailers for AI tools and no "Generated with …"

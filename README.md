@@ -92,7 +92,9 @@ Also on the web at **[rave.sensnology.se/docs](https://rave.sensnology.se/docs/)
 
 ## Support Rave
 
-- **Report a problem or suggest something.** [Open an issue](https://github.com/henrikekblad/rave/issues/new).
+- **Ask, discuss or share your setup.** [Discussions](https://github.com/henrikekblad/rave/discussions) is for
+  questions, ideas and how you run Rave. Planning a larger pull request? A short post there first saves time.
+- **Report a problem.** [Open an issue](https://github.com/henrikekblad/rave/issues/new).
   Leave out mail content and addresses; describe what you did and what you expected. Reports from
   setups other than the ones Rave is tested on (other mail servers, proxies, distributions) help most.
 - **Tell someone who needs it.** If Rave works for you, a word to a friend or in a forum where people
