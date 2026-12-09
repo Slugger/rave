@@ -1,5 +1,6 @@
 import * as openpgp from 'openpgp';
 import type { DecryptResult, SignResult } from '@/types/pgp';
+import { micalgOf, readDecryptedBody } from './mime';
 
 type WorkerRequest =
   | { type: 'generate'; name: string; email: string; passphrase: string }
@@ -11,7 +12,8 @@ type WorkerRequest =
       /** Optional sender public key (armored) for verifying an embedded signature. */
       senderPublicKeyArmored?: string;
     }
-  | { type: 'sign'; privateKeyArmored: string; passphrase: string; content: string }
+  /** part: the MIME body to sign as it is (from POST /api/messages/pgp-body). */
+  | { type: 'sign'; privateKeyArmored: string; passphrase: string; part: string }
   | { type: 'verify'; publicKeyArmored: string; contentB64: string; signature: string }
   | {
       type: 'encrypt';
@@ -69,8 +71,7 @@ self.onmessage = async (event: MessageEvent<{ id: string } & WorkerRequest>) => 
         }
       }
       const decryptResult: DecryptResult = {
-        text: stripMimeHeaders(String(text)),
-        html: null,
+        ...readDecryptedBody(String(text)),
         verified,
       };
       result = decryptResult;
@@ -79,8 +80,9 @@ self.onmessage = async (event: MessageEvent<{ id: string } & WorkerRequest>) => 
         privateKey: await openpgp.readPrivateKey({ armoredKey: req.privateKeyArmored }),
         passphrase: req.passphrase,
       });
-      const canonical = toCanonical(req.content);
-      const message = await openpgp.createMessage({ text: canonical });
+      // RFC 3156: the signature covers the first MIME part, headers and all,
+      // byte for byte; the server sends this part as it is.
+      const message = await openpgp.createMessage({ binary: new TextEncoder().encode(req.part) });
       const signature = await openpgp.sign({
         message,
         signingKeys: privKey,
@@ -89,7 +91,7 @@ self.onmessage = async (event: MessageEvent<{ id: string } & WorkerRequest>) => 
       });
       const signResult: SignResult = {
         signature: String(signature),
-        micalg: 'pgp-sha256',
+        micalg: await micalgOf(String(signature)),
       };
       result = signResult;
     } else if (req.type === 'verify') {
@@ -116,8 +118,8 @@ self.onmessage = async (event: MessageEvent<{ id: string } & WorkerRequest>) => 
           passphrase: req.passphrase,
         });
       }
-      const innerMime = buildInnerMime(req.content);
-      const message = await openpgp.createMessage({ text: innerMime });
+      // content: the whole MIME body (from POST /api/messages/pgp-body).
+      const message = await openpgp.createMessage({ text: req.content });
       const ciphertext = await openpgp.encrypt({
         message,
         encryptionKeys: pubKeys,
@@ -133,24 +135,3 @@ self.onmessage = async (event: MessageEvent<{ id: string } & WorkerRequest>) => 
   }
 };
 
-function toCanonical(text: string): string {
-  return text.replace(/\r\n/g, '\n').replace(/\r/g, '\n').replace(/\n/g, '\r\n');
-}
-
-/**
- * Strip MIME headers from decrypted PGP/MIME content.
- * The decrypted payload of a PGP/MIME encrypted message begins with
- * MIME headers (Content-Type, Content-Transfer-Encoding, etc.) followed
- * by a blank line, then the actual body. This extracts only the body.
- */
-function stripMimeHeaders(raw: string): string {
-  const normalized = raw.replace(/\r\n/g, '\n');
-  const blankLine = normalized.indexOf('\n\n');
-  if (blankLine === -1) return raw;
-  return normalized.slice(blankLine + 2);
-}
-
-function buildInnerMime(textBody: string): string {
-  const canonical = toCanonical(textBody);
-  return `Content-Type: text/plain; charset=utf-8\r\nContent-Transfer-Encoding: 8bit\r\n\r\n${canonical}`;
-}

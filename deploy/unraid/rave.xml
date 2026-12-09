@@ -12,7 +12,7 @@
   <MyIP/>
   <Shell>bash</Shell>
   <Privileged>false</Privileged>
-  <Support>https://github.com/henrikekblad/rave/issues</Support>
+  <Support>https://forums.unraid.net/topic/201566-support-henrikekblad-rave-self-hosted-webmail/</Support>
   <Project>https://rave.sensnology.se</Project>
   <ReadMe>https://rave.sensnology.se/docs/unraid</ReadMe>
   <Overview>Rave is a fast self-hosted webmail that collects the mail of your Gmail, Outlook.com, work and other accounts into a mailbox of your own. It runs your filters on everything, sends each reply through the account it belongs to, and searches all of it. Threads, tags, snooze, scheduled send, a calendar with CalDAV and Google sync, keyboard shortcuts and an installable app for phones and desktops. Several people can each have their own mailbox.[br][br]This container has Rave and its mailbox store (Dovecot) in one. All data is in the one Data folder. There is no mail server facing the internet: Rave fetches from your existing accounts and sends through their SMTP servers.[br][br][b]First start:[/b] open the WebUI. It asks for a setup code, which Rave prints in the container's log (the Docker tab, the Rave icon, Logs) between the lines "Rave first-run setup". Create the first administrator there; no default password.[br][br][b]Attachment search[/b] (text inside PDF and Office files) needs Apache Tika: install the apache/tika container too and set Tika URL. Without it everything else works, and when you add it later the mail you already have is read by itself.</Overview>

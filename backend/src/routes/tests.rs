@@ -4088,6 +4088,39 @@
         assert_eq!(response.status(), StatusCode::BAD_REQUEST);
     }
 
+    #[tokio::test]
+    async fn a_draft_attachment_over_axums_2_mb_default_is_taken() {
+        let static_dir = setup_static_dir();
+        let data_dir = TempDir::new().unwrap();
+        let config = test_config_with_imap(
+            static_dir.path().to_str().unwrap(),
+            data_dir.path().to_str().unwrap(),
+        );
+        let store = test_store();
+        let (browser_id, account_id, token) = setup_test_account(&store, "alice@example.com");
+        let user_hash = crate::auth::user_data::hash_email("alice@example.com");
+        provision_user_db(data_dir.path().to_str().unwrap(), &user_hash);
+        let app = create_router(AppServices { config, store, search_engine: test_search_engine(data_dir.path().to_str().unwrap()), db_pool_manager: test_db_pool_manager(data_dir.path().to_str().unwrap()), ..test_services("/tmp") });
+
+        let boundary = "XyZboundary";
+        let mut body = format!(
+            "--{boundary}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"report.pdf\"\r\nContent-Type: application/pdf\r\n\r\n"
+        )
+        .into_bytes();
+        body.extend(std::iter::repeat_n(b'x', 3 * 1024 * 1024));
+        body.extend(format!("\r\n--{boundary}--\r\n").into_bytes());
+        let mut req = Request::builder()
+            .method("POST")
+            .uri("/api/drafts/0b7c3c1e-1111-4222-8333-444455556666/attachments")
+            .header("x-requested-with", "XMLHttpRequest")
+            .header("content-type", format!("multipart/form-data; boundary={boundary}"));
+        for (name, value) in auth_headers(&browser_id, &account_id, &token) {
+            req = req.header(name, value);
+        }
+        let response = app.oneshot(req.body(Body::from(body)).unwrap()).await.unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+    }
+
     // -----------------------------------------------------------------------
     // Outbox endpoint tests
     // -----------------------------------------------------------------------
@@ -4129,6 +4162,56 @@
         let json: serde_json::Value = serde_json::from_slice(&body).unwrap();
         assert!(json["id"].as_str().is_some());
         assert!(json["send_after"].as_str().is_some());
+    }
+
+    #[tokio::test]
+    async fn pgp_body_and_a_large_signed_send_are_taken() {
+        let static_dir = setup_static_dir();
+        let data_dir = TempDir::new().unwrap();
+        let config = test_config_with_smtp(
+            static_dir.path().to_str().unwrap(),
+            data_dir.path().to_str().unwrap(),
+        );
+        let store = test_store();
+        let (browser_id, account_id, token) = setup_test_account(&store, "alice@example.com");
+        let user_hash = crate::auth::user_data::hash_email("alice@example.com");
+        provision_user_db(data_dir.path().to_str().unwrap(), &user_hash);
+        let app = create_router(AppServices { config, store, search_engine: test_search_engine(data_dir.path().to_str().unwrap()), db_pool_manager: test_db_pool_manager(data_dir.path().to_str().unwrap()), ..test_services("/tmp") });
+
+        let post = |uri: &str, body: String| {
+            let mut req = Request::builder()
+                .method("POST")
+                .uri(uri)
+                .header("x-requested-with", "XMLHttpRequest")
+                .header("content-type", "application/json");
+            for (name, value) in auth_headers(&browser_id, &account_id, &token) {
+                req = req.header(name, value);
+            }
+            req.body(Body::from(body)).unwrap()
+        };
+
+        // The body to sign: 7-bit, with the HTML.
+        let response = app
+            .clone()
+            .oneshot(post(
+                "/api/messages/pgp-body",
+                r#"{"to":["bob@example.com"],"subject":"Hello","text_body":"Grüße","html_body":"<p>Grüße</p>"}"#.to_string(),
+            ))
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let json: serde_json::Value = serde_json::from_slice(&response.into_body().collect().await.unwrap().to_bytes()).unwrap();
+        let part = json["part"].as_str().unwrap().to_string();
+        assert!(part.is_ascii() && part.contains("text/html") && part.contains("Gr=C3=BC=C3=9Fe"), "{part}");
+
+        // Queued with it signed, attachments and all: far over axum's 2 MB default.
+        let big = format!("{part}\r\n{}", "QUJD\r\n".repeat(1_000_000));
+        let request = serde_json::json!({
+            "to": ["bob@example.com"], "subject": "Hello", "text_body": "Grüße",
+            "pgp": { "mode": "sign", "signature": "sig", "ciphertext": null, "micalg": "pgp-sha256", "signed_part": big },
+        });
+        let response = app.oneshot(post("/api/outbox", request.to_string())).await.unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
     }
 
     #[tokio::test]
@@ -5646,6 +5729,11 @@
     impl TagTestApp {
         /// INBOX uid 1 and 2, Archive uid 5 (a folder that refuses new keywords).
         fn new() -> Self {
+            Self::with_mock(MockImapClient::new())
+        }
+
+        /// The same, the IMAP server being `mock` (e.g. with bodies).
+        fn with_mock(mock: MockImapClient) -> Self {
             let data_dir = TempDir::new().unwrap();
             let static_dir = setup_static_dir();
             let config = test_config_with_imap(static_dir.path().to_str().unwrap(), data_dir.path().to_str().unwrap());
@@ -5667,7 +5755,7 @@
                 attributes: attrs.iter().map(|a| a.to_string()).collect(),
             };
             let mock = Arc::new(
-                MockImapClient::new()
+                mock
                     .with_keywordless_folders(&["Archive"])
                     .with_folders(vec![folder("INBOX", &[]), folder("Archive", &[]), folder("Lists", &["\\Noselect"])])
                     // Tagged by another program, never cached by Rav.
@@ -6054,7 +6142,7 @@
         let app = create_router(AppServices { config: test_config(dir.path().to_str().unwrap()), store: test_store(), ..test_services("/tmp") });
         let csp = get(app.clone(), "/").await.expect("CSP on the start page");
         assert!(csp.contains(&format!("script-src 'self' 'wasm-unsafe-eval' {hash};")), "{csp}");
-        assert!(csp.contains("connect-src 'self' ws://mail.example.com wss://mail.example.com;"), "{csp}");
+        assert!(csp.contains("connect-src 'self' blob: ws://mail.example.com wss://mail.example.com;"), "{csp}");
         assert!(csp.contains("frame-ancestors 'none'"));
         assert!(get(app.clone(), "/mail").await.is_some(), "and on the app page");
         assert!(get(app, "/api/health").await.is_none(), "not on the API");
@@ -8921,3 +9009,5 @@ mod sign_in_sync;
 mod contacts;
 
 mod remote_images;
+
+mod pgp_cache;

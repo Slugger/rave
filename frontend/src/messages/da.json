@@ -1967,7 +1967,9 @@
       "to": "Til:",
       "cc": "Cc:",
       "via": "via <name>{account}</name>",
-      "undisclosed": "skjulte modtagere"
+      "undisclosed": "skjulte modtagere",
+      "date": "Dato:",
+      "subject": "Emne:"
     },
     "view": {
       "collapseHeader": "Skjul header",
@@ -2036,6 +2038,11 @@
       "reply": "Svar",
       "replyAll": "Svar alle",
       "forward": "Videresend",
+      "forwardAsAttachment": "Videresend som vedhæftet fil",
+      "forwardAsAttachmentFailed": "Beskeden kunne ikke vedhæftes: {error}",
+      "forwardAttachmentsFailed": "Vedhæftede filer kunne ikke medtages: {error}",
+      "forwardAttachmentsTooLarge": "Ikke vedhæftet (større end 25 MB): {files}",
+      "forwardOptions": "Flere måder at videresende",
       "deletePermanently": "Slet permanent",
       "moveToTrash": "Flyt til papirkurven",
       "archive": "Arkivér",

@@ -11,6 +11,7 @@ import { Label } from "@/components/ui/label";
 import { useTranslations } from "@/lib/i18n";
 import type { OneTimePassword } from "@/types/admin";
 import { LOGIN_INPUT_PROPS } from "@/lib/loginInput";
+import { copyText } from "@/lib/clipboard";
 
 /**
  * Asked for when an admin call answers REAUTH_REQUIRED (see `adminCall`):
@@ -100,12 +101,8 @@ export function OneTimePasswordDialog({ otp, onClose }: { otp: OneTimePassword; 
   const [copied, setCopied] = useState(false);
 
   async function copy() {
-    try {
-      await navigator.clipboard.writeText(otp.password);
-      setCopied(true);
-    } catch {
-      // The password stays selectable to copy by hand.
-    }
+    // On failure the password stays selectable to copy by hand.
+    if (await copyText(otp.password)) setCopied(true);
   }
 
   return (

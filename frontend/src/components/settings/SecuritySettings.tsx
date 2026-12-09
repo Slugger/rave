@@ -49,6 +49,7 @@ import { securityCall } from "@/hooks/useReauth";
 import { cn } from "@/lib/utils";
 import { useTranslations } from "@/lib/i18n";
 import { formatDate } from "@/lib/i18n/format";
+import { copyText } from "@/lib/clipboard";
 
 type TotpStep = "idle" | "setup";
 type PkStep = "idle" | "naming" | "confirm_delete";
@@ -166,8 +167,8 @@ export function SecuritySettings() {
 
   function copySecret() {
     if (!setupData) return;
-    navigator.clipboard.writeText(setupData.secret).then(() => {
-      toast.success(t("secretCopied"));
+    void copyText(setupData.secret).then((ok) => {
+      if (ok) toast.success(t("secretCopied"));
     });
   }
 

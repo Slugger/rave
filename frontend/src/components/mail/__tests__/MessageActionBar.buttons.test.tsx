@@ -1,9 +1,11 @@
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-const { prefs, printMessage, unsnoozeNow, apiDownload } = vi.hoisted(() => ({
+const { prefs, printMessage, forwardAsAttachment, forwardAttachments, unsnoozeNow, apiDownload } = vi.hoisted(() => ({
   prefs: { reading_pane_buttons: undefined as "auto" | "text" | "icons" | undefined },
   printMessage: vi.fn(),
+  forwardAsAttachment: vi.fn(),
+  forwardAttachments: vi.fn(),
   unsnoozeNow: vi.fn(),
   apiDownload: vi.fn(async () => {}),
 }));
@@ -43,6 +45,7 @@ vi.mock("@/lib/api", async (importOriginal) => ({
   apiDownload,
 }));
 vi.mock("@/hooks/usePrintMessage", () => ({ usePrintMessage: () => printMessage }));
+vi.mock("@/hooks/useForwardAsAttachment", () => ({ useForwardAsAttachment: () => forwardAsAttachment, useForwardAttachments: () => forwardAttachments }));
 vi.mock("@/hooks/useSnooze", () => ({
   useSnoozedFolder: () => "Snoozed",
   useSnooze: () => ({ mutateAsync: vi.fn(async () => ({ message_ids: [] })) }),
@@ -63,6 +66,7 @@ vi.mock("@/hooks/useTags", () => ({
 
 import { MessageActionBar, NARROW_ACTION_BAR_PX, TIGHT_ACTION_BAR_PX } from "../MessageActionBar";
 import { useUiStore } from "@/stores/useUiStore";
+import { useComposeStore } from "@/stores/useComposeStore";
 import { runShortcutHandler } from "@/lib/shortcuts/handlers";
 
 /** ResizeObserver stand-in: the test says how wide the bar is. */
@@ -227,6 +231,25 @@ describe("MessageActionBar buttons", () => {
     fireEvent.click(screen.getByRole("menuitem", { name: /snooze/i }));
     expect(useUiStore.getState().snoozeMenuOpen).toBe(true);
     expect(screen.getByRole("menu", { name: "Snooze until" })).toBeTruthy();
+  });
+
+  it("Forward forwards; its arrow also offers Forward as attachment", () => {
+    useComposeStore.getState().reset();
+    render(<MessageActionBar />);
+    fireEvent.click(screen.getByRole("button", { name: "Forward" }));
+    expect(useComposeStore.getState().mode).toBe("forward");
+    // A plain forward takes the attachments along.
+    expect(forwardAttachments).toHaveBeenCalledWith(message);
+    expect(forwardAsAttachment).not.toHaveBeenCalled();
+
+    const arrow = screen.getByRole("button", { name: "More ways to forward" });
+    expect(arrow.getAttribute("aria-haspopup")).toBe("menu");
+    fireEvent.click(arrow);
+    const menu = screen.getByRole("menu", { name: "More ways to forward" });
+    expect(within(menu).getAllByRole("menuitem").map((i) => i.textContent)).toEqual(["Forward", "Forward as attachment"]);
+    fireEvent.click(within(menu).getByRole("menuitem", { name: "Forward as attachment" }));
+    expect(forwardAsAttachment).toHaveBeenCalledWith(message);
+    expect(screen.queryByRole("menu", { name: "More ways to forward" })).toBeNull();
   });
 
   it("Download (.eml) in the More menu saves the message's source", () => {
