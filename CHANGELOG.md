@@ -6,6 +6,17 @@ version may change configuration or behaviour. Details of each change are in
 
 ## [Unreleased]
 
+## [0.11.0] – 2026-12-09
+
+### Upgrading
+
+- One migration (V109) runs by itself at start and corrects cached messages dated in the future
+  on their next sync. No changed settings.
+- Send and the Outbox now take requests up to 128 MB (for signed or encrypted mail with
+  attachments). A reverse proxy in front may need a matching body limit; the shipped nginx
+  configuration allows 50 MB per request, which is enough for normal sends since files go up one
+  at a time.
+
 ### Added
 
 - **Forward as attachment** (the arrow next to Forward, and the phone's menu): a new message with
@@ -75,6 +86,10 @@ version may change configuration or behaviour. Details of each change are in
   address from a message, a new app or agent token, an agent's setup text, a one-time password
   or the authenticator secret did nothing, as browsers offer their clipboard API only over https.
   Rave now copies the older way when it is missing.
+
+If Rave is useful to you, the best help is telling someone who might need it, or opening an issue
+when something doesn't work for you. Bug reports from setups other than mine are what make it
+better.
 
 ## [0.10.5] – 2026-12-09
 
