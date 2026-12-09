@@ -24,6 +24,15 @@ version may change configuration or behaviour. Details of each change are in
   the last one, a failure since, out of date after three hours (`DATA_DIR/mail-backup.json`;
   `mail_backup` in `GET /api/status`).
 
+### Fixed
+
+- **Typing on foldable inner screens and small tablets**: where the soft keyboard makes the window
+  shorter (the Android app, Firefox on Android), it no longer switches the desktop layout to the
+  phone one. The switch rebuilt the page around the field, so the keyboard closed at once and
+  nothing could be typed, e.g. in search. The layout now ignores the keyboard (the width is
+  unchanged and a text field has focus); folding, unfolding, rotating and resizing the window
+  still change it.
+
 ## [0.10.4] – 2026-12-09
 
 ### Upgrading

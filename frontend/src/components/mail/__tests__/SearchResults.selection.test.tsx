@@ -2,6 +2,7 @@ import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useUiStore } from "@/stores/useUiStore";
 import { PHONE_QUERY } from "@/lib/breakpoints";
+import { refreshLayout } from "@/lib/layout";
 
 // Search results span folders: selecting hits, the bulk bar in the results'
 // header (the phone's top bar), and the actions run per source folder. That
@@ -85,6 +86,7 @@ function screenWidth(phone: boolean) {
     addEventListener() {},
     removeEventListener() {},
   }));
+  refreshLayout();
 }
 
 const row = (uid: number, folder: string) =>

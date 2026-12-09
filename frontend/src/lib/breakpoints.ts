@@ -1,7 +1,11 @@
 /**
- * The phone/desktop split, shared by JS (useIsMobile and friends) and CSS
- * (the `md:` and `max-md:` variants, redefined in app/globals.css with the
- * same queries; keep the two in step).
+ * The phone/desktop split. lib/layout evaluates these queries (in JS, and in
+ * its boot script before the first paint), keeps the layout while a soft
+ * keyboard shrinks the window, and sets the result as `data-layout` on <html>:
+ * useIsMobile and friends read it in JS, the `md:` and `max-md:` variants in
+ * app/globals.css select on it (and use DESKTOP_QUERY / PHONE_QUERY only
+ * without the attribute; keep them in step). Don't match these queries
+ * directly elsewhere, or the keyboard flips the layout again.
  *
  * The desktop layout (list beside the reading pane, desktop toolbars) needs
  * either 768px × 480px, or 672px × 600px: foldable inner screens (~690 × 730
@@ -26,13 +30,3 @@ export const PHONE_QUERY =
  */
 export const COMPACT_DESKTOP_QUERY =
   "(width >= 48rem) and (width < 64rem) and (height >= 30rem), (width >= 42rem) and (width < 64rem) and (height >= 37.5rem)";
-
-/** Whether a media query matches now (false without a window, e.g. on the server). */
-export function matchesQuery(query: string): boolean {
-  return typeof window !== "undefined" && typeof window.matchMedia === "function" && window.matchMedia(query).matches;
-}
-
-/** The phone layout, read once (outside React; components use useIsMobile). */
-export function isPhoneLayout(): boolean {
-  return matchesQuery(PHONE_QUERY);
-}

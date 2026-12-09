@@ -4,6 +4,7 @@ import { useUiStore } from "@/stores/useUiStore";
 import { useConversationRowsStore } from "@/stores/useConversationRowsStore";
 import { useUrlSync } from "@/hooks/useUrlSync";
 import { PHONE_QUERY } from "@/lib/breakpoints";
+import { refreshLayout } from "@/lib/layout";
 
 // Search results and the thread view: a message of a hit's conversation that
 // is no hit itself (opened from the thread view, often in another folder) is
@@ -104,6 +105,7 @@ function screenWidth(phone: boolean) {
     addEventListener() {},
     removeEventListener() {},
   }));
+  refreshLayout();
 }
 
 const ROW = 50;

@@ -1,11 +1,13 @@
 "use client";
 
 import { useSyncExternalStore } from "react";
-import { COMPACT_DESKTOP_QUERY } from "@/lib/breakpoints";
+import { useLayout } from "./useLayout";
 
 /**
  * Whether a media query matches, kept up to date: matchMedia's change event
  * fires on every resize or rotation that crosses it. False on the server.
+ * Not for the phone/desktop split, which a soft keyboard would flip: use
+ * useIsMobile, useIsCompactDesktop or useLayout.
  */
 export function useMediaQuery(query: string): boolean {
   return useSyncExternalStore(
@@ -20,7 +22,7 @@ export function useMediaQuery(query: string): boolean {
   );
 }
 
-/** The desktop layout without room for three columns (see lib/breakpoints). */
+/** The desktop layout without room for three columns (see lib/breakpoints, lib/layout). */
 export function useIsCompactDesktop(): boolean {
-  return useMediaQuery(COMPACT_DESKTOP_QUERY);
+  return useLayout() === "compact";
 }

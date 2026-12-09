@@ -1,6 +1,6 @@
 "use client";
 
-import { isPhoneLayout } from "@/lib/breakpoints";
+import { isPhoneLayout } from "@/lib/layout";
 import { MailSourceLine } from "./MailSource";
 import { SenderAvatar } from "./SenderAvatar";
 import { LinkifiedText } from "@/components/mail/LinkifiedText";

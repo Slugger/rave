@@ -7,7 +7,7 @@ import { apiPost, fetchAccounts } from "@/lib/api";
 import { ApiRequestError } from "@/lib/apiErrors";
 import { translate } from "@/lib/i18n";
 import { textToHtml } from "@/lib/mailto";
-import { COMPACT_DESKTOP_QUERY, isPhoneLayout, matchesQuery } from "@/lib/breakpoints";
+import { getLayout } from "@/lib/layout";
 import {
   attachmentToFile,
   clearPendingCompose,
@@ -28,11 +28,11 @@ import { useUiStore } from "@/stores/useUiStore";
 
 const OPEN_LAYERS = ['[role="dialog"][data-state="open"]', '[role="alertdialog"][data-state="open"]', '[role="menu"][data-state="open"]'].join(",");
 
-const isPhone = isPhoneLayout;
+const isPhone = () => getLayout() === "phone";
 
 /** The folder tree is open as a drawer over the list (phones and the compact desktop layout). */
 function folderDrawerOpen(ui: ReturnType<typeof useUiStore.getState>): boolean {
-  return ui.viewMode === "mail" && ui.mobilePanelView === "sidebar" && (isPhone() || matchesQuery(COMPACT_DESKTOP_QUERY));
+  return ui.viewMode === "mail" && ui.mobilePanelView === "sidebar" && getLayout() !== "desktop";
 }
 
 /** Open dialogs, menus and the compose window, the top-most (last opened) last. */

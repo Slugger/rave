@@ -4,7 +4,7 @@ import { create, type UseBoundStore, type StoreApi } from "zustand";
 
 import type { MessageSelectionKey } from "@/lib/messageSelection";
 import type { AnimationMode } from "@/lib/motion/config";
-import { isPhoneLayout } from "@/lib/breakpoints";
+import { isPhoneLayout } from "@/lib/layout";
 import { QUICK_FILTERS, type QuickFilter } from "@/lib/quickFilters";
 import { DEFAULT_SHORTCUT_PRESET, type ShortcutPresetId } from "@/lib/shortcuts/presets";
 

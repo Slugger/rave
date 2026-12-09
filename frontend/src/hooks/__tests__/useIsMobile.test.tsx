@@ -3,64 +3,20 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { useIsMobile } from "../useIsMobile";
 import { useIsCompactDesktop } from "../useMediaQuery";
 import { COMPACT_DESKTOP_QUERY, DESKTOP_QUERY, PHONE_QUERY } from "@/lib/breakpoints";
+import { refreshLayout } from "@/lib/layout";
+import { fakeViewport, resetViewport } from "@/test/viewport";
 
-/**
- * A matchMedia that evaluates the queries of lib/breakpoints (comma = or,
- * `and` = and, `width`/`height` ranges in rem at 16px) against a viewport
- * that the test can resize, firing change events like a browser.
- */
-function fakeViewport(width: number, height: number) {
-  const viewport = { width, height };
-  const listeners = new Map<string, Set<() => void>>();
-  const evaluate = (query: string) =>
-    query.split(",").some((part) =>
-      part.split(" and ").every((cond) => {
-        const m = /\((width|height)\s*(>=|<)\s*([\d.]+)rem\)/.exec(cond.trim());
-        if (!m) throw new Error(`unexpected media condition: ${cond}`);
-        const value = viewport[m[1] as "width" | "height"];
-        const px = Number(m[3]) * 16;
-        return m[2] === ">=" ? value >= px : value < px;
-      }),
-    );
-  const last = new Map<string, boolean>();
-  vi.stubGlobal("matchMedia", (query: string) => {
-    last.set(query, evaluate(query));
-    return {
-      get matches() {
-        return evaluate(query);
-      },
-      media: query,
-      addEventListener: (_: string, cb: () => void) => {
-        if (!listeners.has(query)) listeners.set(query, new Set());
-        listeners.get(query)!.add(cb);
-      },
-      removeEventListener: (_: string, cb: () => void) => listeners.get(query)?.delete(cb),
-    };
-  });
-  return {
-    evaluate,
-    resize(w: number, h: number) {
-      viewport.width = w;
-      viewport.height = h;
-      for (const [query, cbs] of listeners) {
-        const now = evaluate(query);
-        if (now !== last.get(query)) {
-          last.set(query, now);
-          cbs.forEach((cb) => cb());
-        }
-      }
-    },
-  };
-}
-
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => {
+  vi.unstubAllGlobals();
+  resetViewport();
+});
 
 describe("the phone/desktop split", () => {
   it.each([
     // [width, height, phone, compact desktop]
     [390, 844, true, false], // phone
     [671, 900, true, false], // just too narrow, however tall
-    [691, 730, false, true], // foldable inner screen (Oppo Find N6, 3.25×)
+    [691, 730, false, true], // foldable inner screen (3.25× display)
     [750, 825, false, true], // a larger foldable inner screen
     [672, 600, false, true], // the smallest size that counts
     [750, 599, true, false], // too short for the narrow rule
@@ -106,8 +62,9 @@ describe("the phone/desktop split", () => {
     expect(result.current).toBe(true);
   });
 
-  it("is false on the server and without matchMedia", () => {
+  it("is false without matchMedia", () => {
     vi.stubGlobal("matchMedia", undefined);
+    refreshLayout();
     expect(renderHook(() => useIsMobile()).result.current).toBe(false);
   });
 });

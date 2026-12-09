@@ -22,6 +22,7 @@ import { useComposeStore } from "@/stores/useComposeStore";
 import { useUiStore } from "@/stores/useUiStore";
 import { RESUME_EVENT } from "@/lib/mailResume";
 import { COMPACT_DESKTOP_QUERY, PHONE_QUERY } from "@/lib/breakpoints";
+import { refreshLayout } from "@/lib/layout";
 
 let bridge: FakeBridge;
 
@@ -34,6 +35,7 @@ const of = (type: string) => bridge.sent.filter((m) => m.type === type);
 
 function phoneWidth(phone: boolean) {
   vi.stubGlobal("matchMedia", (q: string) => ({ matches: phone && q === PHONE_QUERY, addEventListener() {}, removeEventListener() {} }));
+  refreshLayout();
 }
 
 beforeEach(() => {
@@ -253,8 +255,10 @@ describe("the page inside the Android app", () => {
   });
 
   it("Back closes the folder drawer on a phone and in the compact desktop layout, not on a wide screen", () => {
-    const layout = (query: string | null) =>
+    const layout = (query: string | null) => {
       vi.stubGlobal("matchMedia", (q: string) => ({ matches: q === query, addEventListener() {}, removeEventListener() {} }));
+      refreshLayout();
+    };
     for (const query of [PHONE_QUERY, COMPACT_DESKTOP_QUERY]) {
       layout(query);
       act(() => useUiStore.getState().setMobilePanelView("sidebar"));

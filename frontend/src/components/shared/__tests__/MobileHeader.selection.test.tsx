@@ -41,6 +41,7 @@ import { BulkActionBar } from "@/components/mail/BulkActionBar";
 import { handleBack } from "@/hooks/useNativeBridge";
 import { runShortcutHandler } from "@/lib/shortcuts/handlers";
 import { PHONE_QUERY } from "@/lib/breakpoints";
+import { refreshLayout } from "@/lib/layout";
 
 function screenWidth(phone: boolean) {
   vi.stubGlobal("matchMedia", (q: string) => ({
@@ -49,6 +50,7 @@ function screenWidth(phone: boolean) {
     addEventListener() {},
     removeEventListener() {},
   }));
+  refreshLayout();
 }
 
 /** The phone's list column: the top bar, then the list (the list's own header

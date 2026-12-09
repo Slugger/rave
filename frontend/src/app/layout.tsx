@@ -5,6 +5,7 @@ import "./globals.css";
 import "@/lib/inert-polyfill";
 import { PALETTE_BOOT_SCRIPT } from "@/lib/palette";
 import { LANGUAGE_BOOT_SCRIPT } from "@/lib/i18n/languages";
+import { LAYOUT_BOOT_SCRIPT } from "@/lib/layout";
 
 const inter = Inter({
   variable: "--font-inter",
@@ -72,6 +73,8 @@ export default function RootLayout({
         <script dangerouslySetInnerHTML={{ __html: PALETTE_BOOT_SCRIPT }} />
         {/* <html lang> from the saved language (or the browser's) before the first paint. */}
         <script dangerouslySetInnerHTML={{ __html: LANGUAGE_BOOT_SCRIPT }} />
+        {/* <html data-layout> (phone, compact or desktop) before the first paint: md: and max-md: select on it. */}
+        <script dangerouslySetInnerHTML={{ __html: LAYOUT_BOOT_SCRIPT }} />
       </head>
       <body
         className={`${inter.variable} ${jetbrainsMono.variable} font-sans antialiased`}

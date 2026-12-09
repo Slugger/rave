@@ -1,6 +1,6 @@
 "use client";
 
-import { isPhoneLayout } from "@/lib/breakpoints";
+import { isPhoneLayout } from "@/lib/layout";
 import { showListAvatars } from "@/lib/senderImages";
 import { setSenderImageLookupsPaused } from "@/hooks/useSenderImage";
 import { recallDraft } from "@/lib/recentDrafts";
@@ -218,7 +218,7 @@ export function MessageList() {
   const showingPrevious = !isTagView && folderQuery.isPlaceholderData;
   const newestUid = showingPrevious ? undefined : messages[0]?.uid;
   useEffect(() => {
-    // useIsMobile is false during the first render, so ask the browser directly.
+    // useIsMobile is false during the first render, so read the layout directly.
     const phone = isMobile || isPhoneLayout();
     if (isTagView || phone || newestUid === undefined) return;
     const visit = `${activeFolder}\n${activeYear ?? ""}\n${activeSource ?? ""}\n${listFilters.join(",")}`;

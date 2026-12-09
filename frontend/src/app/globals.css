@@ -7,20 +7,38 @@
 /* The desktop layout (md:) needs 48rem × 30rem (768 × 480px) or 42rem ×
    37.5rem (672 × 600px), and is always on from 64rem (lg:) wide: foldable inner
    screens and small tablets get it, a phone turned sideways (wide but short)
-   stays a phone. max-md: is its exact complement. JS uses the same queries
-   (lib/breakpoints.ts, useIsMobile); keep them in step.
-   Overriding md keeps its place between sm and lg. max-md (otherwise derived from
+   stays a phone. max-md: is its exact complement.
+   Both select on <html data-layout> (phone | compact | desktop), set by
+   lib/layout.ts from the queries of lib/breakpoints.ts: before the first paint
+   by its boot script, then on every resize except one where only a soft
+   keyboard shrank the window (which would flip a foldable's inner screen to
+   the phone layout and close the keyboard again). JS (useIsMobile and friends)
+   reads the same value, so the two always agree. The media queries here (keep
+   them in step with lib/breakpoints.ts) are only the fallback for a page
+   without the attribute (no JS).
+   :where() keeps the specificity of the media-query versions (none). Overriding
+   md keeps its place between sm and lg. max-md (otherwise derived from
    --breakpoint-md) now comes after the other media variants and dark: in the
    output, so it wins over sm:, max-sm: or dark: on the same property; no element
    mixes them today. */
 @custom-variant md {
-  @media (width >= 64rem), (width >= 48rem) and (height >= 30rem), (width >= 42rem) and (height >= 37.5rem) {
+  &:where([data-layout="desktop"] *, [data-layout="compact"] *) {
     @slot;
+  }
+  @media (width >= 64rem), (width >= 48rem) and (height >= 30rem), (width >= 42rem) and (height >= 37.5rem) {
+    &:where(:root:not([data-layout]) *) {
+      @slot;
+    }
   }
 }
 @custom-variant max-md {
-  @media (width < 42rem), (width < 48rem) and (height < 37.5rem), (width < 64rem) and (height < 30rem) {
+  &:where([data-layout="phone"] *) {
     @slot;
+  }
+  @media (width < 42rem), (width < 48rem) and (height < 37.5rem), (width < 64rem) and (height < 30rem) {
+    &:where(:root:not([data-layout]) *) {
+      @slot;
+    }
   }
 }
 
