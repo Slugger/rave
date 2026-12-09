@@ -26,6 +26,7 @@ pub mod bridges;
 pub mod internal;
 pub mod names;
 pub mod rooms;
+pub mod supervise;
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -76,6 +77,14 @@ const START_RETRIES: u32 = 12;
 /// Longest wait between retries (start at boot, sync after an error).
 const MAX_BACKOFF: Duration = Duration::from_secs(300);
 const DEFAULT_MAX_CLIENTS: usize = 20;
+/// Rebuilds of a client this long apart start the backoff over.
+const REBUILD_QUIET: Duration = Duration::from_secs(3600);
+
+/// Wait before the `n`th rebuild in a row: 10 s, doubling, at most
+/// [`MAX_BACKOFF`].
+fn rebuild_delay(n: u32) -> Duration {
+    (Duration::from_secs(10) * 2u32.saturating_pow(n.saturating_sub(1).min(10))).min(MAX_BACKOFF)
+}
 /// Connections per SDK store: the default is four per physical core, far
 /// more than one user's sync needs.
 const STORE_POOL: usize = 4;
@@ -132,6 +141,7 @@ pub async fn init(data_dir: &str, event_bus: Arc<EventBus>, db: Arc<crate::db::p
         event_bus,
         internal,
         db,
+        rebuilds: std::sync::Mutex::new(HashMap::new()),
     });
     GLOBAL.set(manager.clone()).map_err(|_| "Matrix already set up".to_string())?;
     // Users with a stored session opted in: start them in the background.
@@ -171,6 +181,9 @@ pub struct MatrixManager {
     internal: Option<InternalConfig>,
     /// The users' databases (contact names for numbers).
     db: Arc<crate::db::pool::DbPoolManager>,
+    /// Clients built again because their sync kept failing: how often in a
+    /// row, and when last (for the backoff).
+    rebuilds: std::sync::Mutex<HashMap<String, (u32, Instant)>>,
 }
 
 /// One user's running Matrix device.
@@ -535,22 +548,54 @@ impl MatrixManager {
         );
         sync.start().await;
 
-        // Other sync errors stop the service: start it again with backoff.
+        // Sync errors: start again with backoff; a sync that keeps failing
+        // against a homeserver that answers gets new sessions, then a new
+        // client (see [`supervise`]).
         {
             let (sync, user) = (sync.clone(), user.to_string());
             tasks.push(tokio::spawn(async move {
+                use matrix_sdk_ui::sync_service::State;
                 let mut delay = Duration::from_secs(5);
+                let mut health = supervise::Health::default();
+                let mut states = sync.state();
+                let mut current = states.get();
                 loop {
-                    tokio::time::sleep(Duration::from_secs(5)).await;
-                    match sync.state().get() {
-                        matrix_sdk_ui::sync_service::State::Error(e) => {
-                            tracing::warn!(user = %short(&user), error = %e, retry_s = delay.as_secs(), "Matrix: sync failed");
+                    let seen = match &current {
+                        State::Running => supervise::Seen::Running,
+                        State::Offline => supervise::Seen::Offline,
+                        State::Error(_) => supervise::Seen::Error,
+                        _ => supervise::Seen::Other,
+                    };
+                    if seen == supervise::Seen::Running {
+                        delay = Duration::from_secs(5);
+                    }
+                    match health.on(seen, Instant::now()) {
+                        supervise::Action::None => {}
+                        supervise::Action::Restart => {
+                            if let State::Error(e) = &current {
+                                tracing::warn!(user = %short(&user), error = %e, retry_s = delay.as_secs(), "Matrix: sync failed");
+                            }
                             tokio::time::sleep(delay).await;
                             sync.start().await;
                             delay = (delay * 2).min(MAX_BACKOFF);
                         }
-                        matrix_sdk_ui::sync_service::State::Running => delay = Duration::from_secs(5),
-                        _ => {}
+                        supervise::Action::Reset => {
+                            tracing::warn!(user = %short(&user), failures = supervise::FAILURES, "Matrix: sync keeps failing; starting new sync sessions");
+                            sync.expire_sessions().await;
+                            tokio::time::sleep(delay).await;
+                            sync.start().await;
+                            delay = (delay * 2).min(MAX_BACKOFF);
+                        }
+                        supervise::Action::Rebuild => {
+                            if let Some(m) = global().cloned() {
+                                m.rebuild(&user);
+                            }
+                            return;
+                        }
+                    }
+                    match states.next().await {
+                        Some(s) => current = s,
+                        None => return,
                     }
                 }
             }));
@@ -719,6 +764,33 @@ impl MatrixManager {
         );
         tracing::info!(user = %short(user), running = clients.len(), "Matrix: client started");
         Ok(())
+    }
+
+    /// The user's sync kept failing after new sessions: stop the client and
+    /// start it again from the stored session, after a backoff that grows
+    /// while rebuilds follow each other (reset after an hour without one).
+    fn rebuild(self: &Arc<Self>, user: &str) {
+        let n = {
+            let mut r = self.rebuilds.lock().unwrap();
+            let e = r.entry(user.to_string()).or_insert((0, Instant::now()));
+            if e.1.elapsed() > REBUILD_QUIET {
+                e.0 = 0;
+            }
+            e.0 += 1;
+            e.1 = Instant::now();
+            e.0
+        };
+        let delay = rebuild_delay(n);
+        tracing::warn!(user = %short(user), rebuilds = n, in_s = delay.as_secs(), "Matrix: sync still failing after new sessions; building the client again");
+        let (me, user) = (self.clone(), user.to_string());
+        // Detached: stopping the client aborts the task that asked.
+        tokio::spawn(async move {
+            me.stop(&user).await;
+            tokio::time::sleep(delay).await;
+            if let Err(e) = me.start(&user).await {
+                tracing::warn!(user = %short(&user), error = %e, "Matrix: could not build the client again");
+            }
+        });
     }
 
     /// Stop a user's client (shutdown, disable, rename, disconnect).
@@ -974,6 +1046,13 @@ fn preview(shown: Option<&rooms::Shown>) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn rebuilds_back_off() {
+        assert_eq!(rebuild_delay(1), Duration::from_secs(10));
+        assert_eq!(rebuild_delay(2), Duration::from_secs(20));
+        assert_eq!(rebuild_delay(30), MAX_BACKOFF);
+    }
 
     #[test]
     fn viewing_a_room_expires() {
