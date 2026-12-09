@@ -1,15 +1,23 @@
 #!/bin/sh
 # Chat profile (experimental): starts a mautrix bridge (BRIDGE=whatsapp,
-# signal) with the registration and secrets chat/init.sh made. The bridge's
-# own example config is the base; the settings below are applied on every
-# start, the rest can be changed in the bridge's /data/config.yaml.
+# signal, telegram, ...: chat/init.sh's list) with the registration and
+# secrets chat/init.sh made. The bridge's own example config is the base; the
+# settings below are applied on every start, the rest can be changed in the
+# bridge's /data/config.yaml.
 set -eu
 : "${BRIDGE:?}"
+# Not in CHAT_BRIDGES (or Telegram without its API keys): chat/init.sh left
+# it out, so stay idle instead of failing over and over.
+if [ ! -f "/chat-config/$BRIDGE/bridge.env" ]; then
+  echo "mautrix-$BRIDGE: not in CHAT_BRIDGES (see chat-init's log); idle"
+  exec sleep 2147483647
+fi
+BINARY=mautrix-$BRIDGE
 . "/chat-config/$BRIDGE/bridge.env"
 export BRIDGE SERVER_NAME PORT AS_TOKEN HS_TOKEN SHARED_SECRET DOUBLE_PUPPET_TOKEN
 
 cp "/chat-config/$BRIDGE/registration.yaml" /data/registration.yaml
-[ -f /data/config.yaml ] || "/usr/bin/mautrix-$BRIDGE" -e -c /data/config.yaml
+[ -f /data/config.yaml ] || "/usr/bin/$BINARY" -e -c /data/config.yaml
 
 # Applied on every start. The bot gets no avatar: its default one is on
 # another server, which this homeserver cannot reach. Double puppeting uses
@@ -24,6 +32,8 @@ yq -I4 e -i '
   .appservice.hostname = "0.0.0.0" |
   .appservice.port = env(PORT) |
   .appservice.id = strenv(BRIDGE) |
+  .appservice.bot.username = strenv(BRIDGE) + "bot" |
+  .appservice.username_template = strenv(BRIDGE) + "_{{.}}" |
   .appservice.bot.avatar = "" |
   .appservice.as_token = strenv(AS_TOKEN) |
   .appservice.hs_token = strenv(HS_TOKEN) |
@@ -48,13 +58,18 @@ yq -I4 e -i '
   .backfill.queue.enabled = false
 ' /data/config.yaml
 
-# The name the phone shows under linked devices. WhatsApp also sends its
-# recent history after a login (about three months; no full sync): the
-# newest 100 conversations become rooms at once, the others when a message
-# arrives, each with its last 50 messages (backfill above). Signal gives a
-# linked device no history, so there only missed messages are caught up.
-# Ghost names without the " (WA)" suffix (Rave shows the network itself);
-# not the phone's contact names, which other users of the server would see.
+# Per network: the name the other side shows for this device, how many
+# conversations become rooms at once after a login (about 100, like
+# WhatsApp; the others when a message arrives, each with its last 50
+# messages from the backfill above), and ghost names without a network
+# suffix such as " (WA)" or " (LinkedIn)": Rave shows the network itself.
+# Never the phone's contact names where ghosts are shared by every user of
+# the server (WhatsApp, Signal, Telegram); Google Messages' ghosts belong to
+# one login, so its contact names are fine.
+#
+# WhatsApp sends its recent history after a login (about three months; no
+# full sync). Signal gives a linked device no history, so there only missed
+# messages are caught up.
 case $BRIDGE in
   whatsapp) yq -I4 e -i '
     .network.os_name = "Rave" |
@@ -63,6 +78,39 @@ case $BRIDGE in
     .network.history_sync.request_full_sync = false
   ' /data/config.yaml ;;
   signal) yq -I4 e -i '.network.device_name = "Rave"' /data/config.yaml ;;
+  telegram)
+    # The app id and hash from my.telegram.org (.env).
+    : "${TELEGRAM_API_ID:?TELEGRAM_API_ID is not set}" "${TELEGRAM_API_HASH:?TELEGRAM_API_HASH is not set}"
+    export TELEGRAM_API_ID TELEGRAM_API_HASH
+    yq -I4 e -i '
+    .network.api_id = env(TELEGRAM_API_ID) |
+    .network.api_hash = strenv(TELEGRAM_API_HASH) |
+    .network.device_info.device_model = "Rave" |
+    .network.contact_names = false |
+    .network.displayname_template = "{{ if .Deleted }}Deleted account{{ else }}{{ .FullName }}{{ end }}" |
+    .network.sync.update_limit = 100 |
+    .network.sync.create_limit = 100 |
+    .network.sync.direct_chats = true
+  ' /data/config.yaml ;;
+  gmessages) yq -I4 e -i '
+    .network.device_meta.os = "Rave" |
+    .network.initial_chat_sync_count = 100
+  ' /data/config.yaml ;;
+  facebook|instagram) yq -I4 e -i '
+    .network.displayname_template = "{{or .DisplayName .Username \"Unknown user\"}}"
+  ' /data/config.yaml ;;
+  slack) yq -I4 e -i '
+    .network.displayname_template = "{{or .Profile.DisplayName .Profile.RealName .Name}}{{if .IsBot}} (bot){{end}}"
+  ' /data/config.yaml ;;
+  linkedin) yq -I4 e -i '
+    .network.displayname_template = "{{ with .Organization }}{{ . }}{{ else }}{{ .FirstName }} {{ .LastName }}{{ end }}" |
+    .network.sync.create_limit = 100
+  ' /data/config.yaml ;;
+  bluesky) yq -I4 e -i '.network.displayname_template = "{{or .DisplayName .Handle}}"' /data/config.yaml ;;
+  twitter) yq -I4 e -i '
+    .network.displayname_template = "{{ .DisplayName }}" |
+    .network.conversation_sync_limit = 100
+  ' /data/config.yaml ;;
 esac
 
 exec /docker-run.sh
