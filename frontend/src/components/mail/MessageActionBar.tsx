@@ -6,7 +6,6 @@ import { useMemo, useRef, useState } from "react";
 import {
   Reply,
   ReplyAll,
-  Forward,
   Trash2,
   Archive,
   Star,
@@ -53,6 +52,8 @@ import { createFadeSlideVariants, createScaleFadeVariants } from "@/lib/motion/v
 import { AnimatedDiv } from "@/lib/motion/AnimatedDiv";
 import { usePrintMessage } from "@/hooks/usePrintMessage";
 import { useDownloadEml } from "@/hooks/useDownloadEml";
+import { useForwardAsAttachment, useForwardAttachments } from "@/hooks/useForwardAsAttachment";
+import { ForwardMenu } from "./ForwardMenu";
 import { useElementWidth } from "@/hooks/useElementWidth";
 import { useJunkSender } from "@/hooks/useFilters";
 import { useSnoozedFolder } from "@/hooks/useSnooze";
@@ -123,6 +124,8 @@ export function MessageActionBar() {
   const unsnoozeNow = useUnsnoozeNow();
   const printMessage = usePrintMessage();
   const downloadEml = useDownloadEml();
+  const forwardAsAttachment = useForwardAsAttachment();
+  const forwardAttachments = useForwardAttachments();
 
   // Settings → Appearance → Reading pane buttons: which buttons show their text.
   const { data: prefs } = useDisplayPreferences();
@@ -266,6 +269,7 @@ export function MessageActionBar() {
         : buildForwardBody(data.text, data.from_address, data.date, data.subject, toList),
       isHtml: hasHtml,
     });
+    forwardAttachments(data);
   };
 
   /**
@@ -494,13 +498,17 @@ export function MessageActionBar() {
         </Button>
       </ActionTooltip>
 
-      {/* Forward */}
-      <ActionTooltip label={tip(t("forward"), "forward")}>
-        <Button aria-label={t("forward")} variant="ghost" size={buttonSize(primaryText)} className="shrink-0 gap-1.5" disabled={disabled} onClick={handleForward}>
-          <Forward className="size-4" />
-          {primaryText && <span>{t("forward")}</span>}
-        </Button>
-      </ActionTooltip>
+      {/* Forward, with Forward as attachment under its arrow */}
+      <ForwardMenu
+        disabled={disabled}
+        showLabel={primaryText}
+        size={buttonSize(primaryText)}
+        tooltip={tip(t("forward"), "forward")}
+        onForward={handleForward}
+        onForwardAsAttachment={() => {
+          if (data) void forwardAsAttachment(data);
+        }}
+      />
 
       <div className="mx-0.5 h-5 w-px shrink-0 bg-border" />
 
