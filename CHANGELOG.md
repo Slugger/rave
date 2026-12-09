@@ -19,6 +19,10 @@ version may change configuration or behaviour. Details of each change are in
   still in its headers. Small clock differences and older mail copied or imported later keep
   their own date. Messages already cached with a date in the future are corrected on the next
   sync, without loading the folder again (migration V109, runs by itself).
+- **Copy buttons over plain http** (a LAN address, as the home-server apps use): copying an
+  address from a message, a new app or agent token, an agent's setup text, a one-time password
+  or the authenticator secret did nothing, as browsers offer their clipboard API only over https.
+  Rave now copies the older way when it is missing.
 
 ## [0.10.5] – 2026-12-09
 

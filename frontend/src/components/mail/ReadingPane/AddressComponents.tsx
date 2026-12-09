@@ -13,6 +13,7 @@ import { useUiStore } from "@/stores/useUiStore";
 import { cn } from "@/lib/utils";
 import { useTranslations } from "@/lib/i18n";
 import type { EmailAddress } from "@/types/message";
+import { copyText } from "@/lib/clipboard";
 
 function AddressPopover({
   address,
@@ -78,9 +79,7 @@ function AddressPopover({
             <button
               type="button"
               onClick={() => {
-                navigator.clipboard.writeText(
-                  name ? `${name} <${address}>` : address,
-                );
+                void copyText(name ? `${name} <${address}>` : address);
               }}
               className="flex w-full items-center gap-2 rounded-md px-3 py-2 text-sm hover:bg-accent"
             >

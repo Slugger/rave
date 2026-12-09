@@ -17,6 +17,7 @@ import {
 import { useTranslations } from "@/lib/i18n";
 import { formatAgo, formatDateTime } from "./format";
 import { SettingsLoading, SettingsSection } from "./SettingsUi";
+import { copyText } from "@/lib/clipboard";
 
 /**
  * Settings → Security → App tokens: tokens for programs of the user's own
@@ -52,12 +53,8 @@ export function AppTokensSettings() {
 
   const copy = async () => {
     if (!created) return;
-    try {
-      await navigator.clipboard.writeText(created.token);
-      setCopied(true);
-    } catch {
-      // The token stays selectable to copy by hand.
-    }
+    // On failure the token stays selectable to copy by hand.
+    if (await copyText(created.token)) setCopied(true);
   };
 
   const remove = (token: AppToken) => {

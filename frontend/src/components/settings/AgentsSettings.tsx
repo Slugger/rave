@@ -21,6 +21,7 @@ import { useTranslations } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
 import { formatAgo, formatDateTime } from "./format";
 import { CheckRow, SettingsBlock, SettingsLoading, SettingsPage, SettingsRow, SettingsSection } from "./SettingsUi";
+import { copyText } from "@/lib/clipboard";
 
 /**
  * Ticked when the form opens: reading mail, contacts and settings, drafting,
@@ -98,13 +99,10 @@ function CopyButton({ text, label }: { text: string; label: string }) {
   const tc = useTranslations("common");
   const [copied, setCopied] = useState(false);
   const copy = async () => {
-    try {
-      await navigator.clipboard.writeText(text);
-      setCopied(true);
-      setTimeout(() => setCopied(false), 2000);
-    } catch {
-      // The text stays selectable to copy by hand.
-    }
+    // On failure the text stays selectable to copy by hand.
+    if (!(await copyText(text))) return;
+    setCopied(true);
+    setTimeout(() => setCopied(false), 2000);
   };
   return (
     <Button variant="outline" size="sm" onClick={copy} aria-label={`${tc("copy")}: ${label}`}>
