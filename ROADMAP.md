@@ -7,8 +7,12 @@ is in the [changelog](CHANGELOG.md).
 
 ## Next
 
-- **Home-server app stores**: the apps for CasaOS/ZimaOS, umbrelOS, Unraid and TrueNAS SCALE are
-  ready to install by hand (see the docs); next is getting them listed in each platform's store.
+- **Home-server app stores**: submitted to the CasaOS/ZimaOS app store, the TrueNAS SCALE catalog
+  and Unraid's Community Applications; umbrelOS has a community app store. Until they are
+  listed, each installs by hand from the docs (Synology too, as a Container Manager project).
+- **OpenPGP the way other mail programs expect it** (RFC 3156): the whole message signed or
+  encrypted, attachments included, signatures that verify in Thunderbird, and decrypted messages
+  shown with their files. In review.
 - **Your own keyboard shortcuts**: change single keys on top of the Gmail, Outlook or Thunderbird
   set.
 
@@ -36,6 +40,10 @@ is in the [changelog](CHANGELOG.md).
 
 ## Recently shipped
 
+- **0.10:** apps for CasaOS/ZimaOS, umbrelOS, Unraid, TrueNAS SCALE and Synology (an all-in-one
+  image with Dovecot), a first-run setup page, expandable conversations in the list and in
+  search, download as `.eml`, new subfolders from a folder's menu, one login's mailbox on another
+  IMAP server, and a copy of it here in case that server is lost (LXC).
 - **0.9:** tasks (Rave's own, CalDAV and Google Tasks), contacts from CardDAV servers and Google
   Contacts, sender images, the Android app on Google Play.
 
