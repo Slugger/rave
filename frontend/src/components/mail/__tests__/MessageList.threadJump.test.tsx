@@ -328,4 +328,21 @@ describe("a thread message opened in another folder", () => {
     expect(fetchNextPage).not.toHaveBeenCalled();
     expect(selectedRow()).toBe("490");
   });
+
+  // Opened, then a message of the conversation in another folder, then the
+  // first one again: the list is back at the top of its folder, so it is
+  // scrolled to again (it was taken for done, as it had been scrolled to before).
+  it("scrolls to a message again after a visit to another folder where nothing was scrolled to", () => {
+    const { rerender } = render(<MessageList />);
+    jump("Sent", 380, [380]);
+    for (let i = 0; i < 5 && folders.Sent.loaded < 3; i++) rerender(<MessageList />);
+    rerender(<MessageList />);
+    expect(inView("Sent", 380)).toBe(true);
+    // A message the other folder's list does not show (past its date).
+    jump("INBOX", 5, [5]);
+    rerender(<MessageList />);
+    jump("Sent", 380, [380]);
+    rerender(<MessageList />);
+    expect(inView("Sent", 380)).toBe(true);
+  });
 });

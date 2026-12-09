@@ -370,6 +370,9 @@ export function MessageList() {
   const listLocation = activeTagId ?? activeFolder;
   useLayoutEffect(() => {
     if (parentRef.current) parentRef.current.scrollTop = 0;
+    // Back at the top, a message scrolled to before (opened again from the
+    // thread view after a visit to another folder) is scrolled to again.
+    scrolledToRef.current = null;
   }, [listLocation, activeYear, activeSource, listFilters]);
 
   // Scroll the virtualizer to keep the open message (or the cursor's row once
