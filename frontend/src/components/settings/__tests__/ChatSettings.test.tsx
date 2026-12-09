@@ -161,6 +161,15 @@ describe("ChatSettings networks", () => {
     await waitFor(() => expect(callsTo(fetchMock, "DELETE", "/chat/bridges/whatsapp/login/login-1")).toHaveLength(1));
   });
 
+  it("saves how long media are kept", async () => {
+    const { fetchMock } = setup();
+    const group = await screen.findByRole("group", { name: "Keep media" });
+    expect(within(group).getByRole("button", { name: "90 days" }).getAttribute("aria-pressed")).toBe("true");
+    fireEvent.click(within(group).getByRole("button", { name: "Always" }));
+    await waitFor(() => expect(callsTo(fetchMock, "PUT", "/settings/display")).toHaveLength(1));
+    expect(JSON.parse(String(callsTo(fetchMock, "PUT", "/settings/display")[0][1]?.body))).toEqual({ chat_media_retention: "forever" });
+  });
+
   it("saves the message layout", async () => {
     const { fetchMock } = setup();
     const group = await screen.findByRole("group", { name: "Message layout" });

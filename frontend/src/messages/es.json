@@ -1941,7 +1941,13 @@
       "layoutDescription": "Las burbujas muestran tus propios mensajes a la derecha, como en el móvil; el diseño compacto muestra todos los mensajes a la izquierda bajo el nombre del remitente, como en Slack. Automático usa burbujas para WhatsApp, Signal, SMS y Telegram y compacto para Slack y Matrix.",
       "layoutAuto": "Automático (según la red)",
       "layoutBubbles": "Burbujas",
-      "layoutCompact": "Compacto"
+      "layoutCompact": "Compacto",
+      "mediaRetention": "Conservar multimedia",
+      "mediaRetentionDescription": "Las imágenes y archivos que abres en el chat se guardan un tiempo en este servidor para que se abran más rápido la próxima vez. Los que no se abren en este tiempo se quitan de la caché; el chat los conserva.",
+      "retention30": "30 días",
+      "retention90": "90 días",
+      "retention365": "1 año",
+      "retentionForever": "Siempre"
     }
   },
   "mailList": {
@@ -3436,6 +3442,14 @@
     "pollNamed": "Encuesta: {question}",
     "call": "Llamada",
     "deleted": "Mensaje eliminado",
-    "withCaption": "{label}: {text}"
+    "withCaption": "{label}: {text}",
+    "attach": "Adjuntar archivos",
+    "dropFiles": "Suelta los archivos para enviarlos",
+    "dismiss": "Descartar",
+    "fileTooLarge": "{name} es demasiado grande para este chat (máximo {max})",
+    "fileTooLargeServer": "{name} es demasiado grande para este chat",
+    "fileNotAllowed": "Este chat no admite archivos como {name}",
+    "sendFileFailed": "No se pudo enviar {name}: {error}",
+    "openPicture": "Abrir {name}"
   }
 }

@@ -1941,7 +1941,13 @@
       "layoutDescription": "Bubbels tonen je eigen berichten rechts, zoals op een telefoon; compact toont alle berichten links onder de naam van de afzender, zoals in Slack. Automatisch gebruikt bubbels voor WhatsApp, Signal, sms en Telegram en compact voor Slack en Matrix.",
       "layoutAuto": "Automatisch (per netwerk)",
       "layoutBubbles": "Bubbels",
-      "layoutCompact": "Compact"
+      "layoutCompact": "Compact",
+      "mediaRetention": "Media bewaren",
+      "mediaRetentionDescription": "Afbeeldingen en bestanden die je in de chat opent, blijven een tijd op deze server zodat ze de volgende keer sneller openen. Bestanden die zo lang niet zijn geopend, worden uit de cache verwijderd; de chat houdt ze.",
+      "retention30": "30 dagen",
+      "retention90": "90 dagen",
+      "retention365": "1 jaar",
+      "retentionForever": "Altijd"
     }
   },
   "mailList": {
@@ -3436,6 +3442,14 @@
     "pollNamed": "Peiling: {question}",
     "call": "Oproep",
     "deleted": "Bericht verwijderd",
-    "withCaption": "{label}: {text}"
+    "withCaption": "{label}: {text}",
+    "attach": "Bestanden bijvoegen",
+    "dropFiles": "Zet bestanden hier neer om ze te versturen",
+    "dismiss": "Sluiten",
+    "fileTooLarge": "{name} is te groot voor deze chat (maximaal {max})",
+    "fileTooLargeServer": "{name} is te groot voor deze chat",
+    "fileNotAllowed": "Deze chat accepteert geen bestanden zoals {name}",
+    "sendFileFailed": "Kon {name} niet versturen: {error}",
+    "openPicture": "{name} openen"
   }
 }

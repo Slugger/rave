@@ -45,6 +45,39 @@ export interface ChatRoom {
   ts: number;
   last: ChatLast | null;
   avatar: string | null;
+  /** The bridge's `com.beeper.room_features` (what the network takes), or null. */
+  features?: RoomFeatures | null;
+}
+
+/** Per message type (`m.image`, `m.file`, ...): which file types and how large. */
+export interface RoomFileFeatures {
+  /** Type (or `image/*`, `*\/*`) → support level: -2 rejected, -1 dropped, 0 unsupported, 1 partly, 2 fully. */
+  mime_types?: Record<string, number>;
+  /** Bytes. */
+  max_size?: number;
+  caption?: number;
+}
+
+/** What a bridged network supports in a room (mautrix bridgev2), as far as Rave reads it. */
+export interface RoomFeatures {
+  file?: Record<string, RoomFileFeatures>;
+  [key: string]: unknown;
+}
+
+/** A media message's file (the server never sends the key of an encrypted one). */
+export interface ChatMedia {
+  /** m.image, m.video, m.audio, m.file or m.sticker. */
+  msgtype: string;
+  mimetype: string | null;
+  size: number | null;
+  width: number | null;
+  height: number | null;
+  /** Milliseconds. */
+  duration: number | null;
+  mxc: string;
+  encrypted: boolean;
+  /** A thumbnail can be had (`?thumbnail=1`), with its size if known; null: none. */
+  thumbnail: { mimetype: string | null; width: number | null; height: number | null } | null;
 }
 
 export interface ChatRoomsResponse {
@@ -62,6 +95,8 @@ export interface ChatMessage extends ChatShown {
   formatted?: string | null;
   kind: string;
   msgtype: string | null;
+  /** For media and stickers: the file (GET /chat/rooms/{room}/media/{event_id}). */
+  media?: ChatMedia | null;
 }
 
 export interface ChatTimeline {

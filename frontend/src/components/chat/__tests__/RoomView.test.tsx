@@ -163,6 +163,91 @@ describe("RoomView", () => {
     expect(screen.getAllByTestId("chat-run-header").map((h) => h.querySelector("span")?.textContent)).toEqual(["Bob", "Alice", "Bob"]);
   });
 
+  it("shows pictures, players and file cards for media, lazily, through this server", async () => {
+    const media = (msgtype: string, over: Partial<NonNullable<ChatMessage["media"]>> = {}) => ({
+      msgtype,
+      mimetype: null,
+      size: null,
+      width: null,
+      height: null,
+      duration: null,
+      mxc: "mxc://chat.example.com/x",
+      encrypted: true,
+      thumbnail: null,
+      ...over,
+    });
+    setup([
+      msg(1, { kind: "media", msgtype: "m.image", filename: "IMG_1.jpg", body: "look", media: media("m.image", { mimetype: "image/jpeg", width: 1600, height: 1200, thumbnail: { mimetype: "image/jpeg", width: 800, height: 600 } }) }),
+      msg(2, { kind: "media", msgtype: "m.video", filename: "clip.mp4", body: null, media: media("m.video", { mimetype: "video/mp4" }) }),
+      msg(3, { kind: "media", msgtype: "m.audio", filename: "voice.ogg", body: null, media: media("m.audio", { mimetype: "audio/ogg" }) }),
+      msg(4, { kind: "media", msgtype: "m.file", filename: "report.pdf", body: null, media: media("m.file", { mimetype: "application/pdf", size: 2048 }) }),
+      msg(5, { kind: "media", msgtype: "m.image", filename: "logo.svg", body: null, media: media("m.image", { mimetype: "image/svg+xml" }) }),
+    ]);
+    const base = `/api/chat/rooms/${enc}/media/`;
+    const img = (await screen.findByAltText("IMG_1.jpg")) as HTMLImageElement;
+    expect(img.getAttribute("src")).toBe(`${base}%24e1?thumbnail=1`);
+    expect(img.getAttribute("loading")).toBe("lazy");
+    expect(screen.getByText("look")).toBeTruthy();
+    const video = screen.getByTestId("chat-video") as HTMLVideoElement;
+    expect(video.getAttribute("src")).toBe(`${base}%24e2`);
+    expect(video.getAttribute("preload")).toBe("none");
+    expect(screen.getByTestId("chat-audio").querySelector("audio")?.getAttribute("preload")).toBe("none");
+    // Files and SVG pictures are downloads, never shown in the page.
+    const cards = screen.getAllByTestId("chat-file");
+    expect(cards.map((c) => c.getAttribute("href"))).toEqual([`${base}%24e4?download=1`, `${base}%24e5?download=1`]);
+    expect(cards[0].textContent).toContain("report.pdf");
+    expect(cards[0].textContent).toContain("2.0 kB");
+
+    // A click opens the picture itself, large.
+    fireEvent.click(screen.getByRole("button", { name: "Open IMG_1.jpg" }));
+    const box = await screen.findByTestId("chat-lightbox");
+    expect(box.querySelector("img")?.getAttribute("src")).toBe(`${base}%24e1`);
+    fireEvent.click(screen.getByRole("button", { name: "Close" }));
+    await waitFor(() => expect(screen.queryByTestId("chat-lightbox")).toBeNull());
+  });
+
+  it("sends picked and pasted files, one request each, and refuses what the network does not take", async () => {
+    const { toast } = await import("sonner");
+    const room: ChatRoom = { ...ROOM, features: { file: { "m.image": { mime_types: { "image/jpeg": 2 }, max_size: 1000 }, "m.file": { mime_types: { "*/*": 2 } } } } };
+    const sent: FormData[] = [];
+    const fetchMock = stubChatServer({
+      [`GET /chat/rooms/${enc}/timeline?back=50`]: () => json(200, { messages: [msg(1, {})], utd: 0, prev_available: false }),
+      [`POST /chat/rooms/${enc}/read`]: () => json(200, { status: "ok" }),
+      [`POST /chat/rooms/${enc}/attachments`]: (body) => {
+        sent.push(body as FormData);
+        const f = (body as FormData).get("file") as File;
+        return f.name === "big.txt"
+          ? json(413, { error: { code: "CHAT_FILE_TOO_LARGE", message: "too large", status: 413 } })
+          : json(200, { status: "sent" });
+      },
+    });
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={client}>
+        <RoomView room={room} />
+      </QueryClientProvider>,
+    );
+    await screen.findByText("message 1");
+    const input = screen.getByTestId("chat-file-input");
+    const ok = new File(["hello"], "notes.txt", { type: "text/plain" });
+    const webp = new File(["x"], "pic.webp", { type: "image/webp" });
+    const huge = new File([new Uint8Array(2000)], "big.jpg", { type: "image/jpeg" });
+    fireEvent.change(input, { target: { files: [ok, webp, huge] } });
+    // Refused before anything goes up.
+    expect(toast.error).toHaveBeenCalledWith("This chat does not take files like pic.webp");
+    expect(toast.error).toHaveBeenCalledWith(expect.stringContaining("big.jpg is too large for this chat"));
+    await waitFor(() => expect(sent).toHaveLength(1));
+    expect((sent[0].get("file") as File).name).toBe("notes.txt");
+    await waitFor(() => expect(screen.queryByTestId("chat-pending-file")).toBeNull());
+
+    // Pasted into the composer; the server's refusal is named too.
+    fireEvent.paste(screen.getByLabelText("Write a message"), { clipboardData: { files: [new File(["x"], "big.txt", { type: "text/plain" })] } });
+    await waitFor(() => expect(sent).toHaveLength(2));
+    await waitFor(() => expect(toast.error).toHaveBeenCalledWith("big.txt is too large for this chat"));
+    expect(screen.getByTestId("chat-pending-file").textContent).toContain("Not sent");
+    expect(callsTo(fetchMock, "POST", `/chat/rooms/${enc}/attachments`)).toHaveLength(2);
+  });
+
   it("follows the layout chosen in Settings over the network's default", async () => {
     setup([msg(1, {})], [], ROOM, "compact");
     await screen.findByText("message 1");

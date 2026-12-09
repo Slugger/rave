@@ -1941,7 +1941,13 @@
       "layoutDescription": "Le bolle mostrano i tuoi messaggi a destra, come sul telefono; la disposizione compatta mostra tutti i messaggi a sinistra sotto il nome del mittente, come in Slack. Automatica usa le bolle per WhatsApp, Signal, SMS e Telegram e la disposizione compatta per Slack e Matrix.",
       "layoutAuto": "Automatica (per rete)",
       "layoutBubbles": "Bolle",
-      "layoutCompact": "Compatta"
+      "layoutCompact": "Compatta",
+      "mediaRetention": "Conserva i media",
+      "mediaRetentionDescription": "Le immagini e i file aperti nella chat restano per un po' su questo server, così la volta dopo si aprono più in fretta. Quelli non aperti da così tanto vengono tolti dalla cache; la chat li conserva.",
+      "retention30": "30 giorni",
+      "retention90": "90 giorni",
+      "retention365": "1 anno",
+      "retentionForever": "Sempre"
     }
   },
   "mailList": {
@@ -3436,6 +3442,14 @@
     "pollNamed": "Sondaggio: {question}",
     "call": "Chiamata",
     "deleted": "Messaggio eliminato",
-    "withCaption": "{label}: {text}"
+    "withCaption": "{label}: {text}",
+    "attach": "Allega file",
+    "dropFiles": "Rilascia i file per inviarli",
+    "dismiss": "Ignora",
+    "fileTooLarge": "{name} è troppo grande per questa chat (massimo {max})",
+    "fileTooLargeServer": "{name} è troppo grande per questa chat",
+    "fileNotAllowed": "Questa chat non accetta file come {name}",
+    "sendFileFailed": "Impossibile inviare {name}: {error}",
+    "openPicture": "Apri {name}"
   }
 }

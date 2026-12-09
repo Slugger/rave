@@ -71,6 +71,8 @@ export function filterRooms(rooms: ChatRoom[], filter: ChatFilter | null, query:
 export type ChatLayout = "bubbles" | "compact";
 /** Settings → Chat → Message layout ("auto": per network). */
 export type ChatLayoutPref = "auto" | ChatLayout;
+/** Settings → Chat → Keep media: days in the server's media cache after last opened, or always. */
+export type ChatMediaRetention = "30" | "90" | "365" | "forever";
 
 /** Phone-style networks: bubbles by default; the others (Slack, Matrix, ...) compact. */
 const BUBBLE_NETWORKS = new Set(["whatsapp", "signal", "gmessages", "sms", "telegram", "meta", "facebook", "instagram"]);

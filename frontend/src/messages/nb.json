@@ -1941,7 +1941,13 @@
       "layoutDescription": "Bobler viser dine egne meldinger til høyre, som på en telefon; kompakt viser alle meldinger til venstre under avsenderens navn, som i Slack. Automatisk bruker bobler for WhatsApp, Signal, SMS og Telegram og kompakt for Slack og Matrix.",
       "layoutAuto": "Automatisk (per nettverk)",
       "layoutBubbles": "Bobler",
-      "layoutCompact": "Kompakt"
+      "layoutCompact": "Kompakt",
+      "mediaRetention": "Behold medier",
+      "mediaRetentionDescription": "Bilder og filer du åpner i chatten lagres en stund på denne serveren, så de åpnes raskere neste gang. Filer som ikke er åpnet på så lenge, fjernes fra hurtigbufferen; chatten har dem fortsatt.",
+      "retention30": "30 dager",
+      "retention90": "90 dager",
+      "retention365": "1 år",
+      "retentionForever": "Alltid"
     }
   },
   "mailList": {
@@ -3436,6 +3442,14 @@
     "pollNamed": "Avstemning: {question}",
     "call": "Anrop",
     "deleted": "Meldingen ble slettet",
-    "withCaption": "{label}: {text}"
+    "withCaption": "{label}: {text}",
+    "attach": "Legg ved filer",
+    "dropFiles": "Slipp filene for å sende dem",
+    "dismiss": "Fjern",
+    "fileTooLarge": "{name} er for stor for denne chatten (maks {max})",
+    "fileTooLargeServer": "{name} er for stor for denne chatten",
+    "fileNotAllowed": "Denne chatten tar ikke imot filer som {name}",
+    "sendFileFailed": "Kunne ikke sende {name}: {error}",
+    "openPicture": "Åpne {name}"
   }
 }

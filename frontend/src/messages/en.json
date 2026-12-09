@@ -1941,7 +1941,13 @@
       "layoutDescription": "Bubbles put your own messages on the right, as on a phone; compact lists every message on the left under the sender's name, as in Slack. Automatic uses bubbles for WhatsApp, Signal, SMS and Telegram and compact for Slack and Matrix.",
       "layoutAuto": "Automatic (per network)",
       "layoutBubbles": "Bubbles",
-      "layoutCompact": "Compact"
+      "layoutCompact": "Compact",
+      "mediaRetention": "Keep media",
+      "mediaRetentionDescription": "Pictures and files you open in chat are kept on this server for a while so they open faster next time. Files not opened for this long are removed from the cache; the chat itself keeps them.",
+      "retention30": "30 days",
+      "retention90": "90 days",
+      "retention365": "1 year",
+      "retentionForever": "Always"
     }
   },
   "mailList": {
@@ -3436,6 +3442,14 @@
     "pollNamed": "Poll: {question}",
     "call": "Call",
     "deleted": "Message deleted",
-    "withCaption": "{label}: {text}"
+    "withCaption": "{label}: {text}",
+    "attach": "Attach files",
+    "dropFiles": "Drop files to send them",
+    "dismiss": "Dismiss",
+    "fileTooLarge": "{name} is too large for this chat (up to {max})",
+    "fileTooLargeServer": "{name} is too large for this chat",
+    "fileNotAllowed": "This chat does not take files like {name}",
+    "sendFileFailed": "Could not send {name}: {error}",
+    "openPicture": "Open {name}"
   }
 }

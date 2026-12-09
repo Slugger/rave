@@ -12,7 +12,7 @@ import {
   useRemoveBridgeAccount,
 } from "@/hooks/useChat";
 import { useDisplayPreferences } from "@/hooks/useDisplayPreferences";
-import { networkName, type ChatLayoutPref } from "@/lib/chat";
+import { networkName, type ChatLayoutPref, type ChatMediaRetention } from "@/lib/chat";
 import { useTranslations } from "@/lib/i18n";
 import type { BridgeLogin, ChatBridge } from "@/types/chat";
 import { BridgeLoginDialog, WhatsAppWarning } from "./BridgeLoginDialog";
@@ -117,7 +117,11 @@ function Networks() {
   );
 }
 
-/** How messages are laid out: per network (bubbles for phone networks, compact for Slack and Matrix), or always one way. */
+/**
+ * How messages are laid out: per network (bubbles for phone networks, compact
+ * for Slack and Matrix), or always one way; and how long opened media stay in
+ * the server's cache.
+ */
 function LayoutSetting() {
   const t = useTranslations("settings.chat");
   const { data: prefs } = useDisplayPreferences();
@@ -134,6 +138,19 @@ function LayoutSetting() {
             { value: "compact", label: t("layoutCompact") },
           ]}
           onChange={(chat_layout) => save({ chat_layout })}
+        />
+      </SettingsRow>
+      <SettingsRow id="setting-chat-media-retention" label={t("mediaRetention")} description={t("mediaRetentionDescription")}>
+        <SegmentedControl<ChatMediaRetention>
+          ariaLabel={t("mediaRetention")}
+          value={prefs?.chat_media_retention ?? "90"}
+          options={[
+            { value: "30", label: t("retention30") },
+            { value: "90", label: t("retention90") },
+            { value: "365", label: t("retention365") },
+            { value: "forever", label: t("retentionForever") },
+          ]}
+          onChange={(chat_media_retention) => save({ chat_media_retention })}
         />
       </SettingsRow>
     </SettingsSection>

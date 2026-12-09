@@ -2,6 +2,8 @@
 
 import { Fragment, useEffect, useLayoutEffect, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
 import { ChevronLeft, File, Film, Image as ImageIcon, Loader2, Music, SendHorizontal } from "lucide-react";
+import { ChatMediaView } from "./ChatMedia";
+import { AttachButton, useChatFiles } from "./ChatFiles";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { TIMELINE_PAGE, useChatTimeline, useMarkChatRead, useSendChatMessage } from "@/hooks/useChat";
@@ -33,11 +35,23 @@ const RUN_GAP = 10 * 60 * 1000;
 
 const MEDIA_ICONS: Record<string, typeof File> = { "m.image": ImageIcon, "m.video": Film, "m.audio": Music };
 
-/** A message's content: its text, a placeholder for media (type and file name, then the caption), or a label. */
-function MessageContent({ m }: { m: ChatMessage }) {
+/** A message's content: its text, the file (picture, player or file card, then the caption), or a label. */
+function MessageContent({ m, room }: { m: ChatMessage; room: string }) {
   const labelOf = useShownLabel();
   const label = labelOf(m);
   if (label === null) return <MessageBody body={m.body ?? ""} formatted={m.formatted} />;
+  if ((m.kind === "media" || m.kind === "sticker") && m.media && m.event_id) {
+    return (
+      <div data-testid="chat-media" data-msgtype={m.media.msgtype}>
+        <ChatMediaView room={room} m={m} />
+        {m.kind === "media" && m.body && (
+          <div className="mt-1">
+            <MessageBody body={m.body} formatted={m.formatted} />
+          </div>
+        )}
+      </div>
+    );
+  }
   if (m.kind === "media") {
     const Icon = MEDIA_ICONS[m.msgtype ?? ""] ?? File;
     const named = m.msgtype !== "m.file" && m.filename;
@@ -62,7 +76,7 @@ function MessageContent({ m }: { m: ChatMessage }) {
 }
 
 /** Bubbles: own messages on the right with an accent tint, the others on the left (sender name in groups). */
-function Bubble({ m, group, showSender }: { m: ChatMessage; group: boolean; showSender: boolean }) {
+function Bubble({ m, room, group, showSender }: { m: ChatMessage; room: string; group: boolean; showSender: boolean }) {
   return (
     <div className={cn("flex flex-col", m.own ? "items-end" : "items-start")} data-testid="chat-message" data-own={m.own}>
       {group && !m.own && showSender && (
@@ -74,7 +88,7 @@ function Bubble({ m, group, showSender }: { m: ChatMessage; group: boolean; show
           m.own ? "rounded-br-sm bg-primary/15" : "rounded-bl-sm bg-muted",
         )}
       >
-        <MessageContent m={m} />
+        <MessageContent m={m} room={room} />
         <div className="mt-0.5 text-right text-[10px] text-muted-foreground">{formatTime(new Date(m.ts))}</div>
       </div>
     </div>
@@ -82,7 +96,7 @@ function Bubble({ m, group, showSender }: { m: ChatMessage; group: boolean; show
 }
 
 /** Compact: every message on the left; the first of a run gets the sender's circle, name and time. */
-function CompactRow({ m, header }: { m: ChatMessage; header: boolean }) {
+function CompactRow({ m, room, header }: { m: ChatMessage; room: string; header: boolean }) {
   const name = m.sender_name || m.sender;
   return (
     <div className={cn("flex gap-2.5", header && "mt-2")} data-testid="chat-message" data-own={m.own}>
@@ -105,7 +119,7 @@ function CompactRow({ m, header }: { m: ChatMessage; header: boolean }) {
           </div>
         )}
         <div title={header ? undefined : formatTime(new Date(m.ts))}>
-          <MessageContent m={m} />
+          <MessageContent m={m} room={room} />
         </div>
       </div>
     </div>
@@ -133,6 +147,9 @@ export function RoomView({ room, onBack }: { room: ChatRoom; onBack?: () => void
   const scroller = useRef<HTMLDivElement>(null);
   const edges = useRef<{ first: string | null; last: string | null; height: number; top: number } | null>(null);
   const atBottom = useRef(true);
+  const files = useChatFiles(room, () => {
+    atBottom.current = true;
+  });
 
   const firstId = messages[0]?.event_id ?? null;
   const lastId = messages[messages.length - 1]?.event_id ?? null;
@@ -148,7 +165,7 @@ export function RoomView({ room, onBack }: { room: ChatRoom; onBack?: () => void
       el.scrollTop = el.scrollHeight;
     }
     edges.current = { first: firstId, last: lastId, height: el.scrollHeight, top: el.scrollTop };
-  }, [firstId, lastId, pending.length]);
+  }, [firstId, lastId, pending.length, files.pending.length]);
 
   // Read up to the newest message shown.
   const marked = useRef<string | null>(null);
@@ -202,7 +219,20 @@ export function RoomView({ room, onBack }: { room: ChatRoom; onBack?: () => void
   };
 
   return (
-    <section className="flex min-h-0 min-w-0 flex-1 flex-col" aria-label={roomTitle(room)} data-testid="chat-room-view">
+    <section
+      className="relative flex min-h-0 min-w-0 flex-1 flex-col"
+      aria-label={roomTitle(room)}
+      data-testid="chat-room-view"
+      {...files.dropProps}
+    >
+      {files.dragging && (
+        <div
+          className="pointer-events-none absolute inset-2 z-10 flex items-center justify-center rounded-xl border-2 border-dashed border-primary bg-background/80 text-sm font-medium"
+          data-testid="chat-drop-hint"
+        >
+          {t("dropFiles")}
+        </div>
+      )}
       <div className="flex items-center gap-2 border-b border-border px-3 py-2">
         {onBack && (
           <Button variant="ghost" size="icon" aria-label={t("back")} onClick={onBack}>
@@ -249,9 +279,9 @@ export function RoomView({ room, onBack }: { room: ChatRoom; onBack?: () => void
                     <div className="py-1 text-center text-xs font-medium text-muted-foreground">{formatDayLabel(new Date(m.ts))}</div>
                   )}
                   {layout === "bubbles" ? (
-                    <Bubble m={m} group={room.is_group} showSender={newDay || prev.sender !== m.sender} />
+                    <Bubble m={m} room={room.id} group={room.is_group} showSender={newDay || prev.sender !== m.sender} />
                   ) : (
-                    <CompactRow m={m} header={newRun} />
+                    <CompactRow m={m} room={room.id} header={newRun} />
                   )}
                 </Fragment>
               );
@@ -279,15 +309,40 @@ export function RoomView({ room, onBack }: { room: ChatRoom; onBack?: () => void
                 </div>
               ),
             )}
+            {files.pending.map((p) => (
+              <div
+                key={`f${p.key}`}
+                className={cn("flex", layout === "bubbles" ? "justify-end" : "pl-10")}
+                data-testid="chat-pending-file"
+              >
+                <div
+                  className={cn(
+                    "flex max-w-[85%] items-center gap-2 rounded-lg px-3 py-1.5 text-sm md:max-w-[70%]",
+                    p.failed ? "bg-destructive/15 text-destructive" : "bg-primary/10 text-foreground/80",
+                  )}
+                >
+                  {p.failed ? <File className="size-4 shrink-0" aria-hidden /> : <Loader2 className="size-4 shrink-0 animate-spin" aria-hidden />}
+                  <span className="min-w-0 truncate">{p.name}</span>
+                  <span className="shrink-0 text-[10px] opacity-80">{p.failed ? t("notSent") : t("sending")}</span>
+                  {p.failed && (
+                    <button type="button" className="shrink-0 text-xs underline" onClick={() => files.dismiss(p.key)}>
+                      {t("dismiss")}
+                    </button>
+                  )}
+                </div>
+              </div>
+            ))}
           </div>
         )}
       </div>
 
       <form onSubmit={submit} className="flex items-end gap-2 border-t border-border p-2">
+        <AttachButton onFiles={files.addFiles} />
         <textarea
           value={text}
           onChange={(e) => setText(e.target.value)}
           onKeyDown={onKeyDown}
+          onPaste={files.onPaste}
           rows={1}
           placeholder={t("composerPlaceholder")}
           aria-label={t("composerPlaceholder")}

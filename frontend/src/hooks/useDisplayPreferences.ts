@@ -7,7 +7,7 @@ import type { AnimationMode } from "@/lib/motion/config";
 import type { AfterDelete, ReadingPanePosition } from "@/stores/useUiStore";
 import type { ReaderSwipeAction, SwipeAction } from "@/lib/swipe";
 import type { ShortcutPresetId } from "@/lib/shortcuts/presets";
-import type { ChatLayoutPref } from "@/lib/chat";
+import type { ChatLayoutPref, ChatMediaRetention } from "@/lib/chat";
 
 /** Settings → Appearance → Reading pane buttons. */
 export type ReadingPaneButtons = "auto" | "text" | "icons";
@@ -63,6 +63,8 @@ export interface DisplayPreferences {
   reading_pane_buttons?: ReadingPaneButtons;
   /** Chat message layout: per network (auto, default), bubbles or compact. */
   chat_layout?: ChatLayoutPref;
+  /** Days chat media stay in the server's cache after last opened ("30", "90" default, "365") or "forever". */
+  chat_media_retention?: ChatMediaRetention;
 }
 
 interface UpdateDisplayPreferences {
@@ -102,6 +104,7 @@ interface UpdateDisplayPreferences {
   after_delete?: AfterDelete;
   reading_pane_buttons?: ReadingPaneButtons;
   chat_layout?: ChatLayoutPref;
+  chat_media_retention?: ChatMediaRetention;
 }
 
 /** Tabs shown next to Mail on phones until the user chooses (Settings › Mobile). */

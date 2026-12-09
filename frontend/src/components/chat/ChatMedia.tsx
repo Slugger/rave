@@ -1,0 +1,151 @@
+"use client";
+
+import { useState } from "react";
+import { Dialog } from "radix-ui";
+import { Download, File, Film, Image as ImageIcon, Music, X } from "lucide-react";
+import { chatMediaUrl, fitBox, isInlineImage } from "@/lib/chatMedia";
+import { formatFileSize } from "@/lib/i18n/format";
+import { useTranslations } from "@/lib/i18n";
+import type { ChatMedia as Media, ChatMessage } from "@/types/chat";
+
+const ICONS: Record<string, typeof File> = { "m.image": ImageIcon, "m.video": Film, "m.audio": Music };
+
+/** A picture opened over the chat, with a download and a close button. */
+function Lightbox({ src, download, name, onClose }: { src: string; download: string; name: string; onClose: () => void }) {
+  const tc = useTranslations("common");
+  return (
+    <Dialog.Root open onOpenChange={(open) => !open && onClose()}>
+      <Dialog.Portal>
+        <Dialog.Overlay className="fixed inset-0 z-50 bg-black/80" />
+        <Dialog.Content
+          className="fixed inset-0 z-50 flex flex-col focus:outline-none"
+          data-testid="chat-lightbox"
+          aria-describedby={undefined}
+          onClick={(e) => {
+            if (e.target === e.currentTarget) onClose();
+          }}
+        >
+          <div className="flex items-center gap-2 px-4 py-3 text-white">
+            <Dialog.Title className="min-w-0 flex-1 truncate text-sm font-medium">{name}</Dialog.Title>
+            <a href={download} download={name} className="rounded-md p-1.5 hover:bg-white/15" title={tc("download")} aria-label={tc("download")}>
+              <Download className="size-5" />
+            </a>
+            <Dialog.Close asChild>
+              <button className="rounded-md p-1.5 hover:bg-white/15" title={tc("close")} aria-label={tc("close")}>
+                <X className="size-5" />
+              </button>
+            </Dialog.Close>
+          </div>
+          <div
+            className="flex min-h-0 flex-1 items-center justify-center p-4"
+            onClick={(e) => {
+              if (e.target === e.currentTarget) onClose();
+            }}
+          >
+            {/* eslint-disable-next-line @next/next/no-img-element -- served by the API, not a static asset */}
+            <img src={src} alt={name} className="max-h-full max-w-full object-contain" />
+          </div>
+        </Dialog.Content>
+      </Dialog.Portal>
+    </Dialog.Root>
+  );
+}
+
+/** A file to download: its kind, name and size. */
+function FileCard({ media, name, href }: { media: Media; name: string; href: string }) {
+  const tc = useTranslations("common");
+  const Icon = ICONS[media.msgtype] ?? File;
+  return (
+    <a
+      href={href}
+      download={name}
+      className="flex min-w-0 max-w-xs items-center gap-2.5 rounded-md bg-black/5 px-2.5 py-2 hover:bg-black/10 dark:bg-white/10 dark:hover:bg-white/15"
+      data-testid="chat-file"
+      title={tc("download")}
+    >
+      <Icon className="size-5 shrink-0 opacity-70" aria-hidden />
+      <span className="min-w-0 flex-1">
+        <span className="block truncate text-sm font-medium">{name}</span>
+        {media.size != null && <span className="block text-xs opacity-70">{formatFileSize(media.size)}</span>}
+      </span>
+      <Download className="size-4 shrink-0 opacity-70" aria-hidden />
+    </a>
+  );
+}
+
+/**
+ * A media message's file in the timeline: a picture (its thumbnail, loaded
+ * when scrolled near; click opens it large), a video or audio player (nothing
+ * loads until played), else a file card to download. The bytes come through
+ * this server (GET /chat/rooms/{room}/media/{event}), decrypted there.
+ */
+export function ChatMediaView({ room, m }: { room: string; m: ChatMessage }) {
+  const t = useTranslations("chat");
+  const [open, setOpen] = useState(false);
+  const [broken, setBroken] = useState(false);
+  const media = m.media;
+  if (!media || !m.event_id) return null;
+  const name = m.filename || (media.msgtype === "m.sticker" ? m.body : null) || t("file");
+  const url = chatMediaUrl(room, m.event_id);
+  const download = chatMediaUrl(room, m.event_id, { download: true });
+  const picture = (media.msgtype === "m.image" || media.msgtype === "m.sticker") && isInlineImage(media.mimetype ?? "image/");
+
+  if (picture && !broken) {
+    const sticker = media.msgtype === "m.sticker";
+    const box = fitBox(media.width ?? media.thumbnail?.width, media.height ?? media.thumbnail?.height, sticker ? 160 : 320);
+    const src = media.thumbnail ? chatMediaUrl(room, m.event_id, { thumbnail: true }) : url;
+    return (
+      <>
+        <button
+          type="button"
+          onClick={() => setOpen(true)}
+          className="block max-w-full overflow-hidden rounded-lg bg-black/5 dark:bg-white/10"
+          style={box ? { width: box.width, aspectRatio: `${box.width} / ${box.height}` } : undefined}
+          aria-label={t("openPicture", { name })}
+          data-testid="chat-image"
+        >
+          {/* eslint-disable-next-line @next/next/no-img-element -- served by the API, not a static asset */}
+          <img
+            src={src}
+            alt={name}
+            loading="lazy"
+            decoding="async"
+            onError={() => setBroken(true)}
+            className={box ? "size-full object-cover" : "max-h-80 max-w-full"}
+          />
+        </button>
+        {open && <Lightbox src={url} download={download} name={name} onClose={() => setOpen(false)} />}
+      </>
+    );
+  }
+
+  if (media.msgtype === "m.video" && !broken) {
+    const box = fitBox(media.width, media.height, 360);
+    return (
+      <video
+        controls
+        preload="none"
+        poster={media.thumbnail ? chatMediaUrl(room, m.event_id, { thumbnail: true }) : undefined}
+        src={url}
+        onError={() => setBroken(true)}
+        className="max-h-96 max-w-full rounded-lg bg-black"
+        style={box ? { width: box.width, aspectRatio: `${box.width} / ${box.height}` } : undefined}
+        data-testid="chat-video"
+        aria-label={name}
+      />
+    );
+  }
+
+  if (media.msgtype === "m.audio" && !broken) {
+    return (
+      <div className="flex max-w-xs flex-col gap-1" data-testid="chat-audio">
+        <audio controls preload="none" src={url} onError={() => setBroken(true)} className="w-72 max-w-full" aria-label={name} />
+        <a href={download} download={name} className="truncate text-xs underline-offset-2 opacity-70 hover:underline">
+          {name}
+        </a>
+      </div>
+    );
+  }
+
+  return <FileCard media={media} name={name} href={download} />;
+}

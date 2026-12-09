@@ -1941,7 +1941,13 @@
       "layoutDescription": "Les bulles placent vos propres messages à droite, comme sur un téléphone ; la disposition compacte place tous les messages à gauche sous le nom de l'expéditeur, comme dans Slack. Automatique utilise les bulles pour WhatsApp, Signal, les SMS et Telegram, et la disposition compacte pour Slack et Matrix.",
       "layoutAuto": "Automatique (selon le réseau)",
       "layoutBubbles": "Bulles",
-      "layoutCompact": "Compacte"
+      "layoutCompact": "Compacte",
+      "mediaRetention": "Conserver les médias",
+      "mediaRetentionDescription": "Les images et fichiers ouverts dans le chat sont gardés un moment sur ce serveur pour s'ouvrir plus vite la fois suivante. Ceux qui n'ont pas été ouverts depuis cette durée sont retirés du cache ; la discussion les garde.",
+      "retention30": "30 jours",
+      "retention90": "90 jours",
+      "retention365": "1 an",
+      "retentionForever": "Toujours"
     }
   },
   "mailList": {
@@ -3436,6 +3442,14 @@
     "pollNamed": "Sondage : {question}",
     "call": "Appel",
     "deleted": "Message supprimé",
-    "withCaption": "{label} : {text}"
+    "withCaption": "{label} : {text}",
+    "attach": "Joindre des fichiers",
+    "dropFiles": "Déposez les fichiers pour les envoyer",
+    "dismiss": "Ignorer",
+    "fileTooLarge": "{name} est trop volumineux pour cette discussion (maximum {max})",
+    "fileTooLargeServer": "{name} est trop volumineux pour cette discussion",
+    "fileNotAllowed": "Cette discussion n'accepte pas les fichiers comme {name}",
+    "sendFileFailed": "Impossible d'envoyer {name} : {error}",
+    "openPicture": "Ouvrir {name}"
   }
 }

@@ -1,7 +1,8 @@
 "use client";
 
 import { keepPreviousData, useMutation, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
-import { apiDelete, apiGet, apiPost } from "@/lib/api";
+import { apiDelete, apiGet, apiPost, apiPostFormData } from "@/lib/api";
+import { chatFileForm, fileExtras } from "@/lib/chatMedia";
 import { ApiRequestError } from "@/lib/apiErrors";
 import { sortRooms } from "@/lib/chat";
 import type {
@@ -100,6 +101,19 @@ export function useSendChatMessage(room: string) {
   return useMutation({
     mutationFn: (body: string) =>
       apiPost<{ status: string }>(`/chat/rooms/${encodeURIComponent(room)}/messages`, { body }),
+    onSuccess: () => qc.invalidateQueries({ queryKey: chatTimelineKey(room) }),
+  });
+}
+
+/**
+ * Send a file to a room (with the picture size, a thumbnail and a clip's
+ * length the browser works out); resolves once it is uploaded and sent.
+ */
+export function useSendChatFile(room: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (file: File) =>
+      apiPostFormData<{ status: string }>(`/chat/rooms/${encodeURIComponent(room)}/attachments`, chatFileForm(file, await fileExtras(file))),
     onSuccess: () => qc.invalidateQueries({ queryKey: chatTimelineKey(room) }),
   });
 }

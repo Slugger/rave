@@ -1941,7 +1941,13 @@
       "layoutDescription": "Kuplissa omat viestisi ovat oikealla kuten puhelimessa; tiiviissä asettelussa kaikki viestit ovat vasemmalla lähettäjän nimen alla kuten Slackissa. Automaattinen käyttää kuplia WhatsAppissa, Signalissa, tekstiviesteissä ja Telegramissa ja tiivistä Slackissa ja Matrixissa.",
       "layoutAuto": "Automaattinen (verkon mukaan)",
       "layoutBubbles": "Kuplat",
-      "layoutCompact": "Tiivis"
+      "layoutCompact": "Tiivis",
+      "mediaRetention": "Säilytä media",
+      "mediaRetentionDescription": "Keskustelussa avaamasi kuvat ja tiedostot säilytetään jonkin aikaa tällä palvelimella, jotta ne avautuvat seuraavalla kerralla nopeammin. Tiedostot, joita ei ole avattu näin pitkään aikaan, poistetaan välimuistista; keskustelussa ne säilyvät.",
+      "retention30": "30 päivää",
+      "retention90": "90 päivää",
+      "retention365": "1 vuosi",
+      "retentionForever": "Aina"
     }
   },
   "mailList": {
@@ -3436,6 +3442,14 @@
     "pollNamed": "Kysely: {question}",
     "call": "Puhelu",
     "deleted": "Viesti poistettiin",
-    "withCaption": "{label}: {text}"
+    "withCaption": "{label}: {text}",
+    "attach": "Liitä tiedostoja",
+    "dropFiles": "Pudota tiedostot lähettääksesi ne",
+    "dismiss": "Poista",
+    "fileTooLarge": "{name} on liian suuri tähän keskusteluun (enintään {max})",
+    "fileTooLargeServer": "{name} on liian suuri tähän keskusteluun",
+    "fileNotAllowed": "Tämä keskustelu ei ota vastaan tiedostoja kuten {name}",
+    "sendFileFailed": "Tiedoston {name} lähetys epäonnistui: {error}",
+    "openPicture": "Avaa {name}"
   }
 }

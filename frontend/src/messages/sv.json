@@ -1941,7 +1941,13 @@
       "layoutDescription": "Bubblor visar dina egna meddelanden till höger, som i telefonen; kompakt visar alla meddelanden till vänster under avsändarens namn, som i Slack. Automatiskt använder bubblor för WhatsApp, Signal, SMS och Telegram och kompakt för Slack och Matrix.",
       "layoutAuto": "Automatiskt (per nätverk)",
       "layoutBubbles": "Bubblor",
-      "layoutCompact": "Kompakt"
+      "layoutCompact": "Kompakt",
+      "mediaRetention": "Behåll media",
+      "mediaRetentionDescription": "Bilder och filer du öppnar i chatten sparas en tid på den här servern så att de öppnas snabbare nästa gång. Filer som inte öppnats på så här länge tas bort ur cachen; chatten har dem kvar.",
+      "retention30": "30 dagar",
+      "retention90": "90 dagar",
+      "retention365": "1 år",
+      "retentionForever": "Alltid"
     }
   },
   "mailList": {
@@ -3436,6 +3442,14 @@
     "pollNamed": "Omröstning: {question}",
     "call": "Samtal",
     "deleted": "Meddelandet togs bort",
-    "withCaption": "{label}: {text}"
+    "withCaption": "{label}: {text}",
+    "attach": "Bifoga filer",
+    "dropFiles": "Släpp filerna för att skicka dem",
+    "dismiss": "Ta bort",
+    "fileTooLarge": "{name} är för stor för den här chatten (högst {max})",
+    "fileTooLargeServer": "{name} är för stor för den här chatten",
+    "fileNotAllowed": "Den här chatten tar inte emot filer som {name}",
+    "sendFileFailed": "Kunde inte skicka {name}: {error}",
+    "openPicture": "Öppna {name}"
   }
 }
