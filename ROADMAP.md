@@ -7,9 +7,10 @@ is in the [changelog](CHANGELOG.md).
 
 ## Next
 
-- **Home-server app stores**: submitted to the CasaOS/ZimaOS app store, the TrueNAS SCALE catalog
-  and Unraid's Community Applications; umbrelOS has a community app store. Until they are
-  listed, each installs by hand from the docs (Synology too, as a Container Manager project).
+- **Home-server app stores**: Rave is in the [TrueNAS SCALE catalog](https://apps.truenas.com/catalog/rave_community/)
+  (community train). Submitted to the CasaOS/ZimaOS app store and Unraid's Community
+  Applications; umbrelOS has a community app store. Until they are listed, each installs by
+  hand from the docs (Synology too, as a Container Manager project).
 - **OpenPGP the way other mail programs expect it** (RFC 3156): the whole message signed or
   encrypted, attachments included, signatures that verify in Thunderbird, and decrypted messages
   shown with their files. In review.
