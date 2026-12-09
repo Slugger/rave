@@ -858,7 +858,8 @@ COMPOSE_PROFILES=chat,${CHAT_BRIDGES}
 ```
 
 `chat-init` registers exactly the bridges in `CHAT_BRIDGES` (default `whatsapp,signal`) and lists
-them for Rave; adding one later keeps every other bridge's tokens and logins. A bridge taken out
+them for Rave, which reads the list when it starts (`docker compose up -d` after editing `.env`
+restarts both); adding one later keeps every other bridge's tokens and logins. A bridge taken out
 of the list stays registered with the homeserver but is no longer offered in Rave, and its
 container (if its profile still runs) idles. Each bridge keeps its data in its own volume
 (`telegram-data`, ...) and listens on its usual port inside the `chat` network.
