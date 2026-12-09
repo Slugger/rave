@@ -244,8 +244,9 @@ place of its services.
 ## Removing it
 
 1. Container Manager → *Project* → *rave* → *Action* → *Stop*, then *Action* → *Delete*. That
-   removes the container and the project's networks, not the folder.
-2. *Image* → `ghcr.io/henrikekblad/rave-aio` (and `apache/tika`, if you used it) → *Delete*.
+   removes the container, the project's networks and its image, not the folder (despite the
+   warning that the data will be lost).
+2. If `ghcr.io/henrikekblad/rave-aio` (or `apache/tika`) is still under *Image*: *Delete*.
 3. File Station → `docker` → delete `rave`. This deletes all mail and settings.
 4. If you made them: the reverse proxy rule (Login Portal → *Advanced* → *Reverse Proxy*), its
    certificate (Security → *Certificate*), and the firewall rule.
