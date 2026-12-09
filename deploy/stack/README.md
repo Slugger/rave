@@ -884,7 +884,7 @@ names carry no "(Network)" suffix; Rave shows the network's icon.
 
 Reserved Matrix user names: `_rave_admin`, and `<bridge>bot` and `<bridge>_*` for every bridge
 in `CHAT_BRIDGES` (`whatsappbot`, `whatsapp_*`, `signalbot`, `signal_*`, ...). Idle memory: about
-110 MB for the homeserver and 20–25 MB per bridge.
+110 MB for the homeserver and 20–25 MB per bridge; each bridge's image is about 200 MB on disk.
 
 WhatsApp does not allow third-party clients; bans are rare but possible. To turn chat off, take
 both lines out of `.env` and `docker compose up -d --remove-orphans`; the volumes stay until you
