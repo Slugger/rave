@@ -505,7 +505,7 @@ pub struct AppConfig {
     /// Whether cookies get the `Secure` flag: `auto` (default) when the
     /// request came over https (see [`CookieSecure`]), `true` always,
     /// `false` never.
-    #[serde(default = "default_cookie_secure")]
+    #[serde(default = "default_cookie_secure", deserialize_with = "string_or_bool")]
     pub cookie_secure: String,
 
     /// The administrator made on the first-run page (`routes::setup`), kept
@@ -821,6 +821,21 @@ fn string_or_number<'de, D: serde::Deserializer<'de>>(d: D) -> Result<String, D:
     Ok(match Either::deserialize(d)? {
         Either::S(s) => s,
         Either::N(n) => n.to_string(),
+    })
+}
+
+/// A string setting that may also be `true`/`false`: figment reads those env
+/// values as booleans, so `COOKIE_SECURE=false` would not fit a `String`.
+fn string_or_bool<'de, D: serde::Deserializer<'de>>(d: D) -> Result<String, D::Error> {
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum Either {
+        S(String),
+        B(bool),
+    }
+    Ok(match Either::deserialize(d)? {
+        Either::S(s) => s,
+        Either::B(b) => b.to_string(),
     })
 }
 
@@ -1251,6 +1266,19 @@ mod tests {
             config.demo.home_url = bad.into();
             assert!(config.check_demo().is_err(), "{bad}");
         }
+    }
+
+    #[test]
+    fn cookie_secure_accepts_booleans_from_the_environment() {
+        // Env::raw() turns "false"/"true" into booleans; Rave used to fail to start on them.
+        for (value, mode) in [("false", CookieSecure::Never), ("true", CookieSecure::Always), ("auto", CookieSecure::Auto)] {
+            let config: AppConfig = Figment::new().merge(("cookie_secure", value)).extract().unwrap();
+            assert_eq!(config.cookie_secure_mode(), mode, "{value}");
+        }
+        let config: AppConfig = Figment::new().merge(("cookie_secure", false)).extract().unwrap();
+        assert_eq!(config.cookie_secure_mode(), CookieSecure::Never);
+        let config: AppConfig = Figment::new().merge(("cookie_secure", true)).extract().unwrap();
+        assert_eq!(config.cookie_secure_mode(), CookieSecure::Always);
     }
 
     #[test]
