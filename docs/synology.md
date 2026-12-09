@@ -112,7 +112,7 @@ first, then:
   new image and recreates the container; database migrations run at start.
 - **Over SSH:** `cd /volume1/docker/rave && sudo docker compose pull && sudo docker compose up -d`.
 
-To stay on one release, put a version in the image tag (`rave-aio:0.11`) and build the project
+To stay on one release, put a version in the image tag (`rave-aio:0.10`) and build the project
 again. Afterwards *Image* → *Action* → *Remove unused images* frees the old one's space.
 
 ## HTTPS with DSM's reverse proxy
