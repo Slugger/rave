@@ -6,6 +6,15 @@ version may change configuration or behaviour. Details of each change are in
 
 ## [Unreleased]
 
+## [0.10.3] – 2026-12-09
+
+### Upgrading
+
+- Nothing to do: no migrations and no changed settings.
+- **Home-server apps:** CasaOS/ZimaOS (now on 0.10.3), umbrelOS, Unraid and TrueNAS SCALE each have
+  a page under Install in the docs. Unraid and TrueNAS use the new `rave-aio` image, published
+  from this release on.
+
 ### Added
 
 - **All-in-one image** `ghcr.io/henrikekblad/rave-aio` ([deploy/aio](deploy/aio/README.md)): Rave
@@ -37,8 +46,8 @@ version may change configuration or behaviour. Details of each change are in
   stays empty and the sign-in limits count all clients together. Tested on umbrelOS 2.0.1
   (amd64).
 - **Remote access guide** ([docs/remote-access.md](docs/remote-access.md)): reaching a home-server
-  Rave from outside, with Tailscale (`tailscale serve`), a VPN, or Cloudflare Tunnel and an open
-  port; what needs https, the settings each way needs, why notifications arrive with the VPN off,
+  Rave from outside, with Tailscale (`tailscale serve`), NetBird, WireGuard or the router's VPN, or
+  Cloudflare Tunnel and an open port; what needs https, the settings each way needs, why notifications arrive with the VPN off,
   and what is tied to the address (passkeys, the installed app, push).
 
 ### Fixed
@@ -48,6 +57,17 @@ version may change configuration or behaviour. Details of each change are in
   offer over https; Rave now makes the ids itself when it is missing.
 - **The week view's all-day row lines up with the days again**: a long all-day title made its
   day's column wider, so on a phone (three days) an event could sit under the day before.
+- **CasaOS/ZimaOS app**: Dovecot's health check no longer writes a line to the app's log every 10
+  seconds (it checks the doveadm port instead of IMAP), so the setup code stays in view; the docs
+  and the app's tips give the verified way to the log in CasaOS and ZimaOS.
+
+### Changed
+
+- The Virtualmin guide uses the `0.10` image tag.
+
+If Rave is useful to you, the best help is telling someone who might need it, or opening an issue
+when something doesn't work for you. Bug reports from setups other than mine are what make it
+better.
 
 ## [0.10.2] – 2026-12-09
 
