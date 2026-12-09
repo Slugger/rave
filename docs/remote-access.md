@@ -8,6 +8,8 @@ anywhere. This page compares the ways to get one.
 
 **For most people: [Tailscale](#tailscale-and-tailscale-serve).** It gives Rave an https address
 with a real certificate, private to your own devices, with nothing opened on your router.
+[NetBird](#netbird) is the open-source alternative that works the same way, but https takes more
+setup there.
 
 ## What needs https
 
@@ -38,13 +40,13 @@ iCloud, Yahoo) need none of this and work over http.
 
 ## The options
 
-| | Tailscale + `tailscale serve` | VPN (NetBird, WireGuard, the router's) | Cloudflare Tunnel or an open port |
-|---|---|---|---|
-| Who can reach Rave | your own devices | your own devices | anyone on the internet |
-| https with a real certificate | ✓ built in (`*.ts.net`) | only with a domain, a reverse proxy and a DNS-01 certificate | ✓ |
-| A domain of your own | not needed | needed for https | needed |
-| Router changes | none | the router's VPN, or a port for WireGuard | none (tunnel) or 443 forwarded |
-| Phone needs | the Tailscale app, switched on | the VPN app, switched on | nothing |
+| | Tailscale + `tailscale serve` | NetBird | WireGuard or the router's VPN | Cloudflare Tunnel or an open port |
+|---|---|---|---|---|
+| Who can reach Rave | your own devices | your own devices (its reverse proxy: the internet) | your own devices | anyone on the internet |
+| https with a real certificate | ✓ built in (`*.ts.net`) | only through its reverse proxy (public), or your own domain and proxy | only with a domain, a reverse proxy and a DNS-01 certificate | ✓ |
+| A domain of your own | not needed | needed for private https | needed for https | needed |
+| Router changes | none | none | the router's VPN, or a port for WireGuard | none (tunnel) or 443 forwarded |
+| Phone needs | the Tailscale app, switched on | the NetBird app, switched on | the VPN app, switched on | nothing |
 
 ## Tailscale and `tailscale serve`
 
@@ -101,12 +103,32 @@ What else to know:
 - **One VPN at a time.** Android runs one VPN app at a time. If the phone already uses another
   VPN, that one is in the way.
 
-## A VPN: NetBird, WireGuard or the router's
+## NetBird
 
-A VPN such as NetBird, plain WireGuard, or the VPN server many routers have, gives the phone
-access to your network. It brings no certificate, so out of the box Rave works over it exactly as
-on the LAN: `http://192.168.1.10:3011` (or the VPN address of the host), with what that leaves out
-(no app install, no notifications, no passkeys, no Android app; see the table above).
+[NetBird](https://netbird.io) works like Tailscale: an open-source mesh VPN between your devices,
+with a free cloud plan, or run entirely on a server of your own. Your phone reaches Rave over it at
+the host's NetBird address or name (for example `http://rave.netbird.cloud:3011`), with nothing
+opened on the router.
+
+What it does not have is a private https name like Tailscale's `*.ts.net`, so out of the box Rave
+works over NetBird as on the LAN, over http, with what that leaves out (no app install, no
+notifications, no passkeys, no Android app; see the table above). Two ways to https:
+
+- **A domain of your own and a reverse proxy**, private to the VPN: see
+  [WireGuard or the router's VPN](#wireguard-or-the-routers-vpn) below, with the record pointing at
+  the host's NetBird address.
+- **NetBird's reverse proxy** (in beta in late 2026; `netbird expose 3011`, or *Expose service* in
+  the dashboard) gives Rave an https address with a certificate, a free `*.proxy.netbird.io` name
+  on NetBird Cloud or your own domain. That address is **on the public internet**, so treat it as
+  in [Cloudflare Tunnel or an open port](#cloudflare-tunnel-or-an-open-port). The NetBird login it
+  can put in front is a login page in front of Rave, with the same catch noted there.
+
+## WireGuard or the router's VPN
+
+Plain WireGuard, or the VPN server many routers have, gives the phone access to your network. It
+brings no certificate, so out of the box Rave works over it exactly as on the LAN:
+`http://192.168.1.10:3011` (or the VPN address of the host), with what that leaves out (see the
+table above).
 
 For https over the VPN you need a domain of your own and a reverse proxy:
 
