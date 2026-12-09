@@ -95,7 +95,7 @@ Try it once:
 ```bash
 podman run -d --name rave --init --network host \
   -v rave-data:/data -v /etc/rave/mail-ca.pem:/etc/rave/mail-ca.pem:ro \
-  --env-file /etc/rave/rave.env ghcr.io/henrikekblad/rave:0.8
+  --env-file /etc/rave/rave.env ghcr.io/henrikekblad/rave:0.10
 curl http://127.0.0.1:3001/api/health
 ```
 
@@ -112,7 +112,7 @@ After=network-online.target dovecot.service postfix.service
 Wants=network-online.target
 
 [Container]
-Image=ghcr.io/henrikekblad/rave:0.8
+Image=ghcr.io/henrikekblad/rave:0.10
 ContainerName=rave
 Network=host
 RunInit=true
@@ -201,7 +201,7 @@ private as the mail.
 
 ## Updating
 
-By hand: `podman pull ghcr.io/henrikekblad/rave:0.8 && systemctl restart rave`. Database
+By hand: `podman pull ghcr.io/henrikekblad/rave:0.10 && systemctl restart rave`. Database
 migrations run at start.
 
 Automatically: `AutoUpdate=registry` in the Quadlet file lets Podman's timer pull a newer image
@@ -212,6 +212,6 @@ systemctl enable --now podman-auto-update.timer
 podman auto-update --dry-run   # what it would update
 ```
 
-Pick the tag with that in mind: `0.8` follows patch releases of 0.8, and `latest` follows every
-build of the main branch. A new minor version (0.9) may change settings, so switch to it by hand
+Pick the tag with that in mind: `0.10` follows patch releases of 0.10, and `latest` follows every
+build of the main branch. A new minor version (0.11) may change settings, so switch to it by hand
 after reading the [changelog](../CHANGELOG.md).
