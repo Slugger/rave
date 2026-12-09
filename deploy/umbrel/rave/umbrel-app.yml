@@ -14,7 +14,7 @@ environment:
   - name: RAVE_ADMINS
     services:
       - web
-    note: Optional. Administrator logins, comma-separated. Empty, the login made on the first-run page is the administrator.
+    note: Optional. Administrator logins, comma-separated. Empty, admin (made on the first start) is the administrator. Set, include admin to keep it one.
   - name: WEBAUTHN_RP_ID
     services:
       - web
@@ -34,11 +34,10 @@ description: >-
   Office attachments.
 
 
-  **First start:** open Rave and create the first administrator. The page asks for a setup
-  code, which Rave prints in its log when it starts: right-click Rave on the home screen,
-  choose Settings, then Advanced and View logs, and copy the code from the lines "Rave
-  first-run setup" (or Settings, Troubleshoot, App, Rave). The code changes when Rave
-  restarts. Then sign in and add your mail accounts under Settings, My account, Accounts.
+  **First start:** sign in to Rave with the default credentials umbrelOS shows for the app:
+  the username admin and its password. Then choose your own password in Rave under Settings,
+  My account, Security; umbrelOS keeps showing the initial one, which no longer works after
+  that. Then add your mail accounts under Settings, My account, Accounts.
 
 
   Threads, quick filters, tags, snooze, scheduled send, templates, a calendar with CalDAV and
@@ -59,8 +58,8 @@ support: https://github.com/henrikekblad/rave/issues
 port: 3311
 gallery: []
 path: ""
-defaultUsername: ""
-defaultPassword: ""
+defaultUsername: admin
+deterministicPassword: true
 backupIgnore:
   - data/rave/*/imgcache/*
 submitter: Henrik Ekblad

@@ -35,18 +35,24 @@ services:
         condition: service_healthy
       tika:
         condition: service_started
-    # Locks down the data folder (configs: rave-start.sh), then starts Rave.
-    # The first administrator is made in the browser: Rave shows "Create
-    # the first administrator" while there are no users, with a setup code
-    # that it prints in its log (the app's menu: Troubleshoot).
+    # Locks down the data folder and, while there are no users, makes the
+    # administrator admin with the password umbrelOS shows in the app's
+    # info (configs: rave-start.sh), then starts Rave.
     entrypoint: ["/bin/sh", "/stack/rave-start.sh"]
     configs:
       - source: rave-start.sh
         target: /stack/rave-start.sh
     environment:
       # --- Administrators -------------------------------------------------
-      # Empty: the login made on the first-run page is the administrator.
+      # Empty: admin, the login made on the first start, is the
+      # administrator (or, on an install from before, the one made on the
+      # first-run page). Set, it alone decides: include admin to keep it.
       RAVE_ADMINS: ""
+      # The first administrator's password: the one umbrelOS derives for
+      # the app and shows in its info (umbrel-app.yml:
+      # deterministicPassword). Used only while there are no users; Rave
+      # itself never sees it (rave-start.sh unsets it).
+      UMBREL_APP_PASSWORD: ${APP_PASSWORD}
       # --- Web, behind umbrelOS ---------------------------------------------
       ENVIRONMENT: production
       # auto: Secure cookies over https (umbrelOS serves the app's port
@@ -157,6 +163,39 @@ configs:
       # Rave for umbrelOS. umbrelOS creates the data folder for UID
       # 1000; this one holds the keys that decrypt connected accounts.
       chmod 0700 /data
+      # The first administrator: while the user list is empty, the login
+      # admin with the password umbrelOS shows in the app's info. An
+      # existing user is never touched, so a password changed in Rave
+      # stays (and the one umbrelOS shows is only the first one).
+      cd /etc/dovecot/auth
+      # The helper's own list says whether there are users; anything but
+      # an empty list (an error too) leaves the file alone.
+      if printf '{"op":"list"}' |
+          /app/rav-email-server user-directory passwd-file passwd |
+          grep -q '"users": *\[ *\]' &&
+        printenv UMBREL_APP_PASSWORD | grep -q .
+      then
+        echo "rave-umbrel: no users yet; creating the administrator admin"
+        {
+          printf '{"op":"add","username":"admin","password":"'
+          printenv UMBREL_APP_PASSWORD | tr -d '\r\n' |
+            sed -e 's/\\/\\\\/g' -e 's/"/\\"/g'
+          printf '"}'
+        } | /app/rav-email-server user-directory passwd-file passwd &&
+          echo admin > /data/umbrel-admin ||
+          echo "rave-umbrel: the administrator could not be created" \
+            "(see above); Rave shows its first-run page instead"
+      fi
+      unset UMBREL_APP_PASSWORD
+      # admin is the administrator while RAVE_ADMINS is empty (the app's
+      # settings). An install from before this script keeps the one made
+      # on the first-run page (DATA_DIR/first-admin.json).
+      if ! printenv RAVE_ADMINS | grep -q '[^ ,]' &&
+        [ -s /data/umbrel-admin ]
+      then
+        RAVE_ADMINS=`cat /data/umbrel-admin`
+        export RAVE_ADMINS
+      fi
       cd /app
       exec /app/rav-email-server
 

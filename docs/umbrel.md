@@ -17,12 +17,13 @@ Rave is not in the Umbrel App Store yet (see [Getting Rave into the App Store](#
 Until then, install it from a community app store:
 
 1. In umbrelOS, open the **App Store**, the **⋯** menu at the top right → *Community App Stores*.
-2. Paste the store's address and press *Add*, then *Open* next to it.
+2. Paste the store's address, `https://github.com/henrikekblad/rave-umbrel`, and press *Add*,
+   then *Open* next to it.
 3. Open **Rave** and press *Install*. The first start pulls three images (about 900 MB) and
    takes a minute or two.
 
-There is nothing to fill in first: no user and no default password. You make the first
-administrator in the browser.
+There is nothing to fill in first. On its first start the app makes the administrator
+`admin`, with the password umbrelOS shows for the app (see [First steps](#first-steps)).
 
 To make such a store yourself, `deploy/umbrel/community-store.sh OUT_DIR [STORE_ID]` writes one
 (an `umbrel-app-store.yml` and the app as `STORE_ID-rave`, with its icon and screenshots by
@@ -32,20 +33,21 @@ clone over https, such as one on GitHub, and add its address as above.
 ## First steps
 
 1. Open Rave from the home screen. umbrelOS asks for your Umbrel login first if you are not
-   signed in. With no users yet Rave shows **Create the first administrator**.
-2. Find the **setup code** in Rave's log. Rave prints it when it starts, between the lines
-   `Rave first-run setup`:
-   - right-click Rave on the home screen → *Settings* → *Advanced* → *View logs*, or
-   - *Settings* → *Troubleshoot* → *App* → *Rave*.
+   signed in, then shows the app's **default credentials**: the username `admin` and a
+   password. They are also under right-click Rave → *Settings* → *Default credentials*, and on
+   Rave's page in the App Store.
+2. Sign in to Rave with them, then choose a password of your own: Settings → My account →
+   Security. umbrelOS keeps showing the first password, which no longer works then: **the
+   password umbrelOS shows is only the initial one.**
 
-   The log shows all three containers; the code is in the lines of `rave_web_1` (or
-   `STORE_ID-rave_web_1` from a community store). Rave prints it again the first time the page
-   is opened, so it is near the end of the log.
-
-   Copy the code into the page, choose a login (`admin`, or an address such as
-   `you@example.com`) and a password, and press *Create administrator*. Then sign in with them.
-   The code changes when Rave restarts, works only while Rave has no users, and the page is gone
-   for good once the administrator exists.
+   The app makes `admin` only when Rave starts with no users at all, as on a new install. It
+   never changes an existing user, so a restart or an update leaves your password alone, and an
+   install from an earlier version of the app keeps the administrator made on its first-run
+   page. The password is the one umbrelOS derives for the app (`APP_PASSWORD`, 64 hex
+   characters, the same after a reinstall on the same Umbrel); the start script hands it to the
+   user list and leaves it out of Rave's settings. If the app cannot make the
+   user, Rave shows its [first-run page](configuration.md#first-run-setup) instead, with a setup
+   code in the app's log (right-click Rave → *Settings* → *Advanced* → *View logs*).
 3. Add your mail accounts: Settings → My account → Accounts → *Add account*. A Gmail
    [app password](https://myaccount.google.com/apppasswords) works straight away; see
    [other accounts](other-accounts.md) for *Sign in with Google* and *Sign in with Microsoft*.
@@ -61,8 +63,8 @@ clone over https, such as one on GitHub, and add its address as above.
 umbrelOS puts its own login in front of every app unless the app turns it off, and Rave keeps
 it on. Rave's own sign-in comes after it. The reasons:
 
-- A fresh install's first-run page is only for people with an Umbrel login, on top of the setup
-  code from the log.
+- Only people with an Umbrel login reach Rave's sign-in, and they can see the first
+  password anyway (umbrelOS shows it to them).
 - umbrelOS does not tell Rave who the client is: its gateway reaches Rave from `10.21.0.1` and
   replaces `X-Forwarded-For` with `127.0.0.1`. Every client looks the same to Rave, so its
   sign-in limits and the two-step lockout count everybody together: someone who keeps trying
@@ -90,7 +92,7 @@ suggests; *Apply and restart* restarts Rave with them:
 | Setting | What |
 |---|---|
 | `RAVE_ADMIN_REQUIRE_2FA` | `true` (the default): administrators need an authenticator app before they can manage users. `false`: only recommended |
-| `RAVE_ADMINS` | Administrator logins, comma-separated. Empty (the default): the login made on the first-run page |
+| `RAVE_ADMINS` | Administrator logins, comma-separated. Empty (the default): `admin`, the user the app made on its first start (on an install from before that, the login made on the first-run page). Set, it alone decides: include `admin` to keep it an administrator |
 | `WEBAUTHN_RP_ID`, `WEBAUTHN_RP_ORIGIN` | Passkeys: see [HTTPS and use from outside](#https-and-use-from-outside) |
 
 Under *Custom variables* you can set any other [setting](configuration.md) for the `web`
