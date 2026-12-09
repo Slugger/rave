@@ -49,6 +49,9 @@ is in the [changelog](CHANGELOG.md).
 
 ## Maybe
 
+- **Chat (Matrix) beside mail**, being explored: connect your existing Matrix account, with chats
+  in Rave's search and notifications. Rave would not run a Matrix server. Opinions welcome in
+  [Discussions](https://github.com/henrikekblad/rave/discussions).
 - Rave as a CalDAV/CardDAV server for phones (today: connect them to the same CalDAV server).
 - Tracker statistics, free/busy and shared calendars, accessibility settings
   (font size), more interface languages (11 today; see
