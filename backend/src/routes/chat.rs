@@ -31,6 +31,9 @@
 //! - `POST /rooms/{id}/messages` `{body}` (Markdown) → `{status: "queued"}`.
 //! - `POST /rooms/{id}/read` `{event_id}` → `{status: "ok"}`: read receipt
 //!   and read marker up to that event.
+//! - `POST /viewing` `{room, open}` → `{status: "ok"}`: a window shows the
+//!   room in front (repeated at least every minute) or stopped; no push for
+//!   its messages while it does.
 //! - Unknown or not joined room → 404 `NOT_FOUND`; a malformed room ID → 400.
 //! - `GET /bridges/{id}/login` → while running `{login_id, step}`; for 10
 //!   minutes after it ended `{login_id, finished: {result: "complete" |
@@ -320,6 +323,21 @@ pub async fn read(
     let event_id = OwnedEventId::try_from(b.event_id.as_str()).map_err(|_| AppError::BadRequest("bad event id".to_string()))?;
     let receipts = Receipts::new().fully_read_marker(event_id.clone()).public_read_receipt(event_id);
     room.send_multiple_receipts(receipts).await.map_err(|e| AppError::InternalError(format!("read receipt: {e}")))?;
+    Ok(Json(json!({ "status": "ok" })).into_response())
+}
+
+#[derive(Deserialize)]
+pub struct ViewingBody {
+    pub room: String,
+    pub open: bool,
+}
+
+/// `POST /api/chat/viewing` `{room, open}`: a window shows the room in front
+/// (`open`, repeated at least every minute while it does) or no longer does.
+/// No push for that room's messages meanwhile.
+pub async fn viewing(Extension(session): Extension<SessionState>, Json(b): Json<ViewingBody>) -> Result<Response, AppError> {
+    let c = client(&session.user_hash).await?;
+    c.viewing.set(room_id(&b.room)?, b.open, std::time::Instant::now());
     Ok(Json(json!({ "status": "ok" })).into_response())
 }
 

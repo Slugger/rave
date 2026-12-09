@@ -47,6 +47,7 @@ function setup(messages: ChatMessage[], older: ChatMessage[] = [], room: ChatRoo
       return json(200, { status: "queued" });
     },
     [`POST /chat/rooms/${enc}/read`]: () => json(200, { status: "ok" }),
+    "POST /chat/viewing": () => json(200, { status: "ok" }),
   });
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   render(
@@ -167,5 +168,23 @@ describe("RoomView", () => {
     setup([msg(1, {})], [], ROOM, "compact");
     await screen.findByText("message 1");
     await waitFor(() => expect(screen.getByTestId("chat-timeline").dataset.layout).toBe("compact"));
+  });
+
+  it("tells the server the room is open in front while it is, and when it no longer is", async () => {
+    const focus = vi.spyOn(document, "hasFocus").mockReturnValue(true);
+    const { fetchMock } = setup([msg(1, {})]);
+    const viewing = () => callsTo(fetchMock, "POST", "/chat/viewing").map(([, init]) => JSON.parse(String(init?.body)));
+    await waitFor(() => expect(viewing()).toEqual([{ room: ROOM.id, open: true }]));
+    focus.mockReturnValue(false);
+    act(() => {
+      window.dispatchEvent(new Event("blur"));
+    });
+    await waitFor(() => expect(viewing()).toEqual([{ room: ROOM.id, open: true }, { room: ROOM.id, open: false }]));
+    // Still blurred: nothing more.
+    act(() => {
+      window.dispatchEvent(new Event("blur"));
+    });
+    expect(viewing()).toHaveLength(2);
+    focus.mockRestore();
   });
 });

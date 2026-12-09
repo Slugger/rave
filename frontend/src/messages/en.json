@@ -1385,6 +1385,11 @@
         "label": "Message layout",
         "description": "Bubbles or compact messages, per network or always",
         "keywords": "chat, layout, bubbles, compact, messages, slack, whatsapp"
+      },
+      "chatNotifications": {
+        "label": "Chat notifications",
+        "description": "Notifications for new chat messages, per network",
+        "keywords": "chat, notifications, push, whatsapp, signal, matrix, mute"
       }
     },
     "mailbox": {
@@ -1941,7 +1946,14 @@
       "layoutDescription": "Bubbles put your own messages on the right, as on a phone; compact lists every message on the left under the sender's name, as in Slack. Automatic uses bubbles for WhatsApp, Signal, SMS and Telegram and compact for Slack and Matrix.",
       "layoutAuto": "Automatic (per network)",
       "layoutBubbles": "Bubbles",
-      "layoutCompact": "Compact"
+      "layoutCompact": "Compact",
+      "notifyTitle": "Notifications",
+      "notifyDescription": "A notification on your devices when a chat message arrives, as for new mail. Never for your own messages, chats you muted or the chat you have open.",
+      "notify": "New chat message notifications",
+      "notifyRowDescription": "On all your devices; turn single networks off below",
+      "notifyOtherRooms": "Other Matrix chats",
+      "notifyNetwork": "Notifications from {network}",
+      "notifySaveFailed": "Could not save: {error}"
     }
   },
   "mailList": {

@@ -1385,6 +1385,11 @@
         "label": "Meddelandelayout",
         "description": "Bubblor eller kompakta meddelanden, per nätverk eller alltid",
         "keywords": "chatt, layout, bubblor, kompakt, meddelanden, slack, whatsapp"
+      },
+      "chatNotifications": {
+        "label": "Chattaviseringar",
+        "description": "Aviseringar om nya chattmeddelanden, per nätverk",
+        "keywords": "chatt, aviseringar, notiser, push, whatsapp, signal, matrix, tysta"
       }
     },
     "mailbox": {
@@ -1941,7 +1946,14 @@
       "layoutDescription": "Bubblor visar dina egna meddelanden till höger, som i telefonen; kompakt visar alla meddelanden till vänster under avsändarens namn, som i Slack. Automatiskt använder bubblor för WhatsApp, Signal, SMS och Telegram och kompakt för Slack och Matrix.",
       "layoutAuto": "Automatiskt (per nätverk)",
       "layoutBubbles": "Bubblor",
-      "layoutCompact": "Kompakt"
+      "layoutCompact": "Kompakt",
+      "notifyTitle": "Aviseringar",
+      "notifyDescription": "En avisering på dina enheter när ett chattmeddelande kommer, som för ny e-post. Aldrig för dina egna meddelanden, chattar du tystat eller chatten du har öppen.",
+      "notify": "Aviseringar om nya chattmeddelanden",
+      "notifyRowDescription": "På alla dina enheter; stäng av enskilda nätverk nedan",
+      "notifyOtherRooms": "Andra Matrix-chattar",
+      "notifyNetwork": "Aviseringar från {network}",
+      "notifySaveFailed": "Kunde inte spara: {error}"
     }
   },
   "mailList": {

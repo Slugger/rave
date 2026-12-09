@@ -1385,6 +1385,11 @@
         "label": "Disposizione dei messaggi",
         "description": "Bolle o messaggi compatti, per rete o sempre",
         "keywords": "chat, disposizione, bolle, compatta, messaggi, slack, whatsapp"
+      },
+      "chatNotifications": {
+        "label": "Notifiche chat",
+        "description": "Notifiche dei nuovi messaggi di chat, per rete",
+        "keywords": "chat, notifiche, push, whatsapp, signal, matrix, silenzia"
       }
     },
     "mailbox": {
@@ -1941,7 +1946,14 @@
       "layoutDescription": "Le bolle mostrano i tuoi messaggi a destra, come sul telefono; la disposizione compatta mostra tutti i messaggi a sinistra sotto il nome del mittente, come in Slack. Automatica usa le bolle per WhatsApp, Signal, SMS e Telegram e la disposizione compatta per Slack e Matrix.",
       "layoutAuto": "Automatica (per rete)",
       "layoutBubbles": "Bolle",
-      "layoutCompact": "Compatta"
+      "layoutCompact": "Compatta",
+      "notifyTitle": "Notifiche",
+      "notifyDescription": "Una notifica sui tuoi dispositivi quando arriva un messaggio di chat, come per la nuova posta. Mai per i tuoi messaggi, le chat silenziate o la chat che hai aperta.",
+      "notify": "Notifiche dei nuovi messaggi di chat",
+      "notifyRowDescription": "Su tutti i tuoi dispositivi; disattiva singole reti qui sotto",
+      "notifyOtherRooms": "Altre chat Matrix",
+      "notifyNetwork": "Notifiche da {network}",
+      "notifySaveFailed": "Impossibile salvare: {error}"
     }
   },
   "mailList": {

@@ -1385,6 +1385,11 @@
         "label": "Viestien asettelu",
         "description": "Kuplat tai tiiviit viestit, verkon mukaan tai aina",
         "keywords": "chat, keskustelu, asettelu, kuplat, tiivis, viestit, slack, whatsapp"
+      },
+      "chatNotifications": {
+        "label": "Chat-ilmoitukset",
+        "description": "Ilmoitukset uusista chat-viesteistä verkoittain",
+        "keywords": "chat, ilmoitukset, push, whatsapp, signal, matrix, mykistys"
       }
     },
     "mailbox": {
@@ -1941,7 +1946,14 @@
       "layoutDescription": "Kuplissa omat viestisi ovat oikealla kuten puhelimessa; tiiviissä asettelussa kaikki viestit ovat vasemmalla lähettäjän nimen alla kuten Slackissa. Automaattinen käyttää kuplia WhatsAppissa, Signalissa, tekstiviesteissä ja Telegramissa ja tiivistä Slackissa ja Matrixissa.",
       "layoutAuto": "Automaattinen (verkon mukaan)",
       "layoutBubbles": "Kuplat",
-      "layoutCompact": "Tiivis"
+      "layoutCompact": "Tiivis",
+      "notifyTitle": "Ilmoitukset",
+      "notifyDescription": "Ilmoitus laitteillesi, kun chat-viesti saapuu, kuten uudesta sähköpostista. Ei koskaan omista viesteistäsi, mykistämistäsi chateista eikä avoinna olevasta chatista.",
+      "notify": "Ilmoitukset uusista chat-viesteistä",
+      "notifyRowDescription": "Kaikilla laitteillasi; poista yksittäisiä verkkoja käytöstä alla",
+      "notifyOtherRooms": "Muut Matrix-chatit",
+      "notifyNetwork": "Ilmoitukset verkosta {network}",
+      "notifySaveFailed": "Tallennus epäonnistui: {error}"
     }
   },
   "mailList": {

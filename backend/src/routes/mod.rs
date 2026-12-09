@@ -1116,6 +1116,7 @@ pub fn create_router(svc: AppServices) -> Router {
             .route("/chat/rooms/{id}/timeline", get(chat::timeline))
             .route("/chat/rooms/{id}/messages", post(chat::send))
             .route("/chat/rooms/{id}/read", post(chat::read))
+            .route("/chat/viewing", post(chat::viewing))
             .route("/chat/debug", get(chat::debug))
             .layer(middleware::from_fn(auth_guard))
             .layer(middleware::from_fn(csrf_protection)),

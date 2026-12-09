@@ -81,6 +81,9 @@ const DEFAULT_MAX_CLIENTS: usize = 20;
 const STORE_POOL: usize = 4;
 /// At most one `ChatRoomUpdate` per room this often.
 const ROOM_UPDATE_GAP: Duration = Duration::from_secs(1);
+/// A room the web app says it shows counts as open this long after it last
+/// said so (it repeats while the room is in front).
+const VIEWING_TTL: Duration = Duration::from_secs(90);
 /// How often the user's own bridge ghosts are looked up again, besides after
 /// a bridge login.
 const OWN_GHOSTS_REFRESH: Duration = Duration::from_secs(600);
@@ -182,6 +185,29 @@ pub struct UserClient {
     pub meta: Arc<RoomMeta>,
     /// Look the user's own bridge ghosts up again now.
     refresh_own: Arc<Notify>,
+    /// The rooms open in front in one of the user's Rave windows.
+    pub viewing: Arc<Viewing>,
+}
+
+/// The rooms a Rave window shows in front: no push for their messages.
+#[derive(Default)]
+pub struct Viewing(std::sync::Mutex<HashMap<OwnedRoomId, Instant>>);
+
+impl Viewing {
+    /// A window shows the room in front (`open`), or no longer does.
+    pub fn set(&self, room: &RoomId, open: bool, now: Instant) {
+        let mut v = self.0.lock().unwrap();
+        v.retain(|_, until| *until > now);
+        if open {
+            v.insert(room.to_owned(), now + VIEWING_TTL);
+        } else {
+            v.remove(room);
+        }
+    }
+
+    pub fn is_open(&self, room: &RoomId, now: Instant) -> bool {
+        self.0.lock().unwrap().get(room).is_some_and(|until| *until > now)
+    }
 }
 
 /// What the spike measures about a client's first sync.
@@ -484,13 +510,16 @@ impl MatrixManager {
             });
         }
 
-        // What the user's push rules say to notify about, to Web Push.
+        // What the user's push rules say to notify about (so not muted
+        // rooms), to Web Push: not the user's own messages, nor those of a
+        // room open in front.
+        let viewing = Arc::new(Viewing::default());
         {
-            let (user, stats) = (user.to_string(), stats.clone());
+            let (user, stats, meta, viewing) = (user.to_string(), stats.clone(), meta.clone(), viewing.clone());
             client
-                .register_notification_handler(move |n: Notification, room: Room, client: Client| {
-                    let (user, stats) = (user.clone(), stats.clone());
-                    async move { notify(&user, n, room, client, connected_at, stats).await }
+                .register_notification_handler(move |n: Notification, room: Room, _client: Client| {
+                    let (user, stats, meta, viewing) = (user.clone(), stats.clone(), meta.clone(), viewing.clone());
+                    async move { notify(&user, n, room, &meta, &viewing, connected_at, stats).await }
                 })
                 .await;
         }
@@ -685,6 +714,7 @@ impl MatrixManager {
                 stats,
                 meta,
                 refresh_own,
+                viewing,
             }),
         );
         tracing::info!(user = %short(user), running = clients.len(), "Matrix: client started");
@@ -871,12 +901,14 @@ impl UserClient {
 }
 
 /// The push rules said "notify": tell the user's devices (Web Push, kind
-/// `chat`). Only events since the client started.
+/// `chat`). Only events since the client started, not the user's own (also
+/// from their phone through a bridge), not in a room open in front.
 async fn notify(
     user: &str,
     n: Notification,
     room: Room,
-    client: Client,
+    meta: &RoomMeta,
+    viewing: &Viewing,
     connected_at: MilliSecondsSinceUnixEpoch,
     stats: Arc<std::sync::Mutex<SyncStats>>,
 ) {
@@ -885,38 +917,96 @@ async fn notify(
     }
     let matrix_sdk::deserialized_responses::RawAnySyncOrStrippedTimelineEvent::Sync(raw) = &n.event else { return };
     let Ok(ev) = raw.deserialize() else { return };
-    if ev.origin_server_ts() < connected_at || client.user_id() == Some(ev.sender()) {
+    if ev.origin_server_ts() < connected_at || meta.is_own(ev.sender().as_str()) {
+        return;
+    }
+    if viewing.is_open(room.room_id(), Instant::now()) {
+        tracing::debug!(user = %short(user), "Matrix: no push for the room open in front");
         return;
     }
     let body = match &ev {
         AnySyncTimelineEvent::MessageLike(AnySyncMessageLikeEvent::RoomMessage(m)) => {
-            m.as_original().map(|o| o.content.body().to_string())
+            let Some(o) = m.as_original() else { return };
+            // Edits change a message already notified about.
+            if matches!(o.content.relates_to, Some(matrix_sdk::ruma::events::room::message::Relation::Replacement(_))) {
+                return;
+            }
+            let content = serde_json::to_value(&o.content).unwrap_or_default();
+            preview(rooms::message_shown(&content).as_ref())
         }
+        AnySyncTimelineEvent::MessageLike(AnySyncMessageLikeEvent::Sticker(_)) => Some("Sticker".to_string()),
         AnySyncTimelineEvent::MessageLike(AnySyncMessageLikeEvent::RoomEncrypted(_)) => None,
         _ => return,
     };
     stats.lock().unwrap().notifications += 1;
     let latency = now_ms().saturating_sub(u64::from(ev.origin_server_ts().0));
-    let room_name = room.cached_display_name().map(|n| n.to_string()).unwrap_or_else(|| room.room_id().to_string());
-    let sender = room
-        .get_member_no_sync(ev.sender())
-        .await
-        .ok()
-        .flatten()
-        .and_then(|m| m.display_name().map(str::to_string))
-        .unwrap_or_else(|| ev.sender().to_string());
+    let room_name = meta.room_name(&room).await.unwrap_or_else(|| room.room_id().to_string());
+    let sender = meta.sender_name(&room, ev.sender().as_str()).await;
+    let network = meta.network(&room).await;
     tracing::info!(user = %short(user), latency_ms = latency, encrypted_undecrypted = body.is_none(), "Matrix: chat_push_call");
     if let Some(push) = crate::web_push::global() {
         let room_id = room.room_id().to_string();
-        if let Err(e) = push.push_chat(user, &room_id, &room_name, &sender, body.as_deref()).await {
+        if let Err(e) = push.push_chat(user, &room_id, &room_name, &sender, body.as_deref(), network.as_deref()).await {
             tracing::warn!(error = %e, "Chat push failed");
         }
     }
 }
 
+/// What a push shows of a message: its text, or for a file what it is
+/// (with the caption, if any).
+fn preview(shown: Option<&rooms::Shown>) -> Option<String> {
+    let s = shown?;
+    if s.kind != "media" {
+        return s.body.clone();
+    }
+    let what = match s.msgtype.as_deref() {
+        Some("m.image") => "Photo",
+        Some("m.video") => "Video",
+        Some("m.audio") => "Audio",
+        _ => "File",
+    };
+    Some(match s.body.as_deref().filter(|b| !b.is_empty()) {
+        Some(caption) => format!("{what}: {caption}"),
+        None => what.to_string(),
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn viewing_a_room_expires() {
+        let v = Viewing::default();
+        let (a, b) = (<&RoomId>::try_from("!a:example.com").unwrap(), <&RoomId>::try_from("!b:example.com").unwrap());
+        let t0 = Instant::now();
+        v.set(a, true, t0);
+        assert!(v.is_open(a, t0 + Duration::from_secs(10)));
+        assert!(!v.is_open(b, t0));
+        assert!(!v.is_open(a, t0 + VIEWING_TTL), "a window that stopped saying so");
+        v.set(a, true, t0);
+        v.set(a, false, t0 + Duration::from_secs(1));
+        assert!(!v.is_open(a, t0 + Duration::from_secs(2)));
+    }
+
+    #[test]
+    fn push_previews() {
+        let shown = |c: serde_json::Value| rooms::message_shown(&c);
+        assert_eq!(preview(shown(serde_json::json!({"msgtype": "m.text", "body": "hi"})).as_ref()).as_deref(), Some("hi"));
+        assert_eq!(preview(shown(serde_json::json!({"msgtype": "m.image", "body": "IMG_1.jpg"})).as_ref()).as_deref(), Some("Photo"));
+        let captioned = shown(serde_json::json!({"msgtype": "m.file", "body": "the report", "filename": "r.pdf"}));
+        assert_eq!(preview(captioned.as_ref()).as_deref(), Some("File: the report"));
+        assert_eq!(preview(None), None);
+    }
+
+    #[test]
+    fn only_invites_the_server_has_joined_are_settled() {
+        let a = <&RoomId>::try_from("!a:example.com").unwrap();
+        let b = <&RoomId>::try_from("!b:example.com").unwrap();
+        let joined: HashSet<OwnedRoomId> = [a.to_owned(), <&RoomId>::try_from("!c:example.com").unwrap().to_owned()].into();
+        assert_eq!(stale_invites([a, b].into_iter(), &joined), vec![a]);
+        assert!(stale_invites(std::iter::empty(), &joined).is_empty());
+    }
 
     #[test]
     fn passwords_are_random_and_long() {

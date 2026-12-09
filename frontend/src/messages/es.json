@@ -1385,6 +1385,11 @@
         "label": "Diseño de los mensajes",
         "description": "Burbujas o mensajes compactos, según la red o siempre",
         "keywords": "chat, diseño, burbujas, compacto, mensajes, slack, whatsapp"
+      },
+      "chatNotifications": {
+        "label": "Notificaciones de chat",
+        "description": "Notificaciones de nuevos mensajes de chat, por red",
+        "keywords": "chat, notificaciones, push, whatsapp, signal, matrix, silenciar"
       }
     },
     "mailbox": {
@@ -1941,7 +1946,14 @@
       "layoutDescription": "Las burbujas muestran tus propios mensajes a la derecha, como en el móvil; el diseño compacto muestra todos los mensajes a la izquierda bajo el nombre del remitente, como en Slack. Automático usa burbujas para WhatsApp, Signal, SMS y Telegram y compacto para Slack y Matrix.",
       "layoutAuto": "Automático (según la red)",
       "layoutBubbles": "Burbujas",
-      "layoutCompact": "Compacto"
+      "layoutCompact": "Compacto",
+      "notifyTitle": "Notificaciones",
+      "notifyDescription": "Una notificación en tus dispositivos cuando llega un mensaje de chat, como con el correo nuevo. Nunca para tus propios mensajes, los chats que silenciaste ni el chat que tienes abierto.",
+      "notify": "Notificaciones de nuevos mensajes de chat",
+      "notifyRowDescription": "En todos tus dispositivos; desactiva redes concretas abajo",
+      "notifyOtherRooms": "Otros chats de Matrix",
+      "notifyNetwork": "Notificaciones de {network}",
+      "notifySaveFailed": "No se pudo guardar: {error}"
     }
   },
   "mailList": {

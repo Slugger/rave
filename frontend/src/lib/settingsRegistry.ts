@@ -247,6 +247,7 @@ export const SETTINGS_INDEX: IndexDef[] = [
   { tab: "chat", id: "setting-chat", key: "chat", requires: "chat" },
   { tab: "chat", id: "setting-chat-networks", key: "chatNetworks", requires: "chat" },
   { tab: "chat", id: "setting-chat-layout", key: "chatLayout", requires: "chat" },
+  { tab: "chat", id: "setting-chat-notifications", key: "chatNotifications", requires: "chat" },
   // Security and status
   { tab: "signin", id: "setting-accounts", key: "accounts" },
   { tab: "signin", id: "setting-sign-out", key: "signOut" },

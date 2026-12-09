@@ -1,5 +1,6 @@
 "use client";
 
+import { useEffect } from "react";
 import { keepPreviousData, useMutation, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { apiDelete, apiGet, apiPost } from "@/lib/api";
 import { ApiRequestError } from "@/lib/apiErrors";
@@ -102,6 +103,43 @@ export function useSendChatMessage(room: string) {
       apiPost<{ status: string }>(`/chat/rooms/${encodeURIComponent(room)}/messages`, { body }),
     onSuccess: () => qc.invalidateQueries({ queryKey: chatTimelineKey(room) }),
   });
+}
+
+/** How often a room open in front is announced again (the server forgets it after 90 s). */
+export const VIEWING_REPEAT_MS = 60_000;
+
+/**
+ * While this room is shown in a visible, focused window, tell the server so
+ * (and again every minute): no push for its messages meanwhile. Hidden,
+ * blurred or closed: no longer.
+ */
+export function useChatViewing(room: string) {
+  useEffect(() => {
+    let open = false;
+    const post = (o: boolean) => {
+      open = o;
+      apiPost<unknown>("/chat/viewing", { room, open: o }).catch(() => {});
+    };
+    const inFront = () => document.visibilityState === "visible" && document.hasFocus();
+    const update = () => {
+      const front = inFront();
+      if (front || open) post(front);
+    };
+    update();
+    const timer = setInterval(() => {
+      if (inFront()) post(true);
+    }, VIEWING_REPEAT_MS);
+    window.addEventListener("focus", update);
+    window.addEventListener("blur", update);
+    document.addEventListener("visibilitychange", update);
+    return () => {
+      clearInterval(timer);
+      window.removeEventListener("focus", update);
+      window.removeEventListener("blur", update);
+      document.removeEventListener("visibilitychange", update);
+      if (open) post(false);
+    };
+  }, [room]);
 }
 
 export function useMarkChatRead() {

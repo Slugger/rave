@@ -1385,6 +1385,11 @@
         "label": "Nachrichtenlayout",
         "description": "Blasen oder kompakte Nachrichten, je Netzwerk oder immer",
         "keywords": "chat, layout, blasen, kompakt, nachrichten, slack, whatsapp"
+      },
+      "chatNotifications": {
+        "label": "Chat-Benachrichtigungen",
+        "description": "Benachrichtigungen für neue Chatnachrichten, pro Netzwerk",
+        "keywords": "chat, benachrichtigungen, push, whatsapp, signal, matrix, stumm"
       }
     },
     "mailbox": {
@@ -1941,7 +1946,14 @@
       "layoutDescription": "Blasen zeigen deine eigenen Nachrichten rechts, wie auf dem Handy; kompakt zeigt alle Nachrichten links unter dem Namen des Absenders, wie in Slack. Automatisch nutzt Blasen für WhatsApp, Signal, SMS und Telegram und kompakt für Slack und Matrix.",
       "layoutAuto": "Automatisch (je Netzwerk)",
       "layoutBubbles": "Blasen",
-      "layoutCompact": "Kompakt"
+      "layoutCompact": "Kompakt",
+      "notifyTitle": "Benachrichtigungen",
+      "notifyDescription": "Eine Benachrichtigung auf deinen Geräten, wenn eine Chatnachricht eintrifft, wie bei neuer E-Mail. Nie für deine eigenen Nachrichten, stummgeschaltete Chats oder den Chat, den du offen hast.",
+      "notify": "Benachrichtigungen für neue Chatnachrichten",
+      "notifyRowDescription": "Auf allen deinen Geräten; einzelne Netzwerke unten ausschalten",
+      "notifyOtherRooms": "Andere Matrix-Chats",
+      "notifyNetwork": "Benachrichtigungen von {network}",
+      "notifySaveFailed": "Speichern fehlgeschlagen: {error}"
     }
   },
   "mailList": {

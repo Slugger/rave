@@ -1385,6 +1385,11 @@
         "label": "Berichtindeling",
         "description": "Bubbels of compacte berichten, per netwerk of altijd",
         "keywords": "chat, indeling, bubbels, compact, berichten, slack, whatsapp"
+      },
+      "chatNotifications": {
+        "label": "Chatmeldingen",
+        "description": "Meldingen voor nieuwe chatberichten, per netwerk",
+        "keywords": "chat, meldingen, push, whatsapp, signal, matrix, dempen"
       }
     },
     "mailbox": {
@@ -1941,7 +1946,14 @@
       "layoutDescription": "Bubbels tonen je eigen berichten rechts, zoals op een telefoon; compact toont alle berichten links onder de naam van de afzender, zoals in Slack. Automatisch gebruikt bubbels voor WhatsApp, Signal, sms en Telegram en compact voor Slack en Matrix.",
       "layoutAuto": "Automatisch (per netwerk)",
       "layoutBubbles": "Bubbels",
-      "layoutCompact": "Compact"
+      "layoutCompact": "Compact",
+      "notifyTitle": "Meldingen",
+      "notifyDescription": "Een melding op je apparaten wanneer er een chatbericht binnenkomt, zoals bij nieuwe e-mail. Nooit voor je eigen berichten, chats die je hebt gedempt of de chat die je open hebt.",
+      "notify": "Meldingen voor nieuwe chatberichten",
+      "notifyRowDescription": "Op al je apparaten; zet hieronder losse netwerken uit",
+      "notifyOtherRooms": "Andere Matrix-chats",
+      "notifyNetwork": "Meldingen van {network}",
+      "notifySaveFailed": "Opslaan mislukt: {error}"
     }
   },
   "mailList": {

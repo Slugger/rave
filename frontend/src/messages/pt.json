@@ -1385,6 +1385,11 @@
         "label": "Layout das mensagens",
         "description": "Balões ou mensagens compactas, por rede ou sempre",
         "keywords": "chat, conversa, layout, balões, compacto, mensagens, slack, whatsapp"
+      },
+      "chatNotifications": {
+        "label": "Notificações de chat",
+        "description": "Notificações de novas mensagens de chat, por rede",
+        "keywords": "chat, notificações, push, whatsapp, signal, matrix, silenciar"
       }
     },
     "mailbox": {
@@ -1941,7 +1946,14 @@
       "layoutDescription": "Os balões mostram suas próprias mensagens à direita, como no celular; o layout compacto mostra todas as mensagens à esquerda sob o nome do remetente, como no Slack. Automático usa balões para WhatsApp, Signal, SMS e Telegram e compacto para Slack e Matrix.",
       "layoutAuto": "Automático (por rede)",
       "layoutBubbles": "Balões",
-      "layoutCompact": "Compacto"
+      "layoutCompact": "Compacto",
+      "notifyTitle": "Notificações",
+      "notifyDescription": "Uma notificação nos seus dispositivos quando chega uma mensagem de chat, como para novos e-mails. Nunca para as suas próprias mensagens, chats silenciados ou o chat que tem aberto.",
+      "notify": "Notificações de novas mensagens de chat",
+      "notifyRowDescription": "Em todos os seus dispositivos; desative redes individuais abaixo",
+      "notifyOtherRooms": "Outros chats Matrix",
+      "notifyNetwork": "Notificações de {network}",
+      "notifySaveFailed": "Não foi possível guardar: {error}"
     }
   },
   "mailList": {

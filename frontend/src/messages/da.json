@@ -1385,6 +1385,11 @@
         "label": "Beskedlayout",
         "description": "Bobler eller kompakte beskeder, pr. netværk eller altid",
         "keywords": "chat, layout, bobler, kompakt, beskeder, slack, whatsapp"
+      },
+      "chatNotifications": {
+        "label": "Chatnotifikationer",
+        "description": "Notifikationer om nye chatbeskeder, pr. netværk",
+        "keywords": "chat, notifikationer, push, whatsapp, signal, matrix, lydløs"
       }
     },
     "mailbox": {
@@ -1941,7 +1946,14 @@
       "layoutDescription": "Bobler viser dine egne beskeder til højre, som på en telefon; kompakt viser alle beskeder til venstre under afsenderens navn, som i Slack. Automatisk bruger bobler til WhatsApp, Signal, SMS og Telegram og kompakt til Slack og Matrix.",
       "layoutAuto": "Automatisk (pr. netværk)",
       "layoutBubbles": "Bobler",
-      "layoutCompact": "Kompakt"
+      "layoutCompact": "Kompakt",
+      "notifyTitle": "Notifikationer",
+      "notifyDescription": "En notifikation på dine enheder, når der kommer en chatbesked, som ved ny mail. Aldrig for dine egne beskeder, chats du har slået lyden fra eller den chat, du har åben.",
+      "notify": "Notifikationer om nye chatbeskeder",
+      "notifyRowDescription": "På alle dine enheder; slå enkelte netværk fra nedenfor",
+      "notifyOtherRooms": "Andre Matrix-chats",
+      "notifyNetwork": "Notifikationer fra {network}",
+      "notifySaveFailed": "Kunne ikke gemme: {error}"
     }
   },
   "mailList": {
