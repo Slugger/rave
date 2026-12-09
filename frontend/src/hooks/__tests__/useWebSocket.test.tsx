@@ -79,7 +79,7 @@ describe("useWebSocket recovery", () => {
     expect(FakeWebSocket.instances).toHaveLength(2);
     act(() => latestSocket().open());
 
-    expect(invalidatedKeys()).toEqual([["messages"], ["folders"], ["outbox"]]);
+    expect(invalidatedKeys()).toEqual([["messages"], ["folders"], ["outbox"], ["chat", "rooms"], ["chat", "timeline"]]);
   });
 
   it("reconnects immediately when coming back online instead of waiting out the backoff", () => {
@@ -122,12 +122,12 @@ describe("useWebSocket recovery", () => {
     expect(invalidatedKeys()).toEqual([]);
 
     act(() => latestSocket().open());
-    expect(invalidatedKeys()).toEqual([["messages"], ["folders"], ["outbox"]]);
+    expect(invalidatedKeys()).toEqual([["messages"], ["folders"], ["outbox"], ["chat", "rooms"], ["chat", "timeline"]]);
 
     // The fallback refetch is not needed any more; the old socket's close is ignored.
     act(() => vi.advanceTimersByTime(10_000));
     act(() => old.drop());
-    expect(invalidatedKeys()).toHaveLength(3);
+    expect(invalidatedKeys()).toHaveLength(5);
     expect(FakeWebSocket.instances).toHaveLength(2);
   });
 
@@ -141,7 +141,7 @@ describe("useWebSocket recovery", () => {
     act(() => vi.advanceTimersByTime(3_000));
     expect(invalidatedKeys()).toEqual([]);
     act(() => vi.advanceTimersByTime(1_500));
-    expect(invalidatedKeys()).toEqual([["messages"], ["folders"], ["outbox"]]);
+    expect(invalidatedKeys()).toEqual([["messages"], ["folders"], ["outbox"], ["chat", "rooms"], ["chat", "timeline"]]);
   });
 
   it("counts resume signals close together once (visible, online, app resume)", () => {
@@ -167,7 +167,7 @@ describe("useWebSocket recovery", () => {
     act(() => signalResume());
     expect(FakeWebSocket.instances).toHaveLength(2);
     act(() => latestSocket().open());
-    expect(invalidatedKeys()).toEqual([["messages"], ["folders"], ["outbox"]]);
+    expect(invalidatedKeys()).toEqual([["messages"], ["folders"], ["outbox"], ["chat", "rooms"], ["chat", "timeline"]]);
   });
 
   it("resumes when the page comes back from the back/forward cache, not on a normal load", () => {

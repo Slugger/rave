@@ -15,6 +15,17 @@ describe("urlState", () => {
     expect(viewToHash({ ...DEFAULT_VIEW, folder: "Old/Jobb", uid: 5 })).toBe("#/mail/Old%2FJobb/5");
   });
 
+  it("round-trips the chat view and an open room", () => {
+    const views = [
+      { ...DEFAULT_VIEW, viewMode: "chat" as const },
+      { ...DEFAULT_VIEW, viewMode: "chat" as const, chatRoomId: "!abc:chat.example.com" },
+    ];
+    for (const v of views) {
+      expect(hashToView(viewToHash(v))).toEqual(v);
+    }
+    expect(viewToHash(views[1])).toBe("#/chat/!abc%3Achat.example.com");
+  });
+
   it("round-trips a year of the archive", () => {
     const views = [
       { ...DEFAULT_VIEW, folder: "Archive", year: 2025 },

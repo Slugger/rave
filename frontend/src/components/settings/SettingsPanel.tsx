@@ -40,6 +40,8 @@ import { useAuthStore } from "@/stores/useAuthStore";
 import { isNativeApp } from "@/lib/nativeBridge";
 import { DemoTabNotice } from "@/components/shared/DemoLocked";
 import { AgentsSettings } from "./AgentsSettings";
+import { ChatSettings } from "./ChatSettings";
+import { useChatAvailable } from "@/hooks/useChat";
 
 const TAB_CONTENT: Record<SettingsTabId, () => ReactNode> = {
   appearance: () => <AppearanceSettings />,
@@ -54,6 +56,7 @@ const TAB_CONTENT: Record<SettingsTabId, () => ReactNode> = {
   filters: () => <FiltersSettings />,
   vacation: () => <VacationSettings />,
   calendars: () => <CalendarSettings />,
+  chat: () => <ChatSettings />,
   signin: () => <SignInSettings />,
   security: () => <SecuritySettings />,
   agents: () => <AgentsSettings />,
@@ -88,6 +91,7 @@ export function SettingsPanel() {
   const adminCapable = useServerCapability("admin", false);
   const demo = useServerCapability("demo", false);
   const mcp = useServerCapability("mcp", false);
+  const chat = useChatAvailable();
   const td = useTranslations("demo");
   const isAdmin = useAuthStore((s) => s.accounts.find((a) => a.id === s.activeAccountId)?.isAdmin ?? false);
   const has = (r: SettingsRequirement) =>
@@ -103,7 +107,9 @@ export function SettingsPanel() {
               ? !isNativeApp()
               : r === "mcp"
                 ? mcp
-                : passwordChange;
+                : r === "chat"
+                  ? chat
+                  : passwordChange;
 
   const tabs = availableGroups(has).flatMap((g) => g.tabs);
   // "" (or a tab this server does not offer): the phone shows the list of tabs,

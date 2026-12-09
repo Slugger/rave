@@ -1,6 +1,6 @@
 "use client";
 
-import { Mail, Calendar, Users, Search, PenSquare, ListTodo } from "lucide-react";
+import { Mail, Calendar, Users, Search, PenSquare, ListTodo, MessageCircle } from "lucide-react";
 import { useUiStore } from "@/stores/useUiStore";
 import { useMobileNav } from "@/hooks/useMobileNav";
 import { useDisplayPreferences, parseMobileNavTabs } from "@/hooks/useDisplayPreferences";
@@ -8,6 +8,7 @@ import { useComposeStore } from "@/stores/useComposeStore";
 import { useIsCompactDesktop } from "@/hooks/useMediaQuery";
 import { cn } from "@/lib/utils";
 import { useTranslations } from "@/lib/i18n";
+import { useChatConnected } from "@/hooks/useChat";
 
 const OPTIONAL_TAB_ORDER = ["calendar", "contacts", "tasks", "search", "compose"] as const;
 
@@ -19,6 +20,7 @@ function tabIcon(tab: string) {
     case "calendar": return <Calendar className="size-5" />;
     case "contacts": return <Users className="size-5" />;
     case "tasks": return <ListTodo className="size-5" />;
+    case "chat": return <MessageCircle className="size-5" />;
     case "search": return <Search className="size-5" />;
     case "compose": return <PenSquare className="size-5" />;
     default: return null;
@@ -30,6 +32,7 @@ const TAB_LABELS = {
   calendar: "calendar",
   contacts: "contacts",
   tasks: "tasks",
+  chat: "chat",
   search: "search",
   compose: "compose",
 } as const;
@@ -48,7 +51,8 @@ export function useBottomTabs(): string[] {
   const { data: prefs } = useDisplayPreferences();
   const enabledTabs = parseMobileNavTabs(prefs?.mobile_nav_tabs);
   const mobileCompose = prefs?.mobile_compose ?? "fab";
-  const visibleTabs: string[] = ["mail"];
+  const chat = useChatConnected();
+  const visibleTabs: string[] = chat ? ["mail", "chat"] : ["mail"];
   for (const tab of OPTIONAL_TAB_ORDER) {
     if (tab === "compose") {
       if (mobileCompose === "tab") visibleTabs.push("compose");
@@ -88,6 +92,9 @@ export function BottomTabBar() {
       case "tasks":
         setViewMode("tasks");
         break;
+      case "chat":
+        setViewMode("chat");
+        break;
       case "search":
         setViewMode("mail");
         navigateTo("list");
@@ -104,6 +111,7 @@ export function BottomTabBar() {
     if (tab === "calendar") return viewMode === "calendar";
     if (tab === "contacts") return viewMode === "contacts";
     if (tab === "tasks") return viewMode === "tasks";
+    if (tab === "chat") return viewMode === "chat";
     // search and compose are never highlighted as active destinations
     return false;
   };

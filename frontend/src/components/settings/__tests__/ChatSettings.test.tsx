@@ -1,0 +1,161 @@
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { ChatSettings } from "../ChatSettings";
+import { applyChatEvent } from "@/hooks/useChat";
+import { CHAT_ON, callsTo, json, stubChatServer } from "@/test/chatServer";
+import type { BridgeLoginStatus, BridgeStep, ChatBridge } from "@/types/chat";
+
+vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
+
+const WHATSAPP: ChatBridge = {
+  id: "whatsapp",
+  name: "WhatsApp bridge",
+  network: "whatsapp",
+  login_flows: [
+    { id: "qr", name: "QR code", description: "Scan a QR code" },
+    { id: "phone", name: "Pairing code", description: "Enter a code on your phone" },
+  ],
+  logins: [{ id: "4670000000", name: "+46 70 000 00 00", state: "CONNECTED" }],
+  active_login: null,
+};
+const SIGNAL: ChatBridge = { ...WHATSAPP, id: "signal", name: "Signal bridge", network: "signal", logins: [] };
+
+const qr = (data: string): BridgeStep => ({
+  type: "display_and_wait",
+  step_id: "fi.mau.whatsapp.qr",
+  instructions: "Scan the QR code",
+  display_and_wait: { type: "qr", data },
+});
+
+function setup() {
+  // What GET …/login answers (the polling fallback).
+  let current: BridgeLoginStatus | null = null;
+  const fetchMock = stubChatServer({
+    "GET /chat/state": () => json(200, CHAT_ON),
+    "GET /chat/bridges": () => json(200, { user_id: CHAT_ON.user_id, bridges: [WHATSAPP, SIGNAL] }),
+    "POST /chat/bridges/whatsapp/login": (body) => {
+      const flow = (body as { flow: string }).flow;
+      const step: BridgeStep =
+        flow === "qr"
+          ? qr("2@first-code")
+          : {
+              type: "user_input",
+              step_id: "fi.mau.whatsapp.phone",
+              user_input: { fields: [{ type: "phone_number", id: "phone_number", name: "Phone number", pattern: "^\\+?\\d+$" }] },
+            };
+      current = { login_id: "login-1", step };
+      return json(200, { ...step, login_id: "login-1" });
+    },
+    "GET /chat/bridges/whatsapp/login": () => json(200, current),
+    "POST /chat/bridges/whatsapp/login/login-1/input": () => {
+      const step: BridgeStep = {
+        type: "display_and_wait",
+        step_id: "fi.mau.whatsapp.code",
+        display_and_wait: { type: "code", data: "ABCD-EFGH" },
+      };
+      current = { login_id: "login-1", step };
+      return json(200, { ...step, login_id: "login-1" });
+    },
+    "DELETE /chat/bridges/whatsapp/login/login-1": () => json(200, { status: "ok" }),
+    "DELETE /chat/bridges/whatsapp/logins/4670000000": () => json(200, { status: "ok" }),
+  });
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  render(
+    <QueryClientProvider client={client}>
+      <ChatSettings />
+    </QueryClientProvider>,
+  );
+  const push = (step: BridgeStep) => {
+    current = { login_id: "login-1", step };
+    act(() => applyChatEvent(client, { type: "ChatBridgeLogin", data: { bridge: "whatsapp", login_id: "login-1", step } }));
+  };
+  return { fetchMock, push };
+}
+
+const openDialog = async () => {
+  fireEvent.click(await screen.findByRole("button", { name: "Add WhatsApp account" }));
+  return screen.findByTestId("bridge-login-dialog");
+};
+
+afterEach(() => vi.unstubAllGlobals());
+
+describe("ChatSettings networks", () => {
+  it("lists networks with their accounts and warns about WhatsApp", async () => {
+    setup();
+    const bridges = await screen.findAllByTestId("chat-bridge");
+    expect(bridges).toHaveLength(2);
+    expect(within(bridges[0]).getByText("+46 70 000 00 00")).toBeTruthy();
+    expect(within(bridges[0]).getByText("Connected")).toBeTruthy();
+    expect(within(bridges[0]).getByText(/does not officially allow third-party clients/)).toBeTruthy();
+    expect(within(bridges[1]).queryByText(/third-party/)).toBeNull();
+    expect(within(bridges[1]).getByText("No account connected")).toBeTruthy();
+  });
+
+  it("removes an account after confirming", async () => {
+    const { fetchMock } = setup();
+    vi.spyOn(window, "confirm").mockReturnValueOnce(true);
+    fireEvent.click(await screen.findByRole("button", { name: "Remove +46 70 000 00 00" }));
+    await waitFor(() => expect(callsTo(fetchMock, "DELETE", "/chat/bridges/whatsapp/logins/4670000000")).toHaveLength(1));
+  });
+
+  it("adds an account by QR code, following new codes live, to the end", async () => {
+    const { fetchMock, push } = setup();
+    const dialog = await openDialog();
+    expect(within(dialog).getByText(/does not officially allow/)).toBeTruthy();
+    fireEvent.click(within(dialog).getByRole("button", { name: /QR code/ }));
+
+    const code = await screen.findByTestId("bridge-qr");
+    expect(code.dataset.value).toBe("2@first-code");
+    expect(code.querySelector("svg")).toBeTruthy();
+    expect(JSON.parse(String(callsTo(fetchMock, "POST", "/chat/bridges/whatsapp/login")[0][1]?.body))).toEqual({ flow: "qr" });
+
+    push(qr("2@second-code"));
+    await waitFor(() => expect(screen.getByTestId("bridge-qr").dataset.value).toBe("2@second-code"));
+
+    push({ type: "complete", step_id: "fi.mau.whatsapp.complete" });
+    expect(await screen.findByText(/WhatsApp is connected/)).toBeTruthy();
+
+    // Done after the end: nothing to cancel.
+    fireEvent.click(screen.getByRole("button", { name: "Done" }));
+    await waitFor(() => expect(screen.queryByTestId("bridge-login-dialog")).toBeNull());
+    expect(callsTo(fetchMock, "DELETE", "/chat/bridges/whatsapp/login/login-1")).toHaveLength(0);
+  });
+
+  it("adds an account by pairing code, and shows a failure", async () => {
+    const { fetchMock, push } = setup();
+    const dialog = await openDialog();
+    fireEvent.click(within(dialog).getByRole("button", { name: /Pairing code/ }));
+
+    const phone = await screen.findByLabelText("Phone number");
+    fireEvent.change(phone, { target: { value: "not a number" } });
+    fireEvent.click(screen.getByRole("button", { name: "Continue" }));
+    expect(screen.getByText("Check what you entered")).toBeTruthy();
+    expect(callsTo(fetchMock, "POST", "/chat/bridges/whatsapp/login/login-1/input")).toHaveLength(0);
+
+    fireEvent.change(phone, { target: { value: "+46700000001" } });
+    fireEvent.click(screen.getByRole("button", { name: "Continue" }));
+    expect((await screen.findByTestId("bridge-code")).textContent).toBe("ABCD-EFGH");
+    expect(JSON.parse(String(callsTo(fetchMock, "POST", "/chat/bridges/whatsapp/login/login-1/input")[0][1]?.body))).toEqual({
+      phone_number: "+46700000001",
+    });
+
+    push({ type: "error", errcode: "M_TIMEOUT", error: "Pairing timed out" });
+    expect((await screen.findByRole("alert")).textContent).toBe("Sign-in failed: Pairing timed out");
+    // Try again goes back to choosing a method.
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    expect(await screen.findByText("How do you want to sign in?")).toBeTruthy();
+  });
+
+  it("says when a method is not supported and cancels the sign-in on close", async () => {
+    const { fetchMock, push } = setup();
+    const dialog = await openDialog();
+    fireEvent.click(within(dialog).getByRole("button", { name: /QR code/ }));
+    await screen.findByTestId("bridge-qr");
+    push({ type: "cookies", step_id: "cookies" });
+    expect(await screen.findByText(/not supported in Rave yet/)).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("button", { name: "Close" }));
+    await waitFor(() => expect(callsTo(fetchMock, "DELETE", "/chat/bridges/whatsapp/login/login-1")).toHaveLength(1));
+  });
+});

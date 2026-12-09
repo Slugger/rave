@@ -107,7 +107,8 @@
     "mail": "E-post",
     "search": "Søk",
     "settings": "Innstillinger",
-    "tasks": "Oppgaver"
+    "tasks": "Oppgaver",
+    "chat": "Chat"
   },
   "swipe": {
     "actions": {
@@ -892,7 +893,8 @@
       "calendar": "Kalender",
       "server": "Server",
       "admin": "Administrasjon",
-      "help": "Hjelp"
+      "help": "Hjelp",
+      "chat": "Chat"
     },
     "tabs": {
       "appearance": "Utseende",
@@ -913,7 +915,8 @@
       "status": "Status",
       "users": "Brukere",
       "tags": "Etiketter",
-      "about": "Om Rave"
+      "about": "Om Rave",
+      "chat": "Chat"
     },
     "panel": {
       "title": "Innstillinger",
@@ -1367,6 +1370,16 @@
         "label": "Eksterne bilder",
         "description": "Bilder via proxyen, bare fra kjente avsendere eller aldri",
         "keywords": "bilder, personvern, sporing, proxy, eksternt innhold, tillatte avsendere"
+      },
+      "chat": {
+        "label": "Chat",
+        "description": "Slå chat på eller av: WhatsApp, Signal og Matrix i Rave",
+        "keywords": "chat, matrix, meldinger, whatsapp, signal"
+      },
+      "chatNetworks": {
+        "label": "Chattenettverk",
+        "description": "Koble til WhatsApp, Signal og andre kontoer",
+        "keywords": "whatsapp, signal, telegram, sms, bro, konto, qr, sammenkobling"
       }
     },
     "mailbox": {
@@ -1865,6 +1878,60 @@
       "licenseDescription": "MIT-lisensen på GitHub",
       "privacy": "Personvernerklæring",
       "privacyDescription": "For Android-appen og push-reléet"
+    },
+    "chat": {
+      "title": "Chat",
+      "description": "Chattene dine fra WhatsApp, Signal og Matrix ved siden av e-posten.",
+      "turnOnLabel": "Chat er slått av",
+      "onAs": "Chat er på som {userId}",
+      "storedHere": "Meldinger fra nettverkene du kobler til, lagres på denne serveren, slik at Rave kan vise dem i nettleseren og appen. Den som drifter serveren, kan lese dem, på samme måte som e-posten din her.",
+      "turnOn": "Slå på chat",
+      "turnOff": "Slå av chat",
+      "turnedOn": "Chat er på",
+      "turnedOff": "Chat er slått av",
+      "turnOnFailed": "Kunne ikke slå på chat: {error}",
+      "turnOffFailed": "Kunne ikke slå av chat: {error}",
+      "confirmTurnOff": "Slå av chat? Rave logger ut av chat, og chattene dine vises ikke lenger her.",
+      "networksTitle": "Nettverk",
+      "networksDescription": "Koble til kontoene dine på andre chattenettverk; chattene deres vises da i Chat.",
+      "loadingNetworks": "Laster inn nettverk…",
+      "loadFailed": "Kunne ikke laste inn nettverkene",
+      "addAccount": "Legg til konto",
+      "addAccountNamed": "Legg til {network}-konto",
+      "continueLogin": "Fortsett innloggingen",
+      "bridgeError": "{network} kan ikke nås akkurat nå",
+      "whatsappWarning": "WhatsApp tillater offisielt ikke tredjepartsklienter. Utestengelser er sjeldne, men WhatsApp kan sperre en konto som bruker en.",
+      "noAccounts": "Ingen konto tilkoblet",
+      "remove": "Fjern",
+      "removeNamed": "Fjern {name}",
+      "confirmRemove": "Fjerne {name} fra {network}? Chattene oppdateres ikke lenger i Rave.",
+      "removed": "Kontoen er fjernet",
+      "removeFailed": "Kunne ikke fjerne kontoen: {error}",
+      "stateConnected": "Tilkoblet",
+      "stateConnecting": "Kobler til…",
+      "stateSignedOut": "Logget ut, legg til kontoen på nytt",
+      "stateProblem": "Tilkoblingsproblem",
+      "dialogTitle": "Legg til {network}-konto",
+      "dialogDescription": "Koble Rave til {network} på telefonen, slik du kobler til en datamaskin.",
+      "chooseMethod": "Hvordan vil du logge inn?",
+      "noMethods": "Dette nettverket tilbyr ingen innloggingsmåte som Rave kan bruke",
+      "startFailed": "Kunne ikke starte innloggingen: {error}",
+      "scanQr": "Skann koden med {network} på telefonen",
+      "enterCode": "Skriv inn koden i {network} på telefonen",
+      "matchEmoji": "Sjekk at {network} på telefonen viser de samme emojiene",
+      "waiting": "Venter på telefonen…",
+      "phoneNumber": "Telefonnummer",
+      "phoneNumberHint": "Med landskode, f.eks. +47",
+      "invalidValue": "Sjekk det du skrev",
+      "continue": "Fortsett",
+      "cookiesUnsupported": "Denne innloggingsmåten støttes ikke i Rave ennå. Bruk en annen måte.",
+      "otherMethod": "Bruk en annen måte",
+      "unknownStep": "Rave kan ikke vise dette innloggingstrinnet",
+      "success": "{network} er tilkoblet. Chattene dine dukker snart opp i Chat.",
+      "failed": "Innloggingen mislyktes: {error}",
+      "failedUnknown": "Innloggingen mislyktes",
+      "cancelled": "Innloggingen ble avbrutt",
+      "tryAgain": "Prøv igjen"
     }
   },
   "mailList": {
@@ -3318,5 +3385,29 @@
       "remove": "Fjern dem fra Rave (de blir værende på serveren)",
       "removeHint": "Ingenting slettes på serveren i noen av tilfellene."
     }
+  },
+  "chat": {
+    "title": "Chat",
+    "filters": "Filtre",
+    "people": "Personer",
+    "groups": "Grupper",
+    "filterPlaceholder": "Filtrer etter navn",
+    "noRooms": "Ingen chatter ennå",
+    "noMatches": "Ingen chatter passer",
+    "loadFailed": "Kunne ikke laste inn chatten",
+    "unreadable": "Meldingen kunne ikke dekrypteres",
+    "unsupported": "Denne typen melding vises ikke i Rave ennå",
+    "ownPreview": "Deg: {text}",
+    "senderPreview": "{name}: {text}",
+    "back": "Chatter",
+    "selectRoom": "Velg en chat",
+    "loadOlder": "Last inn eldre meldinger",
+    "loadingOlder": "Laster inn eldre meldinger…",
+    "beginning": "Starten av samtalen",
+    "composerPlaceholder": "Skriv en melding",
+    "send": "Send",
+    "sendFailed": "Kunne ikke sende: {error}",
+    "sending": "Sender…",
+    "notSent": "Ikke sendt"
   }
 }

@@ -1,0 +1,163 @@
+"use client";
+
+import { useState } from "react";
+import { MessageCircle, Plus } from "lucide-react";
+import { toast } from "sonner";
+import { Button } from "@/components/ui/button";
+import {
+  useChatBridges,
+  useChatState,
+  useConnectChat,
+  useDisconnectChat,
+  useRemoveBridgeAccount,
+} from "@/hooks/useChat";
+import { networkName } from "@/lib/chat";
+import { useTranslations } from "@/lib/i18n";
+import type { BridgeLogin, ChatBridge } from "@/types/chat";
+import { BridgeLoginDialog, WhatsAppWarning } from "./BridgeLoginDialog";
+import { SettingsLoading, SettingsPage, SettingsRow, SettingsSection } from "./SettingsUi";
+
+function useLoginStateLabel() {
+  const t = useTranslations("settings.chat");
+  return (state: string) => {
+    switch (state.toUpperCase()) {
+      case "CONNECTED":
+        return t("stateConnected");
+      case "CONNECTING":
+      case "BACKFILLING":
+        return t("stateConnecting");
+      case "BAD_CREDENTIALS":
+      case "LOGGED_OUT":
+        return t("stateSignedOut");
+      default:
+        return t("stateProblem");
+    }
+  };
+}
+
+function BridgeCard({ bridge, onAdd }: { bridge: ChatBridge; onAdd: () => void }) {
+  const t = useTranslations("settings.chat");
+  const stateLabel = useLoginStateLabel();
+  const remove = useRemoveBridgeAccount(bridge.id);
+  const name = networkName(bridge.network ?? bridge.id);
+  const logins = bridge.logins ?? [];
+
+  const removeLogin = (login: BridgeLogin) => {
+    if (!window.confirm(t("confirmRemove", { name: login.name, network: name }))) return;
+    remove.mutate(login.id, {
+      onSuccess: () => toast.success(t("removed")),
+      onError: (err) => toast.error(t("removeFailed", { error: err.message })),
+    });
+  };
+
+  return (
+    <div className="space-y-3 p-4" data-testid="chat-bridge" data-bridge={bridge.id}>
+      <div className="flex flex-wrap items-center gap-3">
+        <div className="rounded-md bg-muted p-1.5 text-muted-foreground">
+          <MessageCircle className="size-4" />
+        </div>
+        <div className="min-w-0 flex-1 text-sm font-medium">{name}</div>
+        {!bridge.error && (
+          <Button variant="outline" size="sm" onClick={onAdd} aria-label={t("addAccountNamed", { network: name })}>
+            <Plus className="size-4" />
+            {bridge.active_login ? t("continueLogin") : t("addAccount")}
+          </Button>
+        )}
+      </div>
+      {bridge.error && <p className="text-xs text-destructive">{t("bridgeError", { network: name })}</p>}
+      {(bridge.network ?? bridge.id) === "whatsapp" && <WhatsAppWarning />}
+      {logins.length > 0 ? (
+        <ul className="divide-y divide-border rounded-md border border-border">
+          {logins.map((login) => (
+            <li key={login.id} className="flex items-center gap-3 px-3 py-2" data-testid="chat-bridge-login">
+              <div className="min-w-0 flex-1">
+                <div className="truncate text-sm">{login.name}</div>
+                <div className="text-xs text-muted-foreground">{stateLabel(login.state)}</div>
+              </div>
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => removeLogin(login)}
+                disabled={remove.isPending && remove.variables === login.id}
+                aria-label={t("removeNamed", { name: login.name })}
+              >
+                {t("remove")}
+              </Button>
+            </li>
+          ))}
+        </ul>
+      ) : (
+        !bridge.error && <p className="text-xs text-muted-foreground">{t("noAccounts")}</p>
+      )}
+    </div>
+  );
+}
+
+function Networks() {
+  const t = useTranslations("settings.chat");
+  const bridges = useChatBridges();
+  const [adding, setAdding] = useState<string | null>(null);
+  const addingBridge = bridges.data?.bridges.find((b) => b.id === adding) ?? null;
+
+  return (
+    <SettingsSection id="setting-chat-networks" title={t("networksTitle")} description={t("networksDescription")}>
+      {bridges.isLoading && (
+        <div className="p-4">
+          <SettingsLoading label={t("loadingNetworks")} />
+        </div>
+      )}
+      {bridges.isError && <p className="p-4 text-sm text-destructive">{t("loadFailed")}</p>}
+      {bridges.data?.bridges.map((b) => <BridgeCard key={b.id} bridge={b} onAdd={() => setAdding(b.id)} />)}
+      {addingBridge && <BridgeLoginDialog bridge={addingBridge} onClose={() => setAdding(null)} />}
+    </SettingsSection>
+  );
+}
+
+/**
+ * Settings → Chat: turn chat on (Rave keeps the chats on this server) or off,
+ * and connect accounts on other networks (WhatsApp, Signal, ...) through the
+ * server's bridges.
+ */
+export function ChatSettings() {
+  const t = useTranslations("settings.chat");
+  const { data: state } = useChatState();
+  const connect = useConnectChat();
+  const disconnect = useDisconnectChat();
+
+  if (!state?.mode) return null;
+
+  const turnOn = () =>
+    connect.mutate(undefined, {
+      onSuccess: () => toast.success(t("turnedOn")),
+      onError: (err) => toast.error(t("turnOnFailed", { error: err.message })),
+    });
+  const turnOff = () => {
+    if (!window.confirm(t("confirmTurnOff"))) return;
+    disconnect.mutate(undefined, {
+      onSuccess: () => toast.success(t("turnedOff")),
+      onError: (err) => toast.error(t("turnOffFailed", { error: err.message })),
+    });
+  };
+
+  return (
+    <SettingsPage title={t("title")} description={t("description")}>
+      <SettingsSection id="setting-chat">
+        <SettingsRow
+          label={state.connected ? t("onAs", { userId: state.user_id ?? "" }) : t("turnOnLabel")}
+          description={t("storedHere")}
+        >
+          {state.connected ? (
+            <Button variant="outline" size="sm" onClick={turnOff} disabled={disconnect.isPending}>
+              {t("turnOff")}
+            </Button>
+          ) : (
+            <Button size="sm" onClick={turnOn} disabled={connect.isPending}>
+              {t("turnOn")}
+            </Button>
+          )}
+        </SettingsRow>
+      </SettingsSection>
+      {state.connected && state.bridges_available && <Networks />}
+    </SettingsPage>
+  );
+}

@@ -3,8 +3,10 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { useAuthStore } from "@/stores/useAuthStore";
+import type { ChatWsEvent } from "@/types/chat";
 import { isOwnFlagEcho } from "@/lib/ownFlagChanges";
 import { RESUME_EVENT } from "@/lib/mailResume";
+import { applyChatEvent, isChatEvent } from "@/hooks/useChat";
 import { INITIAL_LIVE_PROBE, LIVE_OPEN_TIMEOUT_MS, nextLiveProbe, type LiveEvent } from "@/lib/liveUpdates";
 
 export type WsStatus = "connected" | "connecting" | "disconnected";
@@ -26,7 +28,7 @@ export interface MailEvent {
 
 interface WebSocketMessage {
   accountId: string;
-  event: MailEvent;
+  event: MailEvent | ChatWsEvent;
 }
 
 /** Hidden for at least this long, the page may have missed pushed events. */
@@ -117,6 +119,8 @@ export function useWebSocket(onEvent?: (event: MailEvent) => void) {
       queryClient.invalidateQueries({ queryKey: ["messages"] });
       queryClient.invalidateQueries({ queryKey: ["folders"] });
       queryClient.invalidateQueries({ queryKey: ["outbox"] });
+      queryClient.invalidateQueries({ queryKey: ["chat", "rooms"] });
+      queryClient.invalidateQueries({ queryKey: ["chat", "timeline"] });
     };
 
     const connect = () => {
@@ -159,6 +163,12 @@ export function useWebSocket(onEvent?: (event: MailEvent) => void) {
 
           const activeAccountId = useAuthStore.getState().activeAccountId;
           if (accountId !== activeAccountId) {
+            return;
+          }
+
+          // Chat (rooms, messages, bridge logins) only updates the chat caches.
+          if (isChatEvent(mailEvent)) {
+            applyChatEvent(queryClient, mailEvent);
             return;
           }
 

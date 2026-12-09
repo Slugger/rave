@@ -17,6 +17,7 @@ function currentView(s: UiState): UrlView {
     settingsTab: s.settingsTab,
     taskListId: s.taskListId,
     taskId: s.taskId,
+    chatRoomId: s.chatRoomId,
   };
 }
 
@@ -42,6 +43,10 @@ function applyView(v: UrlView) {
   }
   if (v.viewMode === "tasks") {
     if (v.taskListId !== s.taskListId || v.taskId !== s.taskId) s.setTaskSelection(v.taskListId, v.taskId);
+    return;
+  }
+  if (v.viewMode === "chat") {
+    if (v.chatRoomId !== s.chatRoomId) s.setChatRoom(v.chatRoomId);
     return;
   }
   if (v.viewMode !== "mail") return;
@@ -113,6 +118,7 @@ export function useUrlSync() {
         before.settingsTab === after.settingsTab &&
         before.taskListId === after.taskListId &&
         before.taskId === after.taskId &&
+        before.chatRoomId === after.chatRoomId &&
         before.query !== null &&
         after.query !== null;
       if (onlySearch) {

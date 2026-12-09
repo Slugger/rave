@@ -107,7 +107,8 @@
     "mail": "Mail",
     "search": "Search",
     "settings": "Settings",
-    "tasks": "Tasks"
+    "tasks": "Tasks",
+    "chat": "Chat"
   },
   "swipe": {
     "actions": {
@@ -892,7 +893,8 @@
       "calendar": "Calendar",
       "server": "Server",
       "admin": "Administration",
-      "help": "Help"
+      "help": "Help",
+      "chat": "Chat"
     },
     "tabs": {
       "appearance": "Appearance",
@@ -913,7 +915,8 @@
       "status": "Status",
       "users": "Users",
       "tags": "Tags",
-      "about": "About Rave"
+      "about": "About Rave",
+      "chat": "Chat"
     },
     "panel": {
       "title": "Settings",
@@ -1367,6 +1370,16 @@
         "label": "Remote images",
         "description": "Load images through the proxy, only from known senders, or never",
         "keywords": "images, pictures, privacy, tracking, proxy, remote content, allow list, senders"
+      },
+      "chat": {
+        "label": "Chat",
+        "description": "Turn chat on or off: WhatsApp, Signal and Matrix in Rave",
+        "keywords": "chat, matrix, messages, messaging, whatsapp, signal"
+      },
+      "chatNetworks": {
+        "label": "Chat networks",
+        "description": "Connect WhatsApp, Signal and other accounts",
+        "keywords": "whatsapp, signal, telegram, sms, bridge, account, qr, pairing"
       }
     },
     "mailbox": {
@@ -1865,6 +1878,60 @@
       "licenseDescription": "The MIT license on GitHub",
       "privacy": "Privacy policy",
       "privacyDescription": "For the Android app and the push relay"
+    },
+    "chat": {
+      "title": "Chat",
+      "description": "Your chats from WhatsApp, Signal and Matrix next to your mail.",
+      "turnOnLabel": "Chat is off",
+      "onAs": "Chat is on as {userId}",
+      "storedHere": "Messages from the networks you connect are stored on this server, so Rave can show them in the browser and the app. Whoever runs this server can read them, the same way they can read your mail here.",
+      "turnOn": "Turn on chat",
+      "turnOff": "Turn off chat",
+      "turnedOn": "Chat is on",
+      "turnedOff": "Chat is off",
+      "turnOnFailed": "Could not turn on chat: {error}",
+      "turnOffFailed": "Could not turn off chat: {error}",
+      "confirmTurnOff": "Turn off chat? Rave signs out of chat; your chats no longer show here.",
+      "networksTitle": "Networks",
+      "networksDescription": "Connect your accounts on other chat networks; their chats then show up in Chat.",
+      "loadingNetworks": "Loading networks…",
+      "loadFailed": "Could not load the networks",
+      "addAccount": "Add account",
+      "addAccountNamed": "Add {network} account",
+      "continueLogin": "Continue sign-in",
+      "bridgeError": "{network} cannot be reached right now",
+      "whatsappWarning": "WhatsApp does not officially allow third-party clients. Bans are rare, but WhatsApp could block an account that uses one.",
+      "noAccounts": "No account connected",
+      "remove": "Remove",
+      "removeNamed": "Remove {name}",
+      "confirmRemove": "Remove {name} from {network}? Its chats stop updating in Rave.",
+      "removed": "Account removed",
+      "removeFailed": "Could not remove the account: {error}",
+      "stateConnected": "Connected",
+      "stateConnecting": "Connecting…",
+      "stateSignedOut": "Signed out, add the account again",
+      "stateProblem": "Connection problem",
+      "dialogTitle": "Add {network} account",
+      "dialogDescription": "Link Rave to {network} on your phone, as you would link a computer.",
+      "chooseMethod": "How do you want to sign in?",
+      "noMethods": "This network offers no sign-in method Rave can use",
+      "startFailed": "Could not start the sign-in: {error}",
+      "scanQr": "Scan this code with {network} on your phone",
+      "enterCode": "Enter this code in {network} on your phone",
+      "matchEmoji": "Check that {network} on your phone shows the same emoji",
+      "waiting": "Waiting for your phone…",
+      "phoneNumber": "Phone number",
+      "phoneNumberHint": "With the country code, e.g. +46",
+      "invalidValue": "Check what you entered",
+      "continue": "Continue",
+      "cookiesUnsupported": "This sign-in method is not supported in Rave yet. Use another method.",
+      "otherMethod": "Use another method",
+      "unknownStep": "Rave cannot show this sign-in step",
+      "success": "{network} is connected. Your chats appear in Chat shortly.",
+      "failed": "Sign-in failed: {error}",
+      "failedUnknown": "Sign-in failed",
+      "cancelled": "The sign-in was cancelled",
+      "tryAgain": "Try again"
     }
   },
   "mailList": {
@@ -3318,5 +3385,29 @@
       "remove": "Remove them from Rave (they stay on the server)",
       "removeHint": "Nothing is deleted on the server either way."
     }
+  },
+  "chat": {
+    "title": "Chat",
+    "filters": "Filters",
+    "people": "People",
+    "groups": "Groups",
+    "filterPlaceholder": "Filter by name",
+    "noRooms": "No chats yet",
+    "noMatches": "No chats match",
+    "loadFailed": "Could not load the chat",
+    "unreadable": "This message could not be decrypted",
+    "unsupported": "This kind of message is not shown in Rave yet",
+    "ownPreview": "You: {text}",
+    "senderPreview": "{name}: {text}",
+    "back": "Chats",
+    "selectRoom": "Choose a chat",
+    "loadOlder": "Load older messages",
+    "loadingOlder": "Loading older messages…",
+    "beginning": "Start of the conversation",
+    "composerPlaceholder": "Write a message",
+    "send": "Send",
+    "sendFailed": "Could not send: {error}",
+    "sending": "Sending…",
+    "notSent": "Not sent"
   }
 }

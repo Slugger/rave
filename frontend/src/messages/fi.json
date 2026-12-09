@@ -107,7 +107,8 @@
     "mail": "Sähköposti",
     "search": "Haku",
     "settings": "Asetukset",
-    "tasks": "Tehtävät"
+    "tasks": "Tehtävät",
+    "chat": "Chat"
   },
   "swipe": {
     "actions": {
@@ -892,7 +893,8 @@
       "calendar": "Kalenteri",
       "server": "Palvelin",
       "admin": "Ylläpito",
-      "help": "Ohje"
+      "help": "Ohje",
+      "chat": "Chat"
     },
     "tabs": {
       "appearance": "Ulkoasu",
@@ -913,7 +915,8 @@
       "status": "Tila",
       "users": "Käyttäjät",
       "tags": "Tunnisteet",
-      "about": "Tietoja Ravesta"
+      "about": "Tietoja Ravesta",
+      "chat": "Chat"
     },
     "panel": {
       "title": "Asetukset",
@@ -1367,6 +1370,16 @@
         "label": "Etäkuvat",
         "description": "Kuvat välityspalvelimen kautta, vain tutuilta lähettäjiltä tai ei koskaan",
         "keywords": "kuvat, yksityisyys, seuranta, välityspalvelin, ulkoinen sisältö, sallitut lähettäjät"
+      },
+      "chat": {
+        "label": "Chat",
+        "description": "Ota chat käyttöön tai pois: WhatsApp, Signal ja Matrix Ravessa",
+        "keywords": "chat, keskustelu, matrix, viestit, whatsapp, signal"
+      },
+      "chatNetworks": {
+        "label": "Chat-verkostot",
+        "description": "Yhdistä WhatsApp-, Signal- ja muita tilejä",
+        "keywords": "whatsapp, signal, telegram, sms, silta, tili, qr, pariliitos"
       }
     },
     "mailbox": {
@@ -1865,6 +1878,60 @@
       "licenseDescription": "MIT-lisenssi GitHubissa",
       "privacy": "Tietosuojakäytäntö",
       "privacyDescription": "Android-sovellukselle ja push-välitykselle"
+    },
+    "chat": {
+      "title": "Chat",
+      "description": "WhatsApp-, Signal- ja Matrix-keskustelusi sähköpostisi rinnalla.",
+      "turnOnLabel": "Chat ei ole käytössä",
+      "onAs": "Chat on käytössä tunnuksella {userId}",
+      "storedHere": "Yhdistämiesi verkkojen viestit tallennetaan tälle palvelimelle, jotta Rave voi näyttää ne selaimessa ja sovelluksessa. Palvelimen ylläpitäjä voi lukea ne, samoin kuin sähköpostisi täällä.",
+      "turnOn": "Ota chat käyttöön",
+      "turnOff": "Poista chat käytöstä",
+      "turnedOn": "Chat on käytössä",
+      "turnedOff": "Chat ei ole käytössä",
+      "turnOnFailed": "Chatin käyttöönotto epäonnistui: {error}",
+      "turnOffFailed": "Chatin poistaminen käytöstä epäonnistui: {error}",
+      "confirmTurnOff": "Poistetaanko chat käytöstä? Rave kirjautuu ulos, eikä keskustelujasi enää näytetä täällä.",
+      "networksTitle": "Verkot",
+      "networksDescription": "Yhdistä tilisi muissa chat-verkoissa; niiden keskustelut näkyvät sitten Chatissa.",
+      "loadingNetworks": "Ladataan verkkoja…",
+      "loadFailed": "Verkkoja ei voitu ladata",
+      "addAccount": "Lisää tili",
+      "addAccountNamed": "Lisää {network}-tili",
+      "continueLogin": "Jatka kirjautumista",
+      "bridgeError": "{network} ei ole juuri nyt tavoitettavissa",
+      "whatsappWarning": "WhatsApp ei virallisesti salli kolmannen osapuolen sovelluksia. Estot ovat harvinaisia, mutta WhatsApp voi estää tilin, joka käyttää sellaista.",
+      "noAccounts": "Ei yhdistettyä tiliä",
+      "remove": "Poista",
+      "removeNamed": "Poista {name}",
+      "confirmRemove": "Poistetaanko {name} verkosta {network}? Sen keskustelut eivät enää päivity Ravessa.",
+      "removed": "Tili poistettu",
+      "removeFailed": "Tilin poistaminen epäonnistui: {error}",
+      "stateConnected": "Yhdistetty",
+      "stateConnecting": "Yhdistetään…",
+      "stateSignedOut": "Kirjautunut ulos, lisää tili uudelleen",
+      "stateProblem": "Yhteysongelma",
+      "dialogTitle": "Lisää {network}-tili",
+      "dialogDescription": "Linkitä Rave puhelimesi {network}-sovellukseen, kuten linkittäisit tietokoneen.",
+      "chooseMethod": "Miten haluat kirjautua?",
+      "noMethods": "Tämä verkko ei tarjoa kirjautumistapaa, jota Rave voi käyttää",
+      "startFailed": "Kirjautumista ei voitu aloittaa: {error}",
+      "scanQr": "Skannaa koodi puhelimesi {network}-sovelluksella",
+      "enterCode": "Syötä koodi puhelimesi {network}-sovellukseen",
+      "matchEmoji": "Tarkista, että puhelimesi {network} näyttää samat emojit",
+      "waiting": "Odotetaan puhelinta…",
+      "phoneNumber": "Puhelinnumero",
+      "phoneNumberHint": "Maatunnuksen kanssa, esim. +358",
+      "invalidValue": "Tarkista syöttämäsi tieto",
+      "continue": "Jatka",
+      "cookiesUnsupported": "Rave ei vielä tue tätä kirjautumistapaa. Käytä toista tapaa.",
+      "otherMethod": "Käytä toista tapaa",
+      "unknownStep": "Rave ei voi näyttää tätä kirjautumisvaihetta",
+      "success": "{network} on yhdistetty. Keskustelusi näkyvät pian Chatissa.",
+      "failed": "Kirjautuminen epäonnistui: {error}",
+      "failedUnknown": "Kirjautuminen epäonnistui",
+      "cancelled": "Kirjautuminen peruttiin",
+      "tryAgain": "Yritä uudelleen"
     }
   },
   "mailList": {
@@ -3318,5 +3385,29 @@
       "remove": "Poista ne Ravesta (ne säilyvät palvelimella)",
       "removeHint": "Palvelimelta ei poisteta mitään kummassakaan tapauksessa."
     }
+  },
+  "chat": {
+    "title": "Chat",
+    "filters": "Suodattimet",
+    "people": "Henkilöt",
+    "groups": "Ryhmät",
+    "filterPlaceholder": "Suodata nimellä",
+    "noRooms": "Ei vielä keskusteluja",
+    "noMatches": "Ei osumia",
+    "loadFailed": "Keskustelua ei voitu ladata",
+    "unreadable": "Viestin salausta ei voitu purkaa",
+    "unsupported": "Tämän tyyppisiä viestejä ei vielä näytetä Ravessa",
+    "ownPreview": "Sinä: {text}",
+    "senderPreview": "{name}: {text}",
+    "back": "Keskustelut",
+    "selectRoom": "Valitse keskustelu",
+    "loadOlder": "Lataa vanhempia viestejä",
+    "loadingOlder": "Ladataan vanhempia viestejä…",
+    "beginning": "Keskustelun alku",
+    "composerPlaceholder": "Kirjoita viesti",
+    "send": "Lähetä",
+    "sendFailed": "Lähetys epäonnistui: {error}",
+    "sending": "Lähetetään…",
+    "notSent": "Ei lähetetty"
   }
 }

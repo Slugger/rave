@@ -107,7 +107,8 @@
     "mail": "Messagerie",
     "search": "Rechercher",
     "settings": "Paramètres",
-    "tasks": "Tâches"
+    "tasks": "Tâches",
+    "chat": "Chat"
   },
   "swipe": {
     "actions": {
@@ -892,7 +893,8 @@
       "calendar": "Agenda",
       "server": "Serveur",
       "admin": "Administration",
-      "help": "Aide"
+      "help": "Aide",
+      "chat": "Chat"
     },
     "tabs": {
       "appearance": "Apparence",
@@ -913,7 +915,8 @@
       "status": "État",
       "users": "Utilisateurs",
       "tags": "Étiquettes",
-      "about": "À propos de Rave"
+      "about": "À propos de Rave",
+      "chat": "Chat"
     },
     "panel": {
       "title": "Paramètres",
@@ -1367,6 +1370,16 @@
         "label": "Images distantes",
         "description": "Images via le proxy, seulement des expéditeurs connus, ou jamais",
         "keywords": "images, confidentialité, pistage, proxy, contenu distant, expéditeurs autorisés"
+      },
+      "chat": {
+        "label": "Chat",
+        "description": "Activer ou désactiver le chat : WhatsApp, Signal et Matrix dans Rave",
+        "keywords": "chat, matrix, messages, messagerie, whatsapp, signal"
+      },
+      "chatNetworks": {
+        "label": "Réseaux de chat",
+        "description": "Connecter WhatsApp, Signal et d'autres comptes",
+        "keywords": "whatsapp, signal, telegram, sms, passerelle, compte, qr, association"
       }
     },
     "mailbox": {
@@ -1865,6 +1878,60 @@
       "licenseDescription": "La licence MIT sur GitHub",
       "privacy": "Politique de confidentialité",
       "privacyDescription": "Pour l’application Android et le relais push"
+    },
+    "chat": {
+      "title": "Chat",
+      "description": "Vos conversations WhatsApp, Signal et Matrix à côté de vos e-mails.",
+      "turnOnLabel": "Le chat est désactivé",
+      "onAs": "Le chat est activé en tant que {userId}",
+      "storedHere": "Les messages des réseaux que vous connectez sont stockés sur ce serveur, pour que Rave puisse les afficher dans le navigateur et l'application. La personne qui gère ce serveur peut les lire, comme vos e-mails ici.",
+      "turnOn": "Activer le chat",
+      "turnOff": "Désactiver le chat",
+      "turnedOn": "Le chat est activé",
+      "turnedOff": "Le chat est désactivé",
+      "turnOnFailed": "Impossible d'activer le chat : {error}",
+      "turnOffFailed": "Impossible de désactiver le chat : {error}",
+      "confirmTurnOff": "Désactiver le chat ? Rave se déconnecte du chat ; vos conversations n'apparaîtront plus ici.",
+      "networksTitle": "Réseaux",
+      "networksDescription": "Connectez vos comptes d'autres réseaux de chat ; leurs conversations apparaissent alors dans Chat.",
+      "loadingNetworks": "Chargement des réseaux…",
+      "loadFailed": "Impossible de charger les réseaux",
+      "addAccount": "Ajouter un compte",
+      "addAccountNamed": "Ajouter un compte {network}",
+      "continueLogin": "Reprendre la connexion",
+      "bridgeError": "{network} est injoignable pour le moment",
+      "whatsappWarning": "WhatsApp n'autorise pas officiellement les clients tiers. Les bannissements sont rares, mais WhatsApp pourrait bloquer un compte qui en utilise un.",
+      "noAccounts": "Aucun compte connecté",
+      "remove": "Retirer",
+      "removeNamed": "Retirer {name}",
+      "confirmRemove": "Retirer {name} de {network} ? Ses conversations ne seront plus mises à jour dans Rave.",
+      "removed": "Compte retiré",
+      "removeFailed": "Impossible de retirer le compte : {error}",
+      "stateConnected": "Connecté",
+      "stateConnecting": "Connexion…",
+      "stateSignedOut": "Déconnecté, ajoutez le compte à nouveau",
+      "stateProblem": "Problème de connexion",
+      "dialogTitle": "Ajouter un compte {network}",
+      "dialogDescription": "Associez Rave à {network} sur votre téléphone, comme vous associeriez un ordinateur.",
+      "chooseMethod": "Comment voulez-vous vous connecter ?",
+      "noMethods": "Ce réseau ne propose aucune méthode de connexion utilisable par Rave",
+      "startFailed": "Impossible de lancer la connexion : {error}",
+      "scanQr": "Scannez ce code avec {network} sur votre téléphone",
+      "enterCode": "Saisissez ce code dans {network} sur votre téléphone",
+      "matchEmoji": "Vérifiez que {network} sur votre téléphone affiche les mêmes emoji",
+      "waiting": "En attente de votre téléphone…",
+      "phoneNumber": "Numéro de téléphone",
+      "phoneNumberHint": "Avec l'indicatif du pays, par ex. +33",
+      "invalidValue": "Vérifiez votre saisie",
+      "continue": "Continuer",
+      "cookiesUnsupported": "Cette méthode de connexion n'est pas encore prise en charge par Rave. Utilisez-en une autre.",
+      "otherMethod": "Utiliser une autre méthode",
+      "unknownStep": "Rave ne peut pas afficher cette étape de connexion",
+      "success": "{network} est connecté. Vos conversations apparaîtront bientôt dans Chat.",
+      "failed": "Échec de la connexion : {error}",
+      "failedUnknown": "Échec de la connexion",
+      "cancelled": "La connexion a été annulée",
+      "tryAgain": "Réessayer"
     }
   },
   "mailList": {
@@ -3318,5 +3385,29 @@
       "remove": "Les retirer de Rave (elles restent sur le serveur)",
       "removeHint": "Dans les deux cas, rien n'est supprimé sur le serveur."
     }
+  },
+  "chat": {
+    "title": "Chat",
+    "filters": "Filtres",
+    "people": "Personnes",
+    "groups": "Groupes",
+    "filterPlaceholder": "Filtrer par nom",
+    "noRooms": "Aucune conversation pour l'instant",
+    "noMatches": "Aucune conversation ne correspond",
+    "loadFailed": "Impossible de charger la conversation",
+    "unreadable": "Ce message n'a pas pu être déchiffré",
+    "unsupported": "Ce type de message n'est pas encore affiché dans Rave",
+    "ownPreview": "Vous : {text}",
+    "senderPreview": "{name}: {text}",
+    "back": "Conversations",
+    "selectRoom": "Choisissez une conversation",
+    "loadOlder": "Charger les messages précédents",
+    "loadingOlder": "Chargement des messages précédents…",
+    "beginning": "Début de la conversation",
+    "composerPlaceholder": "Écrire un message",
+    "send": "Envoyer",
+    "sendFailed": "Envoi impossible : {error}",
+    "sending": "Envoi…",
+    "notSent": "Non envoyé"
   }
 }
