@@ -2,6 +2,8 @@ pub mod admin;
 pub mod app_tokens;
 pub mod attachments;
 pub mod badge;
+#[cfg(feature = "matrix")]
+pub mod chat;
 pub mod auth;
 pub mod avatars;
 pub mod mfa;
@@ -1081,6 +1083,22 @@ pub fn create_router(svc: AppServices) -> Router {
 
     #[cfg(feature = "stickers")]
     let api_router = api_router.merge(sticker_routes);
+
+    // Matrix chat (spike): session and CSRF as the other data routes.
+    #[cfg(feature = "matrix")]
+    let api_router = api_router.merge(
+        Router::new()
+            .route("/chat/connect/password", post(chat::connect_password))
+            .route("/chat/connect", delete(chat::disconnect))
+            .route("/chat/crypto/recover", post(chat::recover))
+            .route("/chat/crypto/state", get(chat::crypto_state))
+            .route("/chat/rooms", get(chat::rooms))
+            .route("/chat/rooms/{id}/timeline", get(chat::timeline))
+            .route("/chat/rooms/{id}/messages", post(chat::send))
+            .route("/chat/debug", get(chat::debug))
+            .layer(middleware::from_fn(auth_guard))
+            .layer(middleware::from_fn(csrf_protection)),
+    );
 
     let index_path = Path::new(&config.static_dir).join("index.html");
     let static_service = ServeDir::new(&config.static_dir).fallback(ServeFile::new(index_path));

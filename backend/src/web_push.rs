@@ -681,6 +681,38 @@ impl WebPush {
         self.deliver(user_hash, &subs, &payload).await
     }
 
+    /// A chat message the user's push rules say to notify about (feature
+    /// `matrix`): "<sender> in <room>", the text when it was decrypted, one
+    /// notification per room, kind `chat`.
+    #[cfg(feature = "matrix")]
+    pub async fn push_chat(&self, user_hash: &str, room_id: &str, room: &str, sender: &str, body: Option<&str>) -> Result<(), String> {
+        let subs = self.store.list(user_hash).await;
+        if subs.is_empty() {
+            tracing::debug!("Chat push: no devices");
+            return Ok(());
+        }
+        let (enabled, sound) = self.enabled_and_sound(user_hash).await;
+        if !enabled {
+            return Ok(());
+        }
+        let title = if sender == room { sender.to_string() } else { format!("{sender} in {room}") };
+        let body: String = body.unwrap_or("New message").chars().take(200).collect();
+        let payload = Payload {
+            title,
+            body,
+            tag: format!("rav-chat-{room_id}"),
+            hash: format!("#/chat/{}", urlencoding_component(room_id)),
+            icon: None,
+            badge: None,
+            kind: Some("chat".to_string()),
+            start: None,
+            location: None,
+            unread: self.unread(user_hash).await,
+            silent: !sound,
+        };
+        self.deliver(user_hash, &subs, &payload).await
+    }
+
     /// A test notification to all of the user's devices (Settings → Notifications),
     /// stamped with the send time so delivery delay can be measured.
     pub async fn push_test(&self, user_hash: &str) -> Result<usize, String> {

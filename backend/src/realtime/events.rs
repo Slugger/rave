@@ -50,6 +50,17 @@ pub enum MailEvent {
         state: String,
         fail_reason: Option<String>,
     },
+    /// A new Matrix message in one of the user's rooms (feature `matrix`).
+    #[cfg(feature = "matrix")]
+    ChatMessage {
+        room: String,
+        room_name: Option<String>,
+        sender: String,
+        body: String,
+        event_id: String,
+        /// The homeserver's timestamp, ms.
+        ts: u64,
+    },
 }
 
 /// Fan-out event bus: per-user broadcast channels.

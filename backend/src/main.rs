@@ -39,6 +39,8 @@ mod snippet;
 mod unsubscribe;
 mod users;
 mod mcp;
+#[cfg(feature = "matrix")]
+mod matrix;
 mod shutdown;
 mod snooze;
 mod tasks;
@@ -351,6 +353,12 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         event_bus.clone(),
         db_pool_manager.clone(),
     ));
+
+    // Matrix chat (feature `matrix`): clients of users who connected an account.
+    #[cfg(feature = "matrix")]
+    if let Err(e) = matrix::init(&config.data_dir, event_bus.clone()).await {
+        tracing::warn!(error = %e, "Matrix chat disabled");
+    }
 
     // Keep watching mail for push notifications and the vacation responder,
     // and sending scheduled mail, while no Rav window is open.
