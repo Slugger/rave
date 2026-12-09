@@ -23,6 +23,14 @@ version may change configuration or behaviour. Details of each change are in
   and `mail-proxy` stop it. Settings → Status shows that login the copy, once it was on: on or off,
   the last one, a failure since, out of date after three hours (`DATA_DIR/mail-backup.json`;
   `mail_backup` in `GET /api/status`).
+- **Synology DSM** ([docs](docs/synology.md)): [deploy/synology/compose.yaml](deploy/synology/compose.yaml)
+  for a Container Manager project (DSM 7.2 and later, Intel/AMD and the ARM models Container
+  Manager runs on): the all-in-one image with its data in `docker/rave/data`, port 3011, a 768 MB
+  memory limit, `MAIL_UID`/`MAIL_GID` 1026:100, and Tika as an optional service, off by default.
+  The docs cover the project wizard and `docker compose` over SSH, the setup code in the
+  container's log, HTTPS with DSM's reverse proxy and Let's Encrypt (WebSocket headers, the port
+  on 127.0.0.1, `TRUSTED_PROXIES` at the project network's fixed gateway), updates, Hyper Backup
+  and removal.
 
 ### Fixed
 

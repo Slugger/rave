@@ -1,7 +1,7 @@
 # Reaching Rave from outside your home
 
 The home-server apps ([CasaOS and ZimaOS](casaos.md), [umbrelOS](umbrel.md), [Unraid](unraid.md),
-[TrueNAS SCALE](truenas.md)) answer over plain http on your LAN, for example
+[TrueNAS SCALE](truenas.md), [Synology DSM](synology.md)) answer over plain http on your LAN, for example
 `http://192.168.1.10:3011`. That is enough at home in a browser. To read mail on your phone away
 from home, and to get everything Rave offers, Rave needs an https address you can reach from
 anywhere. This page compares the ways to get one.
@@ -57,7 +57,7 @@ tailnet can open it.
 
 1. Install Tailscale on the machine that runs Rave and sign in. On a NAS, the platform's
    Tailscale app works as well (umbrelOS, CasaOS and ZimaOS have one in their app stores, Unraid
-   has a plugin, TrueNAS an app); run the commands below in its terminal or console.
+   has a plugin, TrueNAS an app, Synology a package); run the commands below in its terminal or console.
 2. In the Tailscale admin console, under DNS, turn on MagicDNS and *HTTPS Certificates*. The
    machine's name becomes public in the certificate transparency logs, so give it a plain name
    such as `rave`.
@@ -67,7 +67,7 @@ tailnet can open it.
    tailscale serve --bg 3011
    ```
 
-   (`3011` for CasaOS, Unraid and TrueNAS, `3311` for umbrelOS, `3001` for the
+   (`3011` for CasaOS, Unraid, TrueNAS and Synology, `3311` for umbrelOS, `3001` for the
    [stack](../deploy/stack/README.md) and the Proxmox/LXC install). If Tailscale cannot reach
    Rave on `localhost` (it runs in a container of its own without host networking), give the full
    address instead: `tailscale serve --bg http://192.168.1.10:3011`. `tailscale serve status`
@@ -198,7 +198,7 @@ Push still needs https once, to install the app and turn notifications on.
 - **IMAP apps** (Thunderbird, Apple Mail, a phone's mail app) need IMAPS on port 993, and only if
   you published it ([stack](../deploy/stack/README.md#native-mail-apps-imaps),
   [Unraid](unraid.md#other-mail-apps-imaps), [TrueNAS](truenas.md#other-mail-apps-imaps),
-  [the image](../deploy/aio/README.md)). Over Tailscale or a VPN, use the host's address
+  [Synology](synology.md#other-mail-apps-imaps), [the image](../deploy/aio/README.md)). Over Tailscale or a VPN, use the host's address
   (`100.x.y.z`, or its name) with port 993; `tailscale serve` handles only the web address.
   Expect a certificate warning with the self-signed certificate Rave makes, unless you put your
   own in place. Sending goes through each account's own SMTP server, as in Rave.

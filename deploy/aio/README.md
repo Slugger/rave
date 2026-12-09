@@ -2,7 +2,7 @@
 
 `ghcr.io/henrikekblad/rave-aio` is Rave and its mailbox store (Dovecot 2.4) in one container,
 for platforms where an app is one image with a form of settings: [Unraid](../../docs/unraid.md),
-[TrueNAS SCALE](../../docs/truenas.md), or a plain `docker run`. It has the same pieces and
+[TrueNAS SCALE](../../docs/truenas.md), [Synology DSM](../../docs/synology.md), or a plain `docker run`. It has the same pieces and
 configuration as the [Docker stack](../stack/README.md) apart from Tika, which runs beside it.
 
 - **One data folder**, mapped to `/data`.
@@ -57,7 +57,7 @@ Rave reads every variable in [docs/configuration.md](../../docs/configuration.md
 |---|---|---|
 | `RAVE_BUILTIN_IMAP` | `auto` | The built-in Dovecot. `auto`: on unless `IMAP_HOST` is set. `on`: always (`IMAP_HOST` must then be empty). `off`: Rave alone in front of your own IMAP server (`IMAP_HOST` required). A contradiction stops the container at start with a message in the log |
 | `TIKA_URL` | none | `http://<tika>:9998` of an `apache/tika` container |
-| `MAIL_UID`, `MAIL_GID` | `1000` | Owner of the files in `/data/mail` (Unraid's template uses 99:100, TrueNAS 568:568). A new mail folder is handed to them; an existing one keeps its owner |
+| `MAIL_UID`, `MAIL_GID` | `1000` | Owner of the files in `/data/mail` (Unraid's template uses 99:100, TrueNAS 568:568, Synology 1026:100). A new mail folder is handed to them; an existing one keeps its owner |
 | `RAVE_IMAPS_NAME` | `rave` | Host name in the self-signed IMAPS certificate made on the first start |
 | `ENVIRONMENT` | `production` | |
 | `COOKIE_SECURE` | `auto` | Plain http on the LAN works; https makes the cookies `Secure` |

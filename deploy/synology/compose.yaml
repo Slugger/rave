@@ -1,0 +1,109 @@
+# Rave for Synology DSM 7.2 and later: a Container Manager project.
+# See docs/synology.md.
+#
+#   rave   the all-in-one image: Rave and its mailbox store (Dovecot)
+#   tika   optional, off by default: reads PDF and Office attachments for
+#          search (about 1.5 GB more memory; see below)
+#
+# Before you create the project: make the folders /docker/rave and
+# /docker/rave/data in File Station (Container Manager does not create a
+# missing folder for a volume), and change /volume1 below if the docker
+# shared folder is on another volume. Every setting is an environment
+# variable here; an empty value means the default. To change one later:
+# Project -> rave -> YAML Configurations -> Edit, then rebuild the project
+# (the container is recreated, the data folder stays).
+
+services:
+  rave:
+    image: ghcr.io/henrikekblad/rave-aio:latest
+    container_name: rave
+    restart: unless-stopped
+    # rave-aio stops Rave, then Dovecot.
+    stop_grace_period: 20s
+    # Rave and Dovecot together. 768 MB leaves room for the first import of
+    # a large mailbox; one or two people with ordinary mailboxes get by
+    # with 600m (with FETCH_MAX_PARALLEL_DOWNLOADS: "2" below, fewer large
+    # messages are held at once). Over the limit the kernel kills the
+    # container and the restart policy starts it again: raise it if
+    # Container Manager reports Rave stopping unexpectedly.
+    mem_limit: 768m
+    ports:
+      # The web app, over plain http on the LAN: http://<NAS address>:3011.
+      # DSM itself uses 80, 443, 5000 and 5001. Behind DSM's reverse proxy,
+      # publish it on the NAS alone instead ("127.0.0.1:3011:3001").
+      - "3011:3001"
+      # IMAPS for other mail apps (Thunderbird, a phone), off by default:
+      # remove the # to publish it. If Synology MailPlus Server or Mail
+      # Server runs on the NAS, 993 is theirs: use e.g. "9993:993".
+      # Plain IMAP (143) is never published.
+      #- "993:993"
+    volumes:
+      # Everything Rave keeps, in one folder: rave/ (settings, search index,
+      # the keys of connected accounts), mail/ (Maildir), auth/ (the user
+      # list), ssl/ (the IMAPS certificate). The folder must exist.
+      - /volume1/docker/rave/data:/data
+    environment:
+      TZ: Etc/UTC
+      # Searching inside attachments: http://tika:9998 once the tika
+      # service below is on. Empty: attachment names stay searchable;
+      # adding Tika later reads the mail you already have.
+      TIKA_URL: ""
+      # Empty: the login made on the first-run page is the administrator.
+      RAVE_ADMINS: ""
+      # Empty unless DSM's reverse proxy is in front; then the gateway of
+      # the rave-edge network below, "172.31.211.1", and the port published
+      # on 127.0.0.1 only (every address listed may claim to be any client).
+      TRUSTED_PROXIES: ""
+      # auto: Secure cookies over https, plain ones over http on the LAN.
+      # "true" once Rave is reached only through the reverse proxy.
+      COOKIE_SECURE: auto
+      # auto: the built-in mail server, unless IMAP_HOST names your own
+      # (then also IMAP_PORT, SMTP_HOST, SMTP_PORT as it needs).
+      RAVE_BUILTIN_IMAP: auto
+      IMAP_HOST: ""
+      # Administrators set up an authenticator app before Administration
+      # opens; false only when Rave is reachable on your LAN alone.
+      RAVE_ADMIN_REQUIRE_2FA: "true"
+      # Owner of the mail files. 1026:100 is usually the first user made in
+      # DSM and the "users" group; see `id` over SSH for yours. An account
+      # with read/write on the docker shared folder.
+      MAIL_UID: "1026"
+      MAIL_GID: "100"
+      # Messages fetched at once from your other accounts (default 4); 2
+      # lowers the peak memory of a first import.
+      FETCH_MAX_PARALLEL_DOWNLOADS: ""
+      # Passkeys behind HTTPS (optional): your host name and its https URL.
+      WEBAUTHN_RP_ID: ""
+      WEBAUTHN_RP_ORIGIN: ""
+    networks:
+      - rave-internal
+      - rave-edge
+
+  # Attachment search, off by default: Tika takes a few hundred MB idle and
+  # up to 1.5 GB while it reads a file, too much for a NAS with 2 GB. To
+  # turn it on, delete the `profiles` line, set TIKA_URL above to
+  # http://tika:9998 and build the project again.
+  tika:
+    image: apache/tika:3.4.0.0
+    profiles: ["tika"]
+    restart: unless-stopped
+    environment:
+      JAVA_TOOL_OPTIONS: -Xmx256m
+    mem_limit: 1536m
+    # No ports and no internet: it parses untrusted files.
+    networks:
+      - rave-internal
+
+networks:
+  # Rave and Tika; no way out.
+  rave-internal:
+    internal: true
+  # Rave's way out (fetching your accounts, sending) and the web port. A
+  # fixed subnet, so that DSM's reverse proxy always arrives from the same
+  # address (172.31.211.1, the gateway) for TRUSTED_PROXIES. If the build
+  # fails with "Pool overlaps", pick another free /28 and its .1.
+  rave-edge:
+    ipam:
+      config:
+        - subnet: 172.31.211.0/28
+          gateway: 172.31.211.1
