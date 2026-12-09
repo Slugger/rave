@@ -1,0 +1,312 @@
+#!/bin/bash
+# rave-aio: entrypoint and supervisor of the Rave all-in-one image
+# (deploy/aio/README.md). Runs under tini as the container's main process.
+#
+#   rave-aio start            (the default) prepare /data, start Dovecot and
+#                             Rave, and stop the container when either ends
+#   rave-aio health           the image's HEALTHCHECK
+#   rave-aio adduser LOGIN    add a mail login (password on stdin or asked)
+#   rave-aio passwd LOGIN     set a login's password (the same)
+#   rave-aio users            list the logins
+#   anything else             run as a command (e.g. /app/rav-email-server user-dir LOGIN)
+#
+# Settings are environment variables only; an empty one counts as unset, as
+# Unraid and TrueNAS pass a field left empty as VAR="". Everything persistent
+# is below /data:
+#
+#   /data/rave   Rave's DATA_DIR: settings, caches, search indexes, and the
+#                keys that decrypt connected accounts (root only)
+#   /data/mail   the mailboxes (Maildir), owned by MAIL_UID:MAIL_GID
+#   /data/auth   Dovecot's user list and the doveadm API key (root only)
+#   /data/ssl    the IMAPS certificate (tls.crt, tls.key; made on first start)
+#
+# The built-in Dovecot (RAVE_BUILTIN_IMAP): auto (the default) runs it unless
+# IMAP_HOST is set, on always runs it (IMAP_HOST must then be empty), off
+# never does (IMAP_HOST is then required). Without it the container is Rave
+# alone in front of your own mail server, and /data/rave is all it uses.
+set -euo pipefail
+
+DATA=/data
+RUN_DIR=/run/rave-aio
+HELPER=(/app/rav-email-server user-directory passwd-file "$DATA/auth/passwd")
+
+say() { echo "rave-aio: $*" >&2; }
+fail() {
+  say "$*"
+  exit 1
+}
+
+# --- Subcommands ----------------------------------------------------------------
+
+# The HEALTHCHECK: Rave answers its health check, and Dovecot (when built in)
+# its IMAP port. Uses only what the healthcheck's environment has (the image's
+# and the container's variables, not those rave-aio exports to Rave).
+health() {
+  local base=${BASE_PATH:-}
+  curl -fsS -m 4 -o /dev/null "http://127.0.0.1:${PORT:-3001}${base%/}/api/health" || return 1
+  if [[ -f $RUN_DIR/builtin ]]; then
+    nc -z -w 3 127.0.0.1 143 || {
+      echo "Dovecot does not answer on port 143" >&2
+      return 1
+    }
+  fi
+}
+
+# A password from stdin when it is not a terminal, else asked twice.
+read_password() {
+  local pw pw2
+  if [[ -t 0 ]]; then
+    read -rsp "Password for $1: " pw
+    echo >&2
+    read -rsp "Again: " pw2
+    echo >&2
+    [[ $pw == "$pw2" ]] || fail "the two passwords differ"
+  else
+    IFS= read -r pw || [[ -n $pw ]] || fail "no password on stdin"
+  fi
+  [[ ${#pw} -ge 10 ]] || fail "the password must be 10 characters or more"
+  printf '%s' "$pw"
+}
+
+# The user directory helper, as Rave runs it: JSON request in, exit 0 done,
+# 1 refused, 2 unknown user.
+helper() {
+  [[ -f $DATA/auth/passwd ]] || fail "no user list in $DATA/auth: the built-in mail server has not started yet (or RAVE_BUILTIN_IMAP is off)"
+  "${HELPER[@]}"
+}
+
+user_command() {
+  local op=$1 login=${2:-} pw req rc=0
+  [[ -n $login ]] || fail "usage: rave-aio ${op} LOGIN (an address such as anna@example.com)"
+  login=${login,,}
+  pw=$(read_password "$login")
+  # (Each its own assignment, so a refusal stops here.)
+  local jl jp
+  jl=$(json_escape "$login")
+  jp=$(json_escape "$pw")
+  if [[ $op == adduser ]]; then
+    req=$(printf '{"op":"add","username":"%s","password":"%s"}' "$jl" "$jp")
+  else
+    req=$(printf '{"op":"set_password","username":"%s","password":"%s"}' "$jl" "$jp")
+  fi
+  printf '%s' "$req" | helper || rc=$?
+  case $rc in
+    0) say "$op: done for $login" ;;
+    2) fail "$login is not a user here (rave-aio users)" ;;
+    *) fail "$op: the helper refused it (exit $rc; see above)" ;;
+  esac
+}
+
+# A string for inside "..." in JSON: \ and " escaped, control characters refused.
+json_escape() {
+  local s=$1
+  [[ $s != *[[:cntrl:]]* ]] || fail "no control characters, please"
+  s=${s//\\/\\\\}
+  printf '%s' "${s//\"/\\\"}"
+}
+
+# --- Environment ----------------------------------------------------------------
+
+# Empty variables are unset: a form field left empty means "the default".
+unset_empty() {
+  local name
+  while IFS= read -r -d '' entry; do
+    name=${entry%%=*}
+    [[ $name =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]] || continue
+    [[ $entry == "$name=" ]] && unset "$name" 2>/dev/null || true
+  done < <(env -0)
+}
+
+# Whether the built-in Dovecot runs (prints 1 or 0), from RAVE_BUILTIN_IMAP
+# and IMAP_HOST.
+builtin_mode() {
+  local mode=${RAVE_BUILTIN_IMAP:-auto}
+  case ${mode,,} in
+    auto)
+      if [[ -n ${IMAP_HOST:-} ]]; then echo 0; else echo 1; fi
+      ;;
+    on | true | yes | 1)
+      [[ -z ${IMAP_HOST:-} ]] || fail "RAVE_BUILTIN_IMAP=on, but IMAP_HOST is set ($IMAP_HOST): empty IMAP_HOST to use the built-in mail server, or set RAVE_BUILTIN_IMAP=off (or auto) to use $IMAP_HOST"
+      echo 1
+      ;;
+    off | false | no | 0)
+      [[ -n ${IMAP_HOST:-} ]] || fail "RAVE_BUILTIN_IMAP=off needs IMAP_HOST (your own IMAP server; see deploy/aio/README.md)"
+      echo 0
+      ;;
+    *) fail "RAVE_BUILTIN_IMAP is auto, on or off, not '$mode'" ;;
+  esac
+}
+
+# Rave's settings that this image chooses (the user may still set them).
+rave_defaults() {
+  : "${ENVIRONMENT:=production}"
+  : "${COOKIE_SECURE:=auto}"
+  : "${HOST:=0.0.0.0}"
+  : "${PORT:=3001}"
+  : "${STATIC_DIR:=/app/static}"
+  : "${SESSION_PERSIST:=true}"
+  : "${SESSION_TIMEOUT_HOURS:=720}"
+  : "${BACKGROUND_WATCH:=true}"
+  : "${IMAGE_PROXY_ENABLED:=true}"
+  : "${FETCH_ACCOUNTS_ENABLED:=true}"
+  : "${IDENTITY_SMTP_ENABLED:=true}"
+  : "${RUST_LOG:=info,tantivy=warn,async_imap=warn}"
+  export ENVIRONMENT COOKIE_SECURE HOST PORT STATIC_DIR SESSION_PERSIST SESSION_TIMEOUT_HOURS \
+    BACKGROUND_WATCH IMAGE_PROXY_ENABLED FETCH_ACCOUNTS_ENABLED IDENTITY_SMTP_ENABLED RUST_LOG
+  # Always here: the one data volume.
+  export DATA_DIR=$DATA/rave
+}
+
+# Rave's wiring to the built-in Dovecot, as deploy/stack/docker-compose.yml
+# has it for the dovecot service (here on 127.0.0.1). Always wins over the
+# environment, like the stack's.
+rave_builtin_wiring() {
+  export IMAP_HOST=127.0.0.1 IMAP_PORT=143 TLS_ENABLED=false ALLOW_CUSTOM_MAIL_SERVERS=false
+  unset IMAP_CONNECT_HOST
+  export SIEVE_HOST=127.0.0.1 SIEVE_PORT=4190 SIEVE_SCRIPT=active
+  export LMTP_HOST=127.0.0.1 LMTP_PORT=24 LMTP_RECIPIENT='{login}'
+  export PASSWORD_CHANGE_COMMAND="${HELPER[*]}" USER_DIRECTORY_COMMAND="${HELPER[*]}"
+  export DOVEADM_API_URL=http://127.0.0.1:8080/doveadm/v1 DOVEADM_API_KEY_FILE=$DATA/auth/doveadm-api.key
+  unset DOVEADM_API_KEY
+  export LOGIN_CASE=lower
+  # Dovecot has no full-text index: Rave's own index answers searches.
+  : "${SERVER_SEARCH:=off}"
+  : "${LOGIN_REQUIRE_ADDRESS:=false}"
+  export SERVER_SEARCH LOGIN_REQUIRE_ADDRESS
+}
+
+# /data/auth, /data/mail and /data/ssl for the built-in Dovecot.
+prepare_mail_store() {
+  local uid=${MAIL_UID:-1000} gid=${MAIL_GID:-1000}
+  case $uid in '' | *[!0-9]*) fail "MAIL_UID must be a number, not '$uid'" ;; esac
+  case $gid in '' | *[!0-9]*) fail "MAIL_GID must be a number, not '$gid'" ;; esac
+  [[ $uid -ne 0 ]] || fail "MAIL_UID must not be 0 (root)"
+  install -d -m 0700 "$DATA/auth"
+  chmod 0700 "$DATA/auth"
+  mkdir -p "$DATA/mail"
+  # A new mail folder belongs to root: hand it to the mail user, who creates
+  # the homes in it. An existing one keeps its owner.
+  if [[ $(stat -c %u "$DATA/mail") == 0 ]]; then
+    chown "$uid:$gid" "$DATA/mail"
+    chmod 0750 "$DATA/mail"
+  fi
+  # The homes on the data volume (the stack's default layout, below /data/mail).
+  if [[ -z ${MAIL_HOME:-} ]]; then
+    MAIL_HOME="$DATA/mail/%{user | domain}/%{user | username}"
+  fi
+  export MAIL_UID=$uid MAIL_GID=$gid MAIL_HOME
+
+  # IMAPS for other mail apps: a certificate per install, made once. Replace
+  # tls.crt (full chain) and tls.key with your own and restart.
+  install -d -m 0755 "$DATA/ssl"
+  if [[ ! -s $DATA/ssl/tls.crt || ! -s $DATA/ssl/tls.key ]]; then
+    say "making a self-signed IMAPS certificate in $DATA/ssl (replace tls.crt and tls.key with your own)"
+    (umask 077 && openssl req -x509 -newkey rsa:3072 -nodes -days 3650 -subj "/CN=${RAVE_IMAPS_NAME:-rave}" \
+      -addext "subjectAltName=DNS:${RAVE_IMAPS_NAME:-rave},DNS:localhost" \
+      -keyout "$DATA/ssl/tls.key.new" -out "$DATA/ssl/tls.crt.new" 2>/dev/null) ||
+      fail "could not make the IMAPS certificate"
+    chmod 0644 "$DATA/ssl/tls.crt.new"
+    mv -f "$DATA/ssl/tls.key.new" "$DATA/ssl/tls.key"
+    mv -f "$DATA/ssl/tls.crt.new" "$DATA/ssl/tls.crt"
+  fi
+  chmod 0600 "$DATA/ssl/tls.key"
+}
+
+# --- Supervision ----------------------------------------------------------------
+
+RAVE_PID=
+DOVECOT_PID=
+STOPPING=
+
+# Stop a child with SIGTERM, then SIGKILL after $2 seconds.
+stop_child() {
+  local pid=$1 grace=$2 i
+  [[ -n $pid ]] && kill -0 "$pid" 2>/dev/null || return 0
+  kill -TERM "$pid" 2>/dev/null || true
+  for ((i = 0; i < grace * 10; i++)); do
+    kill -0 "$pid" 2>/dev/null || break
+    sleep 0.1
+  done
+  if kill -0 "$pid" 2>/dev/null; then
+    say "pid $pid did not stop in ${grace} s; killing it"
+    kill -KILL "$pid" 2>/dev/null || true
+  fi
+  wait "$pid" 2>/dev/null || true
+}
+
+# Rave first (it may be delivering into Dovecot), then Dovecot.
+stop_all() {
+  stop_child "$RAVE_PID" 6
+  stop_child "$DOVECOT_PID" 3
+}
+
+on_signal() {
+  STOPPING=1
+  say "stopping"
+  stop_all
+  exit 0
+}
+
+start() {
+  [[ -d $DATA ]] || fail "$DATA is missing: map a folder or volume to $DATA"
+  unset_empty
+  local builtin
+  builtin=$(builtin_mode)
+  rave_defaults
+  install -d -m 0700 "$DATA/rave"
+  chmod 0700 "$DATA/rave"
+  mkdir -p "$RUN_DIR"
+  rm -f "$RUN_DIR/builtin"
+
+  say "Rave ${RAVE_AIO_VERSION:-?}, Dovecot ${RAVE_AIO_DOVECOT_VERSION:-?}; built-in mail server $([[ $builtin == 1 ]] && echo on || echo "off (IMAP_HOST=$IMAP_HOST)")"
+
+  trap on_signal TERM INT
+
+  if [[ $builtin == 1 ]]; then
+    prepare_mail_store
+    rave_builtin_wiring
+    touch "$RUN_DIR/builtin"
+    # The stack's start script: writes the storage settings, then execs
+    # Dovecot in the foreground (its log goes to stdout).
+    sh /usr/local/lib/rave-aio/dovecot-start.sh &
+    DOVECOT_PID=$!
+    local i
+    for ((i = 0; i < 300; i++)); do
+      nc -z 127.0.0.1 143 2>/dev/null && break
+      kill -0 "$DOVECOT_PID" 2>/dev/null || {
+        wait "$DOVECOT_PID" || true
+        fail "Dovecot did not start (see above)"
+      }
+      sleep 0.2
+    done
+    nc -z 127.0.0.1 143 2>/dev/null || {
+      stop_all
+      fail "Dovecot did not open port 143 within 60 s"
+    }
+  fi
+
+  # Rave gets neither the image's switches nor Dovecot's proxy password.
+  (
+    cd /app
+    exec env -u RAVE_BUILTIN_IMAP -u MAIL_PROXY_PASSWORD -u MAIL_UID -u MAIL_GID -u MAIL_HOME \
+      /app/rav-email-server
+  ) &
+  RAVE_PID=$!
+
+  # Either one ending ends the container (its restart policy brings it back).
+  local rc=0 who
+  wait -n || rc=$?
+  [[ -z $STOPPING ]] || exit 0
+  if ! kill -0 "$RAVE_PID" 2>/dev/null; then who=Rave; else who=Dovecot; fi
+  say "$who exited (status $rc); stopping the container"
+  stop_all
+  exit $((rc == 0 ? 1 : rc))
+}
+
+case ${1:-start} in
+  start) start ;;
+  health) health ;;
+  adduser | passwd) user_command "$@" ;;
+  users) echo '{"op":"list"}' | helper ;;
+  *) exec "$@" ;;
+esac
