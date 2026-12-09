@@ -11,11 +11,12 @@ import {
   useRebuildSearchIndex,
   useServerStatus,
   type BodyCacheStatus,
+  type MailBackupStatus,
   type ServerStatus,
 } from "@/hooks/useStatus";
 import { clearLocalCache } from "@/lib/clearLocalCache";
 import { cn } from "@/lib/utils";
-import { formatAgo, formatDateTime, formatSize } from "./format";
+import { formatAgo, formatDateTime, formatSize, oneFullStop } from "./format";
 import { useTranslations } from "@/lib/i18n";
 import { formatNumber } from "@/lib/i18n/format";
 import { SettingsLoading, SettingsPage, SettingsRow, SettingsSection, StatusBadge } from "./SettingsUi";
@@ -121,7 +122,7 @@ function BodyCacheRow({ cache }: { cache: BodyCacheStatus }) {
     cache.reclaim?.error
       ? t("reclaimFailed", { error: cache.reclaim.error })
       : cache.reclaim?.freed_bytes != null && cache.reclaim.finished_at
-        ? t("reclaimDone", { size: formatSize(cache.reclaim.freed_bytes), ago: formatAgo(cache.reclaim.finished_at).toLocaleLowerCase() })
+        ? oneFullStop(t("reclaimDone", { size: formatSize(cache.reclaim.freed_bytes), ago: formatAgo(cache.reclaim.finished_at).toLocaleLowerCase() }))
         : "",
   ];
   const start = () => {
@@ -146,6 +147,48 @@ function BodyCacheRow({ cache }: { cache: BodyCacheStatus }) {
             : t("reclaimNothing")}
       </Button>
     </SettingsRow>
+  );
+}
+
+/** A copy older than this (made every hour) is out of date. */
+const MAIL_BACKUP_STALE_SECONDS = 3 * 3600;
+
+/** The server's copy of this login's mailbox (rave-admin mail-backup). */
+function MailBackupSection({ backup }: { backup: MailBackupStatus }) {
+  const t = useTranslations("settings.status");
+  const ago = (unix: number) => formatAgo(unix).toLocaleLowerCase();
+  const failing = !!backup.last_error && (!backup.last_ok_at || (backup.last_error_at ?? 0) >= backup.last_ok_at);
+  // Compared with the time the page was opened.
+  const [opened] = useState(() => Date.now() / 1000);
+  const stale = !backup.last_ok_at || opened - backup.last_ok_at > MAIL_BACKUP_STALE_SECONDS;
+  const badge: { text: string; tone: Tone } = !backup.enabled
+    ? { text: t("mailBackupOff"), tone: "muted" }
+    : failing
+      ? { text: t("mailBackupError"), tone: "error" }
+      : !backup.last_ok_at
+        ? { text: t("mailBackupWaiting"), tone: "warn" }
+        : stale
+          ? { text: t("mailBackupStale"), tone: "warn" }
+          : { text: t("mailBackupOk"), tone: "ok" };
+  const description = [
+    backup.enabled ? t("mailBackupAbout") : t("mailBackupOffDetail"),
+    backup.last_ok_at
+      ? oneFullStop(t("mailBackupLast", { count: backup.messages ?? 0, ago: ago(backup.last_ok_at) }))
+      : t("mailBackupNone"),
+    !failing
+      ? ""
+      : backup.last_error_at
+        ? t("mailBackupFailed", { ago: ago(backup.last_error_at), error: backup.last_error ?? "" })
+        : t("mailBackupFailedNoTime", { error: backup.last_error ?? "" }),
+  ]
+    .filter(Boolean)
+    .join(" ");
+  return (
+    <SettingsSection id="setting-mail-backup" title={t("mailBackup")}>
+      <SettingsRow label={t("mailBackupRow")} description={description}>
+        <StatusBadge tone={badge.tone}>{badge.text}</StatusBadge>
+      </SettingsRow>
+    </SettingsSection>
   );
 }
 
@@ -264,6 +307,8 @@ export function StatusSettings() {
           })}
         </SettingsSection>
       )}
+
+      {status?.mail_backup && <MailBackupSection backup={status.mail_backup} />}
 
       <SettingsSection id="setting-storage" title={t("storage")}>
         <SettingsRow label={t("mailbox")} description={t("mailboxDescription")}>

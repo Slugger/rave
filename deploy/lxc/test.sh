@@ -73,8 +73,44 @@ echo "caddy $*" >>"$FAKE_LOG"
 [[ ${FAKE_CADDY_FAIL:-0} == 1 ]] && exit 1
 exit 0
 EOF
+cat >"$BIN/doveadm" <<'EOF2'
+#!/usr/bin/env bash
+echo "doveadm $*" >>"$FAKE_LOG"
+conf=
+for ((i = 1; i <= $#; i++)); do [[ ${!i} == -c ]] && { j=$((i + 1)); conf=${!j}; }; done
+# The configuration for the other server: kept for the checks, with its mode.
+[[ -n $conf ]] && { cp "$conf" "$FAKE_DIR/doveadm.conf"; stat -c %a "$conf" >"$FAKE_DIR/doveadm.conf.mode"; }
+login=${!#}
+case " $* " in
+  # The login's mail below $FAKE_DIR/vmail/<login>; a copy makes it.
+  *" user -f mail_path "*) echo "${FAKE_MAIL_PATH:-$FAKE_DIR/vmail/$login/Maildir}" ;;
+  *" user -f home "*) echo "$FAKE_DIR/vmail/$login" ;;
+  # The messages here: FAKE_HERE, else as many as the last copy left.
+  *" search "*) [[ ${FAKE_HERE_FAIL:-0} == 1 ]] && exit 68
+    for ((i = 1; i < $#; i++)); do [[ ${!i} == -u ]] && { j=$((i + 1)); login=${!j}; }; done
+    # Saved since the last copy: FAKE_SAVED.
+    [[ " $* " == *" SAVEDSINCE "* ]] && { for ((n = 0; n < ${FAKE_SAVED:-0}; n++)); do echo "guid$n $n"; done; exit 0; }
+    here=${FAKE_HERE:-$(cat "$FAKE_DIR/vmail/$login/Maildir/.count" 2>/dev/null || echo 0)}
+    for ((n = 0; n < here; n++)); do echo "guid$n $n"; done ;;
+  *" mailbox status "*) [[ ${FAKE_THERE_FAIL:-0} == 1 ]] && { echo "Authentication failed" >&2; exit 77; }
+    printf 'messages\n%s\n' "${FAKE_THERE:-0}" ;;
+  # FAKE_BACKUP_RC_ONCE: that exit for the first backup only, as when the copy
+  # here no longer fits the mailbox there and a fresh one does.
+  *" backup "*) if [[ -n ${FAKE_BACKUP_RC_ONCE:-} && ! -e $FAKE_DIR/backup.once ]]; then
+      touch "$FAKE_DIR/backup.once"
+      exit "$FAKE_BACKUP_RC_ONCE"
+    fi
+    rm -f "$FAKE_DIR/backup.once"
+    if [[ ${FAKE_BACKUP_RC:-0} == 0 ]]; then
+      mkdir -p "$FAKE_DIR/vmail/${*: -2:1}/Maildir"
+      echo "${FAKE_THERE:-0}" >"$FAKE_DIR/vmail/${*: -2:1}/Maildir/.count"
+    fi
+    exit "${FAKE_BACKUP_RC:-0}" ;;
+esac
+exit 0
+EOF2
 chmod +x "$BIN"/*
-export PATH="$BIN:$PATH" FAKE_LOG=$LOG
+export PATH="$BIN:$PATH" FAKE_LOG=$LOG FAKE_DIR=$TMP
 
 ADMIN=$HERE/rave-admin
 
@@ -370,6 +406,9 @@ check "proxy, running Dovecot refuses: fails" bash -c "! FAKE_RELOAD_FAIL=1 RAVE
 check "proxy, running Dovecot refuses: says so" grep -q 'nor the previous ones' "$TMP/out"
 check "proxy, running Dovecot refuses: no login handed on" bash -c "! ls '$LISTS'/proxy-* 2>/dev/null"
 echo 'anna@own.example::::::' >"$LISTS/proxy-imap"
+MB_STATE=$ROOT/var/lib/rave-mail-backup/last
+mkdir -p "$(dirname "$MB_STATE")"
+printf 'ok 2026-01-01T00:00:00+00:00 anna@own.example 4 4\nfresh anna@own.example\nerror 2026-01-02T00:00:00+00:00 anna@own.example no answer\n' >"$MB_STATE"
 : >"$LOG"
 check "proxy, another login: runs" bash -c "FAKE_LIST_DIR='$LISTS' RAVE_ADMIN_ROOT='$ROOT' bash '$ADMIN' mail-proxy --no-restart >/dev/null 2>&1"
 check "proxy, another login: no list while checking" grep -qx 'lists while checking: ' "$LOG"
@@ -377,6 +416,9 @@ check "proxy, another login: restarted without a list" grep -qx 'lists at restar
 check "proxy, another login: not just reloaded" bash -c "! grep -q '^systemctl reload dovecot' '$LOG'"
 check "proxy, another login: the new list after the restart" test "$(cat "$LISTS/proxy-imap")" = 'bob@own.example::::::'
 check "proxy, another login: its list root-only" test "$(stat -c %a "$LISTS/proxy-imap")" = 600
+check "proxy, another login: the copies of the previous one forgotten" test ! -e "$MB_STATE"
+check "proxy, another login: a copy being made stopped before the list goes" bash -c "grep -E '^systemctl stop rave-mail-backup.service|^lists at restart' '$LOG' | cut -c1-12 | paste -sd'|' | grep -qx 'systemctl st|lists at res'"
+printf 'ok 2026-01-01T00:00:00+00:00 bob@own.example 4 4\nfresh bob@own.example\n' >"$MB_STATE"
 # Only the password changes: the list stays throughout.
 echo 'MAIL_PROXY_PASSWORD=new' >>"$ROOT/etc/rave/rave.env"
 : >"$LOG"
@@ -396,6 +438,7 @@ check "proxy, new password refused: started again with its list" grep -qx 'lists
 check "proxy, new password refused: the list never left" bash -c "! grep -qE '^lists (while checking|at [a-z]+): $' '$LOG'"
 rm -f "$DOWN"
 sed -i '/^MAIL_PROXY_PASSWORD=newer$/d' "$ROOT/etc/rave/rave.env"
+check "proxy, same login: its copies kept" test "$(wc -l <"$MB_STATE")" = 2
 
 s12=$(sum "$PROXY")
 echo 'MAIL_PROXY_LOGIN=anna@provider.example' >>"$ROOT/etc/rave/rave.env"
@@ -405,10 +448,11 @@ check "proxy, not a login here: nothing changed" test "$s12" = "$(sum "$PROXY")"
 
 echo 'MAIL_PROXY_LOGIN=' >>"$ROOT/etc/rave/rave.env"
 : >"$LOG"
-check "proxy off: runs" bash -c "RAVE_ADMIN_ROOT='$ROOT' bash '$ADMIN' mail-proxy --no-restart >/dev/null 2>&1"
+check "proxy off: runs, after a copy started by hand" bash -c "(flock '$ROOT/run/rave-mail-backup.lock' sleep 1 &) ; sleep 0.2; RAVE_ADMIN_ROOT='$ROOT' bash '$ADMIN' mail-proxy --no-restart >'$TMP/out' 2>&1 && grep -q 'Waiting for the copy' '$TMP/out'"
 check "proxy off: Dovecot restarted (handed-on connections end)" grep -q '^systemctl restart dovecot' "$LOG"
 check "proxy off: only the comment" test "$(grep -vc '^#' "$PROXY")" = 0
 check "proxy off: the list is gone" bash -c "! ls '$ROOT'/etc/dovecot/rave-proxy/proxy-* 2>/dev/null"
+check "proxy off: the copies forgotten (a next one is a first one)" test ! -e "$MB_STATE"
 
 # reset-mail: Rave's tool as the service runs it, Rave stopped meanwhile.
 mkdir -p "$ROOT/opt/rave/current/bin"
@@ -429,6 +473,141 @@ s11=$(sum "$CONF")
 check "proxy, own dovecot.conf: migrate runs" bash -c "RAVE_ADMIN_ROOT='$ROOT' bash '$ADMIN' migrate >'$TMP/out' 2>&1"
 check "proxy, own dovecot.conf: unchanged" test "$s11" = "$(sum "$CONF")"
 check "proxy, own dovecot.conf: says what to add" grep -q '!include_try /etc/dovecot/rave-proxy.conf' "$TMP/out"
+
+# --- rave-admin mail-backup: a copy of MAIL_PROXY_LOGIN's mailbox here -------------------
+new_root backup
+mkdir -p "$ROOT/etc/dovecot/auth" "$ROOT/etc/dovecot/rave-proxy" "$ROOT/var/lib/rave"
+sed -i '1a dovecot_config_version = 2.4.9' "$CONF"
+echo 'anna@own.example:{ARGON2ID}x::::::' >"$ROOT/etc/dovecot/auth/passwd"
+cat >"$ROOT/etc/rave/rave.env" <<'ENV'
+MAIL_PROXY_LOGIN=
+ENV
+STATE=$ROOT/var/lib/rave-mail-backup/last
+UNIT=$ROOT/etc/systemd/system/rave-mail-backup
+check "backup: nothing handed on: refused" bash -c "! RAVE_ADMIN_ROOT='$ROOT' bash '$ADMIN' mail-backup run >'$TMP/out' 2>&1 && grep -q 'MAIL_PROXY_LOGIN is empty' '$TMP/out'"
+cat >"$ROOT/etc/rave/rave.env" <<'ENV'
+MAIL_PROXY_LOGIN=Anna@Own.example
+MAIL_PROXY_HOST=imap.provider.example
+MAIL_PROXY_USER="anna@provider.example"
+MAIL_PROXY_PASSWORD='p%{x} "q" \b'
+ENV
+: >"$LOG"
+check "backup: not handed on now: refused" bash -c "! RAVE_ADMIN_ROOT='$ROOT' bash '$ADMIN' mail-backup run >'$TMP/out' 2>&1 && grep -q 'is not handed on' '$TMP/out'"
+check "backup: not handed on now: Dovecot not asked" bash -c "! grep -q '^doveadm' '$LOG'"
+echo 'anna@own.example::::::' >"$ROOT/etc/dovecot/rave-proxy/proxy-imap"
+run_mb() { env "$@" RAVE_ADMIN_ROOT="$ROOT" bash "$ADMIN" mail-backup run ${MB_FORCE:+"$MB_FORCE"} >"$TMP/out" 2>&1; }
+check "backup: the first copy runs" run_mb FAKE_THERE=7
+check "backup: doveadm backup from imapc, for the login here" grep -qE "^doveadm -c $ROOT/etc/dovecot/\.rave-mail-backup\.[A-Za-z0-9]+ backup -R -u anna@own.example imapc:$" "$LOG"
+check "backup: counted there without making folders" grep -q "mailbox status -u anna@own.example -t messages \*$" "$LOG"
+check "backup: settings root-only while used" test "$(cat "$TMP/doveadm.conf.mode")" = 600
+check "backup: settings removed after" bash -c "! ls '$ROOT'/etc/dovecot/.rave-mail-backup.* 2>/dev/null"
+check "backup: Dovecot's own settings first" bash -c "head -n 2 '$TMP/doveadm.conf' | paste -sd'|' | grep -qx 'dovecot_config_version = 2.4.9|!include $ROOT/etc/dovecot/dovecot.conf'"
+check "backup: the other server over TLS" bash -c "grep -qx 'imapc_host = imap.provider.example' '$TMP/doveadm.conf' && grep -qx 'imapc_port = 993' '$TMP/doveadm.conf' && grep -qx 'imapc_ssl = imaps' '$TMP/doveadm.conf' && grep -qx '  ca_file = /etc/ssl/certs/ca-certificates.crt' '$TMP/doveadm.conf'"
+check "backup: user and password escaped" bash -c "grep -qx 'imapc_user = \"anna@provider.example\"' '$TMP/doveadm.conf' && grep -qxF 'imapc_password = \"p%%{x} \\\"q\\\" \\\\b\"' '$TMP/doveadm.conf'"
+check "backup: recorded" grep -qE '^ok [0-9T:+-]+ anna@own.example 7 7$' "$STATE"
+JSON=$ROOT/var/lib/rave/mail-backup.json
+check "backup: for Rave's status page" bash -c "jq -e '.login == \"anna@own.example\" and .enabled == false and (.last_ok_at | type) == \"number\" and .messages == 7 and .last_error == null' '$JSON' >/dev/null"
+check "backup: status page file readable by Rave" test "$(stat -c %a "$JSON")" = 644
+: >"$LOG"
+check "backup: next copy" run_mb FAKE_THERE=8
+check "backup: next copy made" grep -q ' backup -R ' "$LOG"
+: >"$LOG"
+check "backup: all gone there: refused" bash -c "! FAKE_THERE=0 RAVE_ADMIN_ROOT='$ROOT' bash '$ADMIN' mail-backup run >'$TMP/out' 2>&1"
+check "backup: all gone there: not copied" bash -c "! grep -q ' backup -R ' '$LOG'"
+check "backup: all gone there: says how to go on" grep -q 'mail-backup run --force' "$TMP/out"
+check "backup: all gone there: status shows it" bash -c "RAVE_ADMIN_ROOT='$ROOT' bash '$ADMIN' mail-backup status | grep -q '^Failed: .*has 0 messages'"
+check "backup: all gone there: the last copy kept in the record" grep -q '^ok .* anna@own.example 8 8$' "$STATE"
+check "backup: all gone there: on the status page" bash -c "jq -e '.messages == 8 and (.last_error | test(\"has 0 messages\")) and (.last_error_at | type) == \"number\"' '$JSON' >/dev/null"
+check "backup: 100 there" run_mb FAKE_THERE=100
+check "backup: less than half of 100: refused" bash -c "! FAKE_THERE=49 RAVE_ADMIN_ROOT='$ROOT' bash '$ADMIN' mail-backup run >/dev/null 2>&1"
+check "backup: half of 100: copied" run_mb FAKE_THERE=50
+check "backup: a copy clears the failure" bash -c "! grep -q '^error ' '$STATE' && jq -e '.last_error == null' '$JSON' >/dev/null"
+check "backup: 40 there" run_mb FAKE_THERE=40
+check "backup: less than half of 40: copied" run_mb FAKE_THERE=10
+MB_FORCE=--force
+check "backup: --force copies all gone there" run_mb FAKE_THERE=0
+MB_FORCE=
+: >"$LOG"
+check "backup: no answer there: fails" bash -c "! FAKE_THERE_FAIL=1 FAKE_HERE=5 RAVE_ADMIN_ROOT='$ROOT' bash '$ADMIN' mail-backup run >'$TMP/out' 2>&1 && grep -q 'the copy stays as it was' '$TMP/out'"
+check "backup: no answer there: not copied, settings removed" bash -c "! grep -q ' backup -R ' '$LOG' && ! ls '$ROOT'/etc/dovecot/.rave-mail-backup.* 2>/dev/null"
+check "backup: doveadm backup fails: fails" bash -c "! FAKE_BACKUP_RC=75 FAKE_THERE=5 RAVE_ADMIN_ROOT='$ROOT' bash '$ADMIN' mail-backup run >'$TMP/out' 2>&1 && grep -q 'exit 75' '$STATE'"
+# Mail delivered to the mailbox here since the last copy: the copy would delete it.
+: >"$LOG"
+check "backup: delivered here: refused" bash -c "! FAKE_HERE=2 FAKE_THERE=0 RAVE_ADMIN_ROOT='$ROOT' bash '$ADMIN' mail-backup run >'$TMP/out' 2>&1 && grep -q 'mail was delivered here' '$TMP/out' && ! grep -q ' backup -R ' '$LOG'"
+MB_FORCE=--force
+check "backup: delivered here: --force copies" run_mb FAKE_HERE=2 FAKE_THERE=0
+MB_FORCE=
+# One delivered and one deleted since: the same total, but saved since the last copy.
+: >"$LOG"
+check "backup: delivered here, total unchanged: refused" bash -c "! FAKE_SAVED=1 FAKE_HERE=2 FAKE_THERE=2 RAVE_ADMIN_ROOT='$ROOT' bash '$ADMIN' mail-backup run >'$TMP/out' 2>&1 && grep -q '1 messages in anna@own.example.s mailbox here came after the last copy' '$TMP/out' && ! grep -q ' backup -R ' '$LOG'"
+check "backup: delivered here: asked for what was saved since the last copy" grep -qE "^doveadm search -u anna@own.example SAVEDSINCE [0-9]+$" "$LOG"
+check "backup: delivered here: --force says it deletes it" grep -q 'run --force, which deletes it here' "$TMP/out"
+# The copy here no longer fits the mailbox there (a new UIDVALIDITY there):
+# doveadm backup exits 65 every time, so the copy starts over.
+A=$TMP/vmail/anna@own.example/Maildir
+mkdir -p "$A/cur" && touch "$A/cur/stale"
+: >"$LOG"
+check "backup, exit 65: starts over and copies" run_mb FAKE_BACKUP_RC_ONCE=65 FAKE_THERE=6
+check "backup, exit 65: says so" grep -q 'starting over in an empty mailbox' "$TMP/out"
+check "backup, exit 65: the mailbox here emptied, then copied" bash -c "test ! -e '$A/cur/stale' && test \"\$(grep -c ' backup -R ' '$LOG')\" = 2"
+check "backup, exit 65: the new copy recorded" grep -q '^ok .* anna@own.example 6 6$' "$STATE"
+check "backup, exit 65 again after starting over: fails" bash -c "! FAKE_BACKUP_RC=65 FAKE_THERE=6 RAVE_ADMIN_ROOT='$ROOT' bash '$ADMIN' mail-backup run >'$TMP/out' 2>&1 && grep -q 'also after starting over' '$TMP/out'"
+check "backup, exit 65 again: the next copy starts over too" run_mb FAKE_BACKUP_RC_ONCE=65 FAKE_THERE=6
+MB_FORCE=--force
+check "backup, exit 65 with --force: starts over" run_mb FAKE_BACKUP_RC_ONCE=65 FAKE_THERE=6
+MB_FORCE=
+check "backup: another copy at the same time: refused" bash -c "flock '$ROOT/run/rave-mail-backup.lock' bash -c \"! FAKE_HERE=5 FAKE_THERE=5 RAVE_ADMIN_ROOT='$ROOT' bash '$ADMIN' mail-backup run >'$TMP/out' 2>&1\" && grep -q 'being made already' '$TMP/out'"
+sed -i '$a MAIL_PROXY_TLS=starttls' "$ROOT/etc/rave/rave.env"
+check "backup, STARTTLS: copied" run_mb FAKE_THERE=5
+check "backup, STARTTLS: port 143" bash -c "grep -qx 'imapc_ssl = starttls' '$TMP/doveadm.conf' && grep -qx 'imapc_port = 143' '$TMP/doveadm.conf'"
+
+# Another login handed on: its mailbox here goes before its first copy
+# (Dovecot cannot take over an INBOX it did not make).
+echo 'bob@own.example:{ARGON2ID}x::::::' >>"$ROOT/etc/dovecot/auth/passwd"
+sed -i '$a MAIL_PROXY_LOGIN=bob@own.example' "$ROOT/etc/rave/rave.env"
+echo 'bob@own.example::::::' >"$ROOT/etc/dovecot/rave-proxy/proxy-imap"
+BOB=$TMP/vmail/bob@own.example
+mkdir -p "$BOB/Maildir/cur" "$BOB/sieve"
+touch "$BOB/Maildir/cur/old"
+: >"$LOG"
+check "backup, mail here not a copy: refused" bash -c "! FAKE_HERE=3 FAKE_THERE=9 RAVE_ADMIN_ROOT='$ROOT' bash '$ADMIN' mail-backup run >'$TMP/out' 2>&1 && grep -q 'has 3 messages that are not a copy' '$TMP/out'"
+check "backup, mail here not a copy: kept, not copied" bash -c "test -e '$BOB/Maildir/cur/old' && ! grep -q ' backup -R ' '$LOG'"
+check "backup, on without a terminal: asks for --yes" bash -c "! FAKE_HERE=3 RAVE_ADMIN_ROOT='$ROOT' bash '$ADMIN' mail-backup on </dev/null >'$TMP/out' 2>&1 && grep -q 'use --yes' '$TMP/out'"
+check "backup, on without a terminal: kept, no timer" bash -c "test -e '$BOB/Maildir/cur/old' && test ! -e '$UNIT.timer'"
+check "backup, a mail path outside the home: not deleted" bash -c "! FAKE_MAIL_PATH='$TMP/vmail' FAKE_HERE=3 RAVE_ADMIN_ROOT='$ROOT' bash '$ADMIN' mail-backup run --force >'$TMP/out' 2>&1 && test -e '$BOB/Maildir/cur/old' && grep -q 'not below' '$TMP/out'"
+: >"$LOG"
+check "backup: on --yes" bash -c "FAKE_HERE=3 RAVE_ADMIN_ROOT='$ROOT' bash '$ADMIN' mail-backup on --yes >'$TMP/out' 2>&1"
+check "backup, on: says the mail here is deleted" grep -q 'has 3 messages (from before' "$TMP/out"
+check "backup, on: only the mailbox deleted" bash -c "test ! -e '$BOB/Maildir' && test -d '$BOB/sieve'"
+check "backup, on: the timer and the service" bash -c "grep -qx 'OnCalendar=hourly' '$UNIT.timer' && grep -qx 'ExecStart=/usr/local/sbin/rave-admin mail-backup run' '$UNIT.service'"
+check "backup, on: on for the status page" jq -e '.enabled == true and .login == "bob@own.example"' "$JSON"
+check "backup, on: enabled, first copy started" bash -c "grep -q '^systemctl daemon-reload' '$LOG' && grep -q '^systemctl enable --now rave-mail-backup.timer' '$LOG' && grep -q '^systemctl start --no-block rave-mail-backup.service' '$LOG'"
+# The first copy failed halfway: the next goes on in the mailbox it began.
+mkdir -p "$BOB/Maildir/cur" && touch "$BOB/Maildir/cur/half"
+check "backup, first copy failed: fails" bash -c "! FAKE_BACKUP_RC=75 FAKE_HERE=2 FAKE_THERE=9 RAVE_ADMIN_ROOT='$ROOT' bash '$ADMIN' mail-backup run >/dev/null 2>&1"
+check "backup, first copy again: goes on" run_mb FAKE_HERE=3 FAKE_THERE=9
+check "backup, first copy again: not deleted again" test -e "$BOB/Maildir/cur/half"
+# An empty mailbox here (an INBOX made at a sign-in): deleted without asking.
+echo 'carl@own.example:{ARGON2ID}x::::::' >>"$ROOT/etc/dovecot/auth/passwd"
+sed -i '$a MAIL_PROXY_LOGIN=carl@own.example' "$ROOT/etc/rave/rave.env"
+echo 'carl@own.example::::::' >"$ROOT/etc/dovecot/rave-proxy/proxy-imap"
+mkdir -p "$TMP/vmail/carl@own.example/Maildir/.INBOX"
+check "backup, an empty mailbox here: copied" run_mb FAKE_HERE=0 FAKE_THERE=4
+check "backup, an empty mailbox here: deleted first" bash -c "grep -q 'Deleted carl@own.example.s mailbox here (0 messages)' '$TMP/out' && test ! -e '$TMP/vmail/carl@own.example/Maildir/.INBOX'"
+check "backup: status" bash -c "RAVE_ADMIN_ROOT='$ROOT' bash '$ADMIN' mail-backup status >'$TMP/out' && grep -q '^Mail backup: on' '$TMP/out' && grep -q '^Last copy: .*carl@own.example: 0 messages here (4 there)' '$TMP/out'"
+: >"$LOG"
+check "backup: off" bash -c "RAVE_ADMIN_ROOT='$ROOT' bash '$ADMIN' mail-backup off >/dev/null 2>&1"
+check "backup, off: timer stopped and gone" bash -c "grep -q '^systemctl disable --now rave-mail-backup.timer' '$LOG' && test ! -e '$UNIT.timer' && test ! -e '$UNIT.service'"
+check "backup, off: off for the status page" jq -e '.enabled == false' "$JSON"
+check "backup, off: status" bash -c "RAVE_ADMIN_ROOT='$ROOT' bash '$ADMIN' mail-backup status | grep -q '^Mail backup: off'"
+check "backup, off: a copy being made stops" grep -q '^systemctl stop rave-mail-backup.service' "$LOG"
+check "backup, off: waits for a copy started by hand" bash -c "(flock '$ROOT/run/rave-mail-backup.lock' sleep 1 &) ; sleep 0.2; RAVE_ADMIN_ROOT='$ROOT' bash '$ADMIN' mail-backup off 2>&1 | grep -q 'Waiting for the copy'"
+check "backup, on while a copy is made: refused" bash -c "flock '$ROOT/run/rave-mail-backup.lock' bash -c \"! FAKE_HERE=0 RAVE_ADMIN_ROOT='$ROOT' bash '$ADMIN' mail-backup on --yes >'$TMP/out' 2>&1\" && grep -q 'being made already' '$TMP/out' && test ! -e '$UNIT.timer'"
+# A failure of one login is not shown to another.
+printf 'ok 2026-01-01T00:00:00+00:00 carl@own.example 4 4\nerror 2026-01-02T00:00:00+00:00 bob@own.example no answer\n' >"$STATE"
+check "backup: another login's failure: not on the status page" bash -c "RAVE_ADMIN_ROOT='$ROOT' bash '$ADMIN' mail-backup off >/dev/null 2>&1 && jq -e '.login == \"carl@own.example\" and .last_error == null and .last_error_at == null' '$JSON' >/dev/null"
+check "backup: never on: nothing on the status page" bash -c "rm -f '$STATE' '$UNIT.timer'; RAVE_ADMIN_ROOT='$ROOT' bash '$ADMIN' mail-backup off >/dev/null 2>&1 && test ! -e '$JSON'"
+check "backup: status, nothing copied yet" bash -c "touch '$UNIT.timer'; rm -f '$STATE'; RAVE_ADMIN_ROOT='$ROOT' bash '$ADMIN' status 2>/dev/null | grep -qx 'Mail copy: none yet'; rc=\$?; rm -f '$UNIT.timer'; exit \$rc"
 
 # --- rave-admin update brings the release's rave-admin and runs the migrations ------
 new_root update
