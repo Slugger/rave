@@ -1,0 +1,766 @@
+//! Bridges in internal mode (docs/design/matrix-chat.md §17): the bridges
+//! listed in `CHAT_SECRETS_DIR/bridges.json` and a client for their
+//! provisioning API (mautrix bridgev2, `/_matrix/provision/v3/...`), which
+//! Rave drives on the user's behalf so a user can link WhatsApp or Signal from
+//! Rave's settings.
+//!
+//! The `display_and_wait` step (a QR or pairing code to show) is a long poll,
+//! and closing it cancels the login at the bridge. So a background task holds
+//! it open with no client timeout, issues it again after each refresh, and
+//! sends every new step out as a [`LoginUpdate`] (the WebSocket's
+//! `ChatBridgeLogin`). One login at a time per user and bridge.
+//!
+//! The shared secrets are read once at start and kept in memory; they are
+//! never logged (the `Debug` of [`BridgeConfig`] hides them).
+
+use std::collections::HashMap;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use serde::Deserialize;
+use serde_json::{json, Value};
+use tokio::sync::mpsc;
+
+/// Calls other than the long poll end after this.
+const CALL_TIMEOUT: Duration = Duration::from_secs(30);
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
+/// The step types a browser may submit.
+const INPUT_STEPS: [&str; 2] = ["user_input", "cookies"];
+
+/// One bridge as `bridges.json` lists it.
+#[derive(Clone, Deserialize)]
+pub struct BridgeConfig {
+    pub id: String,
+    pub name: String,
+    pub provisioning_url: String,
+    shared_secret: String,
+    pub bot_mxid: String,
+    pub ghost_prefix: String,
+}
+
+impl std::fmt::Debug for BridgeConfig {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("BridgeConfig")
+            .field("id", &self.id)
+            .field("name", &self.name)
+            .field("provisioning_url", &self.provisioning_url)
+            .field("shared_secret", &"<hidden>")
+            .field("bot_mxid", &self.bot_mxid)
+            .field("ghost_prefix", &self.ghost_prefix)
+            .finish()
+    }
+}
+
+impl BridgeConfig {
+    /// Whether a Matrix user is this bridge's bot or one of its ghosts.
+    pub fn is_bridge_user(&self, mxid: &str) -> bool {
+        mxid == self.bot_mxid || mxid.starts_with(&self.ghost_prefix)
+    }
+
+    /// Whether a local part of ours would fall in this bridge's namespace.
+    pub fn reserves_localpart(&self, localpart: &str) -> bool {
+        let local = |mxid: &str| mxid.trim_start_matches('@').split(':').next().unwrap_or_default().to_string();
+        let ghost = local(&self.ghost_prefix);
+        localpart == local(&self.bot_mxid) || (!ghost.is_empty() && localpart.starts_with(&ghost))
+    }
+}
+
+/// Parse and check `bridges.json`.
+pub fn parse_bridges(text: &str) -> Result<Vec<BridgeConfig>, String> {
+    let bridges: Vec<BridgeConfig> = serde_json::from_str(text).map_err(|e| format!("bridges.json: {e}"))?;
+    let mut seen = std::collections::HashSet::new();
+    for b in &bridges {
+        let id_ok = !b.id.is_empty()
+            && b.id.len() <= 32
+            && b.id.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_' || c == '-');
+        if !id_ok {
+            return Err(format!("bridges.json: bad bridge id {:?}", b.id));
+        }
+        if !seen.insert(b.id.clone()) {
+            return Err(format!("bridges.json: bridge {} is listed twice", b.id));
+        }
+        match url::Url::parse(&b.provisioning_url) {
+            Ok(u) if matches!(u.scheme(), "http" | "https") && u.host().is_some() => {}
+            _ => return Err(format!("bridges.json: bridge {} has a bad provisioning_url", b.id)),
+        }
+        if b.shared_secret.trim().is_empty() {
+            return Err(format!("bridges.json: bridge {} has no shared_secret", b.id));
+        }
+        if !b.bot_mxid.starts_with('@') || !b.bot_mxid.contains(':') {
+            return Err(format!("bridges.json: bridge {} has a bad bot_mxid", b.id));
+        }
+        if !b.ghost_prefix.starts_with('@') || b.ghost_prefix.len() < 2 {
+            return Err(format!("bridges.json: bridge {} has a bad ghost_prefix", b.id));
+        }
+    }
+    Ok(bridges)
+}
+
+/// An error from the bridge: its HTTP status and Matrix-style error, or a
+/// network failure (no status).
+#[derive(Debug, Clone)]
+pub struct ProvisionError {
+    pub status: Option<u16>,
+    pub errcode: Option<String>,
+    pub message: String,
+}
+
+impl std::fmt::Display for ProvisionError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match (&self.status, &self.errcode) {
+            (Some(s), Some(c)) => write!(f, "bridge said {s} {c}: {}", self.message),
+            (Some(s), None) => write!(f, "bridge said {s}: {}", self.message),
+            _ => write!(f, "bridge unreachable: {}", self.message),
+        }
+    }
+}
+
+impl ProvisionError {
+    fn local(message: impl Into<String>) -> Self {
+        Self { status: None, errcode: None, message: message.into() }
+    }
+
+    /// The bridge refused what the user sent (a 4xx), as opposed to failing.
+    pub fn is_client_error(&self) -> bool {
+        self.status.is_some_and(|s| (400..500).contains(&s))
+    }
+
+    /// The step as the browser sees it when a login ends with an error.
+    fn as_step(&self) -> Value {
+        json!({ "type": "error", "errcode": self.errcode, "error": self.message })
+    }
+}
+
+/// Client for one bridge's provisioning API, authenticated with its shared
+/// secret and acting for the Matrix user given with each call.
+pub struct Provisioner {
+    http: reqwest::Client,
+    base: url::Url,
+    secret: String,
+}
+
+impl Provisioner {
+    pub fn new(cfg: &BridgeConfig) -> Result<Self, String> {
+        // `provisioning_url` may name the bridge's root or its provisioning
+        // prefix; the API lives under `/_matrix/provision`.
+        let mut base = cfg.provisioning_url.trim_end_matches('/').to_string();
+        if !base.ends_with("/_matrix/provision") {
+            base.push_str("/_matrix/provision");
+        }
+        let base = url::Url::parse(&base).map_err(|e| format!("bridge {}: {e}", cfg.id))?;
+        let http = reqwest::Client::builder()
+            .connect_timeout(CONNECT_TIMEOUT)
+            .build()
+            .map_err(|e| format!("bridge {}: {e}", cfg.id))?;
+        Ok(Self { http, base, secret: cfg.shared_secret.clone() })
+    }
+
+    fn url(&self, segments: &[&str], mxid: &str) -> url::Url {
+        let mut u = self.base.clone();
+        if let Ok(mut p) = u.path_segments_mut() {
+            p.pop_if_empty().extend(segments);
+        }
+        u.query_pairs_mut().append_pair("user_id", mxid);
+        u
+    }
+
+    /// One call; `timeout: None` holds it open as long as the bridge does.
+    async fn call(
+        &self,
+        method: reqwest::Method,
+        segments: &[&str],
+        mxid: &str,
+        body: Option<&Value>,
+        timeout: Option<Duration>,
+    ) -> Result<Value, ProvisionError> {
+        let mut req = self.http.request(method, self.url(segments, mxid)).bearer_auth(&self.secret);
+        if let Some(b) = body {
+            req = req.json(b);
+        }
+        if let Some(t) = timeout {
+            req = req.timeout(t);
+        }
+        // Errors from reqwest carry the URL (user_id only), never the header.
+        let resp = req.send().await.map_err(|e| ProvisionError::local(e.without_url().to_string()))?;
+        let status = resp.status();
+        let text = resp.text().await.map_err(|e| ProvisionError::local(e.without_url().to_string()))?;
+        let value: Value = if text.trim().is_empty() { json!({}) } else { serde_json::from_str(&text).unwrap_or(json!({})) };
+        if status.is_success() {
+            return Ok(value);
+        }
+        Err(ProvisionError {
+            status: Some(status.as_u16()),
+            errcode: value["errcode"].as_str().map(str::to_string),
+            message: value["error"]
+                .as_str()
+                .map(str::to_string)
+                .unwrap_or_else(|| status.canonical_reason().unwrap_or("error").to_string()),
+        })
+    }
+
+    pub async fn whoami(&self, mxid: &str) -> Result<Value, ProvisionError> {
+        self.call(reqwest::Method::GET, &["v3", "whoami"], mxid, None, Some(CALL_TIMEOUT)).await
+    }
+
+    pub async fn flows(&self, mxid: &str) -> Result<Value, ProvisionError> {
+        self.call(reqwest::Method::GET, &["v3", "login", "flows"], mxid, None, Some(CALL_TIMEOUT)).await
+    }
+
+    pub async fn start(&self, mxid: &str, flow: &str) -> Result<Value, ProvisionError> {
+        self.call(reqwest::Method::POST, &["v3", "login", "start", flow], mxid, None, Some(CALL_TIMEOUT)).await
+    }
+
+    /// Submit a step. `display_and_wait` is the long poll: no timeout.
+    pub async fn step(
+        &self,
+        mxid: &str,
+        login_id: &str,
+        step_id: &str,
+        kind: &str,
+        body: Option<&Value>,
+    ) -> Result<Value, ProvisionError> {
+        let timeout = if kind == "display_and_wait" { None } else { Some(CALL_TIMEOUT) };
+        self.call(reqwest::Method::POST, &["v3", "login", "step", login_id, step_id, kind], mxid, body, timeout).await
+    }
+
+    pub async fn cancel(&self, mxid: &str, login_id: &str) -> Result<Value, ProvisionError> {
+        self.call(reqwest::Method::POST, &["v3", "login", "cancel", login_id], mxid, None, Some(CALL_TIMEOUT)).await
+    }
+
+    /// Log out one of the user's network logins (`user_login_id` from whoami).
+    pub async fn logout(&self, mxid: &str, user_login_id: &str) -> Result<Value, ProvisionError> {
+        self.call(reqwest::Method::POST, &["v3", "logout", user_login_id], mxid, None, Some(CALL_TIMEOUT)).await
+    }
+}
+
+/// A new step of a running login, for the user's WebSocket.
+#[derive(Debug, Clone)]
+pub struct LoginUpdate {
+    pub user: String,
+    pub bridge: String,
+    pub login_id: String,
+    pub step: Value,
+}
+
+struct Bridge {
+    cfg: BridgeConfig,
+    prov: Provisioner,
+}
+
+/// The login in progress for one user and bridge.
+struct Active {
+    login_id: String,
+    mxid: String,
+    step: Value,
+    generation: u64,
+    poller: Option<tokio::task::JoinHandle<()>>,
+}
+
+impl Active {
+    fn stop_poller(&mut self) {
+        if let Some(p) = self.poller.take() {
+            p.abort();
+        }
+    }
+}
+
+type Key = (String, String);
+
+/// The configured bridges and the logins running on them.
+pub struct BridgeLogins {
+    bridges: Vec<Bridge>,
+    active: Mutex<HashMap<Key, Active>>,
+    generation: AtomicU64,
+    updates: mpsc::UnboundedSender<LoginUpdate>,
+}
+
+/// Why a login call failed.
+#[derive(Debug)]
+pub enum LoginError {
+    UnknownBridge,
+    /// No such login running for this user (or it moved on).
+    NoLogin,
+    /// The current step does not take input.
+    WrongStep,
+    Bridge(ProvisionError),
+}
+
+impl std::fmt::Display for LoginError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            LoginError::UnknownBridge => write!(f, "no such bridge"),
+            LoginError::NoLogin => write!(f, "no such login in progress"),
+            LoginError::WrongStep => write!(f, "this login step takes no input"),
+            LoginError::Bridge(e) => write!(f, "{e}"),
+        }
+    }
+}
+
+fn step_type(step: &Value) -> &str {
+    step["type"].as_str().unwrap_or_default()
+}
+
+impl BridgeLogins {
+    pub fn new(configs: Vec<BridgeConfig>) -> Result<(Arc<Self>, mpsc::UnboundedReceiver<LoginUpdate>), String> {
+        let bridges = configs
+            .into_iter()
+            .map(|cfg| Ok(Bridge { prov: Provisioner::new(&cfg)?, cfg }))
+            .collect::<Result<Vec<_>, String>>()?;
+        let (tx, rx) = mpsc::unbounded_channel();
+        Ok((
+            Arc::new(Self { bridges, active: Mutex::new(HashMap::new()), generation: AtomicU64::new(0), updates: tx }),
+            rx,
+        ))
+    }
+
+    pub fn configs(&self) -> impl Iterator<Item = &BridgeConfig> {
+        self.bridges.iter().map(|b| &b.cfg)
+    }
+
+    /// The bridge a Matrix user belongs to, if any (bot or ghost).
+    pub fn bridge_of(&self, mxid: &str) -> Option<&BridgeConfig> {
+        self.configs().find(|b| b.is_bridge_user(mxid))
+    }
+
+    fn bridge(&self, id: &str) -> Result<&Bridge, LoginError> {
+        self.bridges.iter().find(|b| b.cfg.id == id).ok_or(LoginError::UnknownBridge)
+    }
+
+    pub fn provisioner(&self, id: &str) -> Option<&Provisioner> {
+        self.bridges.iter().find(|b| b.cfg.id == id).map(|b| &b.prov)
+    }
+
+    /// The login in progress, if any: `(login_id, last step)`.
+    pub fn current(&self, user: &str, bridge: &str) -> Option<(String, Value)> {
+        let active = self.active.lock().unwrap();
+        active.get(&(user.to_string(), bridge.to_string())).map(|a| (a.login_id.clone(), a.step.clone()))
+    }
+
+    /// Start a login with `flow`, cancelling one already in progress. Returns
+    /// the first step (with `login_id`); a `display_and_wait` step is then
+    /// held open in the background.
+    pub async fn start(self: &Arc<Self>, user: &str, mxid: &str, bridge: &str, flow: &str) -> Result<Value, LoginError> {
+        let b = self.bridge(bridge)?;
+        self.cancel_current(user, bridge).await;
+        let step = b.prov.start(mxid, flow).await.map_err(LoginError::Bridge)?;
+        let login_id = step["login_id"].as_str().unwrap_or_default().to_string();
+        if login_id.is_empty() {
+            return Err(LoginError::Bridge(ProvisionError::local("the bridge gave no login id")));
+        }
+        let generation = self.generation.fetch_add(1, Ordering::Relaxed) + 1;
+        let mut active = self.active.lock().unwrap();
+        let key = (user.to_string(), bridge.to_string());
+        // A second start raced this one: it wins only if it got here first.
+        if let Some(mut old) = active.remove(&key) {
+            old.stop_poller();
+        }
+        let mut a = Active { login_id: login_id.clone(), mxid: mxid.to_string(), step: step.clone(), generation, poller: None };
+        self.after_step(&mut a, user, bridge);
+        if step_type(&step) != "complete" {
+            active.insert(key, a);
+        }
+        Ok(step)
+    }
+
+    /// Submit the user's answer to a `user_input` or `cookies` step.
+    pub async fn input(self: &Arc<Self>, user: &str, bridge: &str, login_id: &str, body: &Value) -> Result<Value, LoginError> {
+        let b = self.bridge(bridge)?;
+        let key = (user.to_string(), bridge.to_string());
+        let (mxid, step_id, kind, generation) = {
+            let active = self.active.lock().unwrap();
+            let a = active.get(&key).filter(|a| a.login_id == login_id).ok_or(LoginError::NoLogin)?;
+            let kind = step_type(&a.step).to_string();
+            if !INPUT_STEPS.contains(&kind.as_str()) {
+                return Err(LoginError::WrongStep);
+            }
+            (a.mxid.clone(), a.step["step_id"].as_str().unwrap_or_default().to_string(), kind, a.generation)
+        };
+        let result = b.prov.step(&mxid, login_id, &step_id, &kind, Some(body)).await;
+        let mut active = self.active.lock().unwrap();
+        let Some(a) = active.get_mut(&key).filter(|a| a.generation == generation) else {
+            return Err(LoginError::NoLogin);
+        };
+        match result {
+            Ok(step) => {
+                a.step = step.clone();
+                self.after_step(a, user, bridge);
+                if step_type(&step) == "complete" {
+                    active.remove(&key);
+                }
+                Ok(step)
+            }
+            // The user may try again (a wrong code, say); the bridge ends the
+            // login itself when it gives up.
+            Err(e) => Err(LoginError::Bridge(e)),
+        }
+    }
+
+    /// Cancel a login in progress at the user's request.
+    pub async fn cancel(&self, user: &str, bridge: &str, login_id: &str) -> Result<(), LoginError> {
+        self.bridge(bridge)?;
+        let key = (user.to_string(), bridge.to_string());
+        let matches = self.active.lock().unwrap().get(&key).is_some_and(|a| a.login_id == login_id);
+        if !matches {
+            return Err(LoginError::NoLogin);
+        }
+        self.cancel_current(user, bridge).await;
+        Ok(())
+    }
+
+    /// Cancel every login of a user (chat turned off).
+    pub async fn cancel_all(&self, user: &str) {
+        let ids: Vec<String> = self.bridges.iter().map(|b| b.cfg.id.clone()).collect();
+        for id in ids {
+            self.cancel_current(user, &id).await;
+        }
+    }
+
+    async fn cancel_current(&self, user: &str, bridge: &str) {
+        let Some(mut a) = self.active.lock().unwrap().remove(&(user.to_string(), bridge.to_string())) else { return };
+        // Tell the bridge first, then drop the long poll (which alone would
+        // cancel it as well).
+        if let Ok(b) = self.bridge(bridge)
+            && let Err(e) = b.prov.cancel(&a.mxid, &a.login_id).await
+        {
+            tracing::debug!(bridge, error = %e, "Bridge login cancel");
+        }
+        a.stop_poller();
+        tracing::info!(bridge, "Bridge login cancelled");
+    }
+
+    /// After a new step: hold a `display_and_wait` step open in the
+    /// background. Call with the map locked.
+    fn after_step(self: &Arc<Self>, a: &mut Active, user: &str, bridge: &str) {
+        a.stop_poller();
+        if step_type(&a.step) == "display_and_wait" {
+            let this = Arc::clone(self);
+            let (user, bridge, login_id, mxid) = (user.to_string(), bridge.to_string(), a.login_id.clone(), a.mxid.clone());
+            let (generation, step_id) = (a.generation, a.step["step_id"].as_str().unwrap_or_default().to_string());
+            a.poller = Some(tokio::spawn(async move {
+                this.hold_open(user, bridge, login_id, mxid, step_id, generation).await;
+            }));
+        }
+    }
+
+    /// The long poll: wait on the step, publish what comes back, and wait
+    /// again while it is still a step to show.
+    async fn hold_open(&self, user: String, bridge: String, login_id: String, mxid: String, mut step_id: String, generation: u64) {
+        let Ok(b) = self.bridge(&bridge) else { return };
+        loop {
+            let result = b.prov.step(&mxid, &login_id, &step_id, "display_and_wait", None).await;
+            let key = (user.clone(), bridge.clone());
+            let mut active = self.active.lock().unwrap();
+            // Cancelled or replaced meanwhile: nothing to tell.
+            let Some(a) = active.get_mut(&key).filter(|a| a.generation == generation) else { return };
+            let step = match result {
+                Ok(step) => step,
+                Err(e) => {
+                    tracing::info!(bridge, error = %e, "Bridge login ended");
+                    active.remove(&key);
+                    self.publish(&user, &bridge, &login_id, e.as_step());
+                    return;
+                }
+            };
+            a.step = step.clone();
+            // This task is the poller: it goes on by itself, not through
+            // after_step (which would abort it).
+            let kind = step_type(&step).to_string();
+            if kind != "display_and_wait" {
+                a.poller = None;
+            }
+            if kind == "complete" {
+                tracing::info!(bridge, "Bridge login complete");
+                active.remove(&key);
+            }
+            drop(active);
+            self.publish(&user, &bridge, &login_id, step.clone());
+            if kind != "display_and_wait" {
+                return;
+            }
+            step_id = step["step_id"].as_str().unwrap_or_default().to_string();
+        }
+    }
+
+    fn publish(&self, user: &str, bridge: &str, login_id: &str, step: Value) {
+        let _ = self.updates.send(LoginUpdate {
+            user: user.to_string(),
+            bridge: bridge.to_string(),
+            login_id: login_id.to_string(),
+            step,
+        });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use axum::extract::{Path, Query, State};
+    use axum::http::{HeaderMap, StatusCode};
+    use axum::routing::{get, post};
+    use axum::{Json, Router};
+    use std::sync::atomic::AtomicUsize;
+
+    const SECRET: &str = "test-secret";
+    const ALICE: &str = "@alice:chat.example.com";
+
+    fn bridges_json(url: &str) -> String {
+        json!([{
+            "id": "whatsapp", "name": "WhatsApp", "provisioning_url": url, "shared_secret": SECRET,
+            "bot_mxid": "@whatsappbot:chat.example.com", "ghost_prefix": "@whatsapp_",
+        }])
+        .to_string()
+    }
+
+    #[test]
+    fn parses_bridges_json() {
+        let b = parse_bridges(&bridges_json("http://whatsapp:29318")).unwrap();
+        assert_eq!(b.len(), 1);
+        assert_eq!(b[0].id, "whatsapp");
+        assert!(b[0].is_bridge_user("@whatsappbot:chat.example.com"));
+        assert!(b[0].is_bridge_user("@whatsapp_46700000000:chat.example.com"));
+        assert!(!b[0].is_bridge_user("@alice:chat.example.com"));
+        assert!(b[0].reserves_localpart("whatsappbot"));
+        assert!(b[0].reserves_localpart("whatsapp_1"));
+        assert!(!b[0].reserves_localpart("alice"));
+        // The secret stays out of Debug.
+        assert!(!format!("{:?}", b[0]).contains(SECRET));
+    }
+
+    #[test]
+    fn rejects_bad_bridges_json() {
+        assert!(parse_bridges("{}").is_err());
+        assert!(parse_bridges("not json").is_err());
+        let good: Value = serde_json::from_str(&bridges_json("http://w:1")).unwrap();
+        let two = json!([good[0], good[0]]);
+        assert!(parse_bridges(&two.to_string()).unwrap_err().contains("twice"));
+        for (field, bad) in [
+            ("shared_secret", " "),
+            ("provisioning_url", "ftp://w"),
+            ("provisioning_url", "not a url"),
+            ("id", "Whats App"),
+            ("bot_mxid", "whatsappbot"),
+            ("ghost_prefix", "whatsapp_"),
+        ] {
+            let mut v = good.clone();
+            v[0][field] = json!(bad);
+            assert!(parse_bridges(&v.to_string()).is_err(), "{field} = {bad:?} accepted");
+        }
+        assert!(parse_bridges("[]").unwrap().is_empty());
+    }
+
+    /// What the mock bridge saw and how it behaves.
+    #[derive(Default)]
+    struct Mock {
+        /// display_and_wait calls answered so far.
+        waits: AtomicUsize,
+        /// Long polls the client dropped before an answer.
+        dropped: AtomicUsize,
+        cancels: AtomicUsize,
+        logouts: Mutex<Vec<String>>,
+        inputs: Mutex<Vec<Value>>,
+        /// Answer the long poll after this long (refresh), this many times,
+        /// then hang.
+        refreshes: usize,
+        refresh_after: Duration,
+    }
+
+    #[derive(Deserialize)]
+    struct UserQ {
+        user_id: String,
+    }
+
+    fn authorised(h: &HeaderMap, q: &UserQ) -> Result<(), (StatusCode, Json<Value>)> {
+        let ok = h.get("authorization").and_then(|v| v.to_str().ok()) == Some(&format!("Bearer {SECRET}"));
+        if !ok {
+            return Err((StatusCode::UNAUTHORIZED, Json(json!({"errcode": "M_UNKNOWN_TOKEN", "error": "bad secret"}))));
+        }
+        if q.user_id != ALICE {
+            return Err((StatusCode::FORBIDDEN, Json(json!({"errcode": "M_FORBIDDEN", "error": "user"}))));
+        }
+        Ok(())
+    }
+
+    struct DropGuard(Arc<Mock>, bool);
+    impl Drop for DropGuard {
+        fn drop(&mut self) {
+            if !self.1 {
+                self.0.dropped.fetch_add(1, Ordering::SeqCst);
+            }
+        }
+    }
+
+    fn qr(n: usize) -> Value {
+        json!({"login_id": "L1", "type": "display_and_wait", "step_id": "fi.mau.whatsapp.login.qr",
+               "display_and_wait": {"type": "qr", "data": format!("qr-{n}")}})
+    }
+
+    async fn mock(m: Arc<Mock>) -> String {
+        let app = Router::new()
+            .route("/_matrix/provision/v3/whoami", get(|h: HeaderMap, Query(q): Query<UserQ>| async move {
+                authorised(&h, &q)?;
+                Ok::<_, (StatusCode, Json<Value>)>(Json(json!({"logins": [{"id": "46700000000", "name": "+46 70 000 00 00", "state": {"state_event": "CONNECTED"}}]})))
+            }))
+            .route("/_matrix/provision/v3/login/flows", get(|h: HeaderMap, Query(q): Query<UserQ>| async move {
+                authorised(&h, &q)?;
+                Ok::<_, (StatusCode, Json<Value>)>(Json(json!({"flows": [{"id": "qr", "name": "QR"}, {"id": "phone", "name": "Pairing code"}]})))
+            }))
+            .route("/_matrix/provision/v3/login/start/{flow}", post(|h: HeaderMap, Query(q): Query<UserQ>, Path(flow): Path<String>| async move {
+                authorised(&h, &q)?;
+                Ok::<_, (StatusCode, Json<Value>)>(Json(match flow.as_str() {
+                    "qr" => qr(0),
+                    "phone" => json!({"login_id": "L2", "type": "user_input", "step_id": "fi.mau.whatsapp.login.phone",
+                                      "user_input": {"fields": [{"type": "phone_number", "id": "phone_number"}]}}),
+                    _ => return Err((StatusCode::NOT_FOUND, Json(json!({"errcode": "M_NOT_FOUND", "error": "no such flow"})))),
+                }))
+            }))
+            .route("/_matrix/provision/v3/login/step/{login}/{step}/{kind}", post(
+                |State(m): State<Arc<Mock>>, h: HeaderMap, Query(q): Query<UserQ>, Path((login, _step, kind)): Path<(String, String, String)>, body: Option<Json<Value>>| async move {
+                    authorised(&h, &q)?;
+                    match kind.as_str() {
+                        "display_and_wait" => {
+                            let mut guard = DropGuard(m.clone(), false);
+                            let n = m.waits.load(Ordering::SeqCst);
+                            if n >= m.refreshes {
+                                // Hang until the client gives up.
+                                std::future::pending::<()>().await;
+                            }
+                            tokio::time::sleep(m.refresh_after).await;
+                            guard.1 = true;
+                            let n = m.waits.fetch_add(1, Ordering::SeqCst) + 1;
+                            if login == "L2" {
+                                return Ok(Json(json!({"login_id": "L2", "type": "complete", "step_id": "done", "complete": {"user_login_id": "46700000000"}})));
+                            }
+                            Ok(Json(qr(n)))
+                        }
+                        "user_input" => {
+                            let b = body.map(|b| b.0).unwrap_or_default();
+                            m.inputs.lock().unwrap().push(b.clone());
+                            if b["phone_number"] == "bad" {
+                                return Err((StatusCode::BAD_REQUEST, Json(json!({"errcode": "FI.MAU.BAD_PHONE", "error": "bad number"}))));
+                            }
+                            Ok(Json(json!({"login_id": "L2", "type": "display_and_wait", "step_id": "fi.mau.whatsapp.login.code",
+                                           "display_and_wait": {"type": "code", "data": "ABCD-EFGH"}})))
+                        }
+                        _ => Err((StatusCode::BAD_REQUEST, Json(json!({"errcode": "M_BAD_JSON", "error": "kind"})))),
+                    }
+                }))
+            .route("/_matrix/provision/v3/login/cancel/{login}", post(|State(m): State<Arc<Mock>>, h: HeaderMap, Query(q): Query<UserQ>| async move {
+                authorised(&h, &q)?;
+                m.cancels.fetch_add(1, Ordering::SeqCst);
+                Ok::<_, (StatusCode, Json<Value>)>(Json(json!({})))
+            }))
+            .route("/_matrix/provision/v3/logout/{id}", post(|State(m): State<Arc<Mock>>, h: HeaderMap, Query(q): Query<UserQ>, Path(id): Path<String>| async move {
+                authorised(&h, &q)?;
+                m.logouts.lock().unwrap().push(id);
+                Ok::<_, (StatusCode, Json<Value>)>(Json(json!({})))
+            }))
+            .with_state(m);
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        format!("http://{addr}")
+    }
+
+    async fn setup(m: Arc<Mock>) -> (Arc<BridgeLogins>, mpsc::UnboundedReceiver<LoginUpdate>) {
+        let url = mock(m).await;
+        BridgeLogins::new(parse_bridges(&bridges_json(&url)).unwrap()).unwrap()
+    }
+
+    async fn next(rx: &mut mpsc::UnboundedReceiver<LoginUpdate>) -> LoginUpdate {
+        tokio::time::timeout(Duration::from_secs(5), rx.recv()).await.expect("an update").expect("open channel")
+    }
+
+    #[tokio::test]
+    async fn provisioner_calls_and_errors() {
+        let m = Arc::new(Mock::default());
+        let (logins, _rx) = setup(m.clone()).await;
+        let p = logins.provisioner("whatsapp").unwrap();
+        assert_eq!(p.whoami(ALICE).await.unwrap()["logins"][0]["id"], "46700000000");
+        assert_eq!(p.flows(ALICE).await.unwrap()["flows"][1]["id"], "phone");
+        let e = p.start(ALICE, "nope").await.unwrap_err();
+        assert_eq!((e.status, e.errcode.as_deref()), (Some(404), Some("M_NOT_FOUND")));
+        assert!(e.is_client_error());
+        let e = p.whoami("@bob:chat.example.com").await.unwrap_err();
+        assert_eq!(e.status, Some(403));
+        p.logout(ALICE, "46700000000").await.unwrap();
+        assert_eq!(*m.logouts.lock().unwrap(), vec!["46700000000".to_string()]);
+
+        // A wrong secret is refused, and the error does not echo it.
+        let mut cfg = parse_bridges(&bridges_json(p.base.as_str())).unwrap().remove(0);
+        cfg.shared_secret = "wrong".into();
+        let e = Provisioner::new(&cfg).unwrap().whoami(ALICE).await.unwrap_err();
+        assert_eq!(e.status, Some(401));
+        assert!(!e.to_string().contains(SECRET));
+
+        // An unreachable bridge is a local error.
+        cfg.provisioning_url = "http://127.0.0.1:1".into();
+        let e = Provisioner::new(&cfg).unwrap().whoami(ALICE).await.unwrap_err();
+        assert_eq!(e.status, None);
+    }
+
+    #[tokio::test]
+    async fn qr_login_long_poll_is_held_open_and_reissued() {
+        // Three refreshes 50 ms apart, then the poll hangs (no scan).
+        let m = Arc::new(Mock { refreshes: 3, refresh_after: Duration::from_millis(50), ..Default::default() });
+        let (logins, mut rx) = setup(m.clone()).await;
+        let first = logins.start("u1", ALICE, "whatsapp", "qr").await.unwrap();
+        assert_eq!(first["display_and_wait"]["data"], "qr-0");
+        for n in 1..=3 {
+            let u = next(&mut rx).await;
+            assert_eq!((u.user.as_str(), u.bridge.as_str(), u.login_id.as_str()), ("u1", "whatsapp", "L1"));
+            assert_eq!(u.step["display_and_wait"]["data"], format!("qr-{n}"));
+        }
+        // Now held open well past any short client timeout: not dropped.
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        assert_eq!(m.dropped.load(Ordering::SeqCst), 0);
+        assert_eq!(logins.current("u1", "whatsapp").unwrap().1["display_and_wait"]["data"], "qr-3");
+
+        // A wrong login id is refused; the right one cancels at the bridge
+        // and closes the long poll.
+        assert!(matches!(logins.cancel("u1", "whatsapp", "L9").await, Err(LoginError::NoLogin)));
+        logins.cancel("u1", "whatsapp", "L1").await.unwrap();
+        assert_eq!(m.cancels.load(Ordering::SeqCst), 1);
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        assert_eq!(m.dropped.load(Ordering::SeqCst), 1);
+        assert!(logins.current("u1", "whatsapp").is_none());
+        assert!(rx.try_recv().is_err(), "nothing published after a cancel");
+    }
+
+    #[tokio::test]
+    async fn phone_login_takes_input_then_completes() {
+        let m = Arc::new(Mock { refreshes: 1, refresh_after: Duration::from_millis(300), ..Default::default() });
+        let (logins, mut rx) = setup(m.clone()).await;
+        let first = logins.start("u1", ALICE, "whatsapp", "phone").await.unwrap();
+        assert_eq!(first["type"], "user_input");
+        assert!(matches!(logins.input("u1", "whatsapp", "L9", &json!({})).await, Err(LoginError::NoLogin)));
+        // The bridge refuses a bad number; the login stays for another try.
+        let e = logins.input("u1", "whatsapp", "L2", &json!({"phone_number": "bad"})).await.unwrap_err();
+        assert!(matches!(e, LoginError::Bridge(ref p) if p.is_client_error()));
+        let code = logins.input("u1", "whatsapp", "L2", &json!({"phone_number": "+46700000000"})).await.unwrap();
+        assert_eq!(code["display_and_wait"]["data"], "ABCD-EFGH");
+        assert_eq!(m.inputs.lock().unwrap().last().unwrap()["phone_number"], "+46700000000");
+        // A display step takes no input.
+        assert!(matches!(logins.input("u1", "whatsapp", "L2", &json!({})).await, Err(LoginError::WrongStep)));
+        let done = next(&mut rx).await;
+        assert_eq!(done.step["type"], "complete");
+        assert_eq!(done.step["complete"]["user_login_id"], "46700000000");
+        assert!(logins.current("u1", "whatsapp").is_none());
+    }
+
+    #[tokio::test]
+    async fn new_start_replaces_and_cancel_all_cancels() {
+        let m = Arc::new(Mock { refreshes: 0, ..Default::default() });
+        let (logins, mut rx) = setup(m.clone()).await;
+        logins.start("u1", ALICE, "whatsapp", "qr").await.unwrap();
+        logins.start("u1", ALICE, "whatsapp", "qr").await.unwrap();
+        assert_eq!(m.cancels.load(Ordering::SeqCst), 1, "the first login was cancelled");
+        logins.cancel_all("u1").await;
+        assert_eq!(m.cancels.load(Ordering::SeqCst), 2);
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        assert_eq!(m.dropped.load(Ordering::SeqCst), 2);
+        assert!(logins.current("u1", "whatsapp").is_none());
+        assert!(rx.try_recv().is_err());
+        assert!(matches!(logins.start("u1", ALICE, "signal", "qr").await, Err(LoginError::UnknownBridge)));
+    }
+}
