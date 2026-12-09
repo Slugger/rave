@@ -9,6 +9,10 @@
 //!   sends COUNT messages to ROOM, printing each send time (ms).
 //! `matrix-spike rooms HS USER`: the rooms USER is in, id and name.
 
+#![recursion_limit = "256"]
+
+mod ext;
+
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
@@ -205,6 +209,11 @@ async fn main() -> Result<()> {
         Some("seed") => seed(&a[2], PathBuf::from(&a[3])).await,
         Some("send") => send(&a[2], &a[3], a[4].parse()?, a[5].parse()?, a.get(6).map(String::as_str).unwrap_or("bob")).await,
         Some("rooms") => rooms(&a[2], &a[3]).await,
+        Some("ext-seed") => ext::seed(&a[2], &a[3], PathBuf::from(&a[4])).await,
+        Some("ext-say") => ext::say(PathBuf::from(&a[2]), &a[3], &a[4], &a[5]).await,
+        Some("ext-read") => ext::read(PathBuf::from(&a[2]), &a[3], &a[4], a[5].parse()?).await,
+        Some("ext-invite") => ext::invite(PathBuf::from(&a[2]), &a[3], &a[4], &a[5]).await,
+        Some("ext-verify") => ext::verify(PathBuf::from(&a[2]), &a[3], a[4].parse()?, a.get(5).is_some_and(|s| s == "request")).await,
         _ => anyhow::bail!("usage: matrix-spike seed HS OUTDIR | send HS ROOM COUNT INTERVAL_MS [USER] | rooms HS USER"),
     }
 }
