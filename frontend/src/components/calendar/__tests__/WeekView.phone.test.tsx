@@ -38,4 +38,22 @@ describe("the week view on a phone (three days)", () => {
     expect(screen.getByText("Inside")).toBeTruthy();
     expect(screen.queryByText("After")).toBeNull();
   });
+
+  // A long all-day title widened its day column (1fr cannot shrink below its
+  // content), so the all-day row no longer lined up with the days and an event
+  // on Thursday sat under Wednesday's heading.
+  it("keeps every day column the same width, whatever the titles", () => {
+    useCalendarStore.setState({ selectedDate: new Date(2026, 11, 9) });
+    events.list = [
+      { ...event("A long all-day title that does not fit", "2026-12-10T00:00:00", "2026-12-10T23:59:59"), all_day: true },
+    ];
+    const { container } = renderWithIntl(
+      <QueryClientProvider client={new QueryClient()}>
+        <WeekView weekStartsOn={1} timeFormat="24h" />
+      </QueryClientProvider>,
+    );
+    const grids = [...container.querySelectorAll<HTMLElement>("[style*='grid-template-columns']")];
+    expect(grids.length).toBe(3);
+    for (const g of grids) expect(g.style.gridTemplateColumns).toBe("60px repeat(3, minmax(0, 1fr))");
+  });
 });

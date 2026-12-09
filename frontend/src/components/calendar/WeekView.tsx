@@ -153,7 +153,7 @@ export function WeekView({ weekStartsOn, showWeekNumbers = false, timeFormat, da
       {/* Day headers */}
       <div
         className="grid border-b border-border"
-        style={{ gridTemplateColumns: `60px repeat(${days.length}, 1fr)` }}
+        style={{ gridTemplateColumns: `60px repeat(${days.length}, minmax(0, 1fr))` }}
       >
         <div
           className="flex items-center justify-center border-r border-border text-[11px] font-medium text-muted-foreground"
@@ -193,7 +193,7 @@ export function WeekView({ weekStartsOn, showWeekNumbers = false, timeFormat, da
       {(allDayEvents.length > 0 || hasTasks) && (
         <div
           className="grid border-b border-border"
-          style={{ gridTemplateColumns: `60px repeat(${days.length}, 1fr)` }}
+          style={{ gridTemplateColumns: `60px repeat(${days.length}, minmax(0, 1fr))` }}
         >
           <div className="border-r border-border px-1 py-1 text-[10px] text-muted-foreground">
             {t("allDay")}
@@ -209,7 +209,7 @@ export function WeekView({ weekStartsOn, showWeekNumbers = false, timeFormat, da
               return dayStart >= start && dayStart <= end;
             });
             return (
-              <div key={i} className="space-y-0.5 border-r border-border p-0.5">
+              <div key={i} className="min-w-0 space-y-0.5 border-r border-border p-0.5">
                 {(tasksByDay.get(formatDateISO(day)) ?? []).map((task) => (
                   <TaskChip key={task.id} task={task} timeFormat={timeFormat} />
                 ))}
@@ -239,7 +239,7 @@ export function WeekView({ weekStartsOn, showWeekNumbers = false, timeFormat, da
 
       {/* Time grid */}
       <div ref={scrollRef} data-calendar-scroll className="flex-1 overflow-y-auto">
-        <div className="relative grid" style={{ gridTemplateColumns: `60px repeat(${days.length}, 1fr)` }}>
+        <div className="relative grid" style={{ gridTemplateColumns: `60px repeat(${days.length}, minmax(0, 1fr))` }}>
           {/* Time labels */}
           <div className="border-r border-border">
             {hours.map((hour) => (
