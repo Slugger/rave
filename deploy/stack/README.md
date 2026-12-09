@@ -804,6 +804,45 @@ message does not convert again. Up to `OFFICE_PREVIEW_CACHE_MB` (500 MB) per use
 recently viewed removed first, and any not viewed for 30 days; `0` keeps none. The cache is not part of an export and goes with
 the user's data when they are deleted.
 
+## Chat (experimental)
+
+An optional compose profile `chat` runs an internal Matrix homeserver
+([Continuwuity](https://continuwuity.org)) with the
+[mautrix](https://docs.mau.fi/bridges/) WhatsApp and Signal bridges, for Rave's chat. Off by
+default and still a test: Rave's side is not finished. In `.env`:
+
+```bash
+COMPOSE_PROFILES=chat          # with Caddy too: COMPOSE_PROFILES=caddy,chat
+MATRIX_MODE=internal
+```
+
+then `docker compose up -d`. Four services start:
+
+- `chat-init` (one-shot, no network) makes the homeserver config, the bridges' appservice
+  registrations and all tokens on the first start and keeps them in the `chat-config` volume; on
+  later starts it writes the same files again from the kept tokens, so nothing changes. It also
+  writes what Rave reads into the `chat-secrets` volume, mounted read-only in Rave at
+  `/chat-secrets`: `registration_token` (Rave creates each user's Matrix account with it) and
+  `bridges.json` (each bridge's provisioning URL and shared secret, bot and ghost user IDs).
+- `matrix`: the homeserver, server name `chat.internal`, **not federated**, no published port.
+  Rave and the bridges reach it at `http://matrix:8008` on the `chat` network, which has no way
+  out. The bridges are registered at its start (`admin_execute`), and on the very first start an
+  admin account `@_rave_admin:chat.internal` is created, so no Rave user becomes the server's
+  admin (its password is in `chat-config`, `secrets/admin_password`).
+- `mautrix-whatsapp`, `mautrix-signal`: the bridges, on `chat` and on `chat-out` (their way out to
+  WhatsApp and Signal). Every `chat.internal` user may use them; Rave signs people in through
+  their provisioning API (QR code, or a pairing code for WhatsApp). Portals are not encrypted:
+  the server is internal and the bridge decrypts the other network's messages anyway. Each
+  bridge's settings are in its `/data/config.yaml` (`whatsapp-data`, `signal-data` volumes);
+  `chat/bridge-start.sh` sets the wiring on every start, the rest may be changed.
+
+Reserved Matrix user names: `_rave_admin`, `whatsappbot`, `whatsapp_*`, `signalbot`,
+`signal_*`. Idle memory: about 110 MB for the homeserver and 20–25 MB per bridge.
+
+WhatsApp does not allow third-party clients; bans are rare but possible. To turn chat off, take
+both lines out of `.env` and `docker compose up -d --remove-orphans`; the volumes stay until you
+remove them.
+
 ## Coming from Gmail's "Check mail from other accounts"
 
 Google is removing Gmail's support for third-party accounts (Gmail Help, *Learn about changes
@@ -910,6 +949,8 @@ search, the text PDF still is, and a new mail's scanned PDF and PNG are found di
 | `dovecot/start.sh` | Writes the storage settings from `.env`, then starts Dovecot. |
 | `tika/tika-config.xml` | Tika's memory and time limits. |
 | `tika/Dockerfile`, `tika/install-ocr-langs.sh`, `tika/tika-config-ocr.xml` | The Tika image and settings with OCR (`compose.ocr.yml`). |
+| `chat/init.sh` | Chat profile: makes the homeserver config, bridge registrations and secrets. |
+| `chat/bridge-start.sh` | Chat profile: applies the wiring to a bridge's config, then starts it. |
 | `Caddyfile` | The optional HTTPS proxy. |
 | `rave-stack` | User management, export, backup and updates. |
 | `.rave-stack.sums` | Written by `./rave-stack update` outside a git checkout: the files as the last update installed them. |

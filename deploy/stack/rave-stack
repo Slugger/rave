@@ -499,6 +499,7 @@ STACK_FILES=(
   .env.example Caddyfile README.md rave-stack
   dovecot/dovecot.conf dovecot/start.sh
   tika/Dockerfile tika/install-ocr-langs.sh tika/tika-config.xml tika/tika-config-ocr.xml
+  chat/init.sh chat/bridge-start.sh
 )
 # SHA-256 of each file as the last update wrote it: a file that still has it
 # was not changed here, and may be replaced.
@@ -807,6 +808,9 @@ service_of() {
     dovecot/*) echo dovecot ;;
     tika/tika-config.xml) echo tika ;;
     Caddyfile) echo caddy ;;
+    # up -d runs chat-init again, which writes the homeserver's config.
+    chat/init.sh) printf '%s\n' matrix mautrix-whatsapp mautrix-signal ;;
+    chat/bridge-start.sh) printf '%s\n' mautrix-whatsapp mautrix-signal ;;
   esac
 }
 
@@ -821,7 +825,7 @@ service_files() {
   local p
   for p in "${STACK_FILES[@]}"; do
     case $p in
-      docker-compose.yml | compose.*.yml | Caddyfile | dovecot/* | tika/*) echo "$p" ;;
+      docker-compose.yml | compose.*.yml | Caddyfile | dovecot/* | tika/* | chat/*) echo "$p" ;;
     esac
   done
 }
@@ -893,7 +897,7 @@ planned_restarts() {
 restart_reason() {
   local f
   for f in "${CHANGED[@]+"${CHANGED[@]}"}"; do
-    [[ $(service_of "$f") == "$1" ]] || continue
+    grep -qx "$1" <<<"$(service_of "$f")" || continue
     [[ " ${UNSURE[*]+"${UNSURE[*]}"} " == *" $f "* ]] || {
       echo "its files changed"
       return 0
@@ -1013,6 +1017,7 @@ apply_stack() {
   compose_file_from_env
   [[ -f $STACK_DIR/.env ]] || warn "no .env in $STACK_DIR (cp .env.example .env, then set RAVE_DOMAIN)"
   is_running caddy && profile=(--profile caddy)
+  is_running matrix && profile+=(--profile chat)
   mapfile -t restart < <(planned_restarts)
   say "docker compose pull"
   pull_images "${profile[@]+"${profile[@]}"}"

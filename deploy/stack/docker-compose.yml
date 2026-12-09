@@ -5,6 +5,9 @@
 #   dovecot  the mailbox store: IMAP, LMTP and ManageSieve for Rave only
 #   tika     reads PDF/Office attachments for Rave's search index
 #   caddy    optional automatic HTTPS (`--profile caddy`)
+#   matrix, mautrix-whatsapp, mautrix-signal, chat-init
+#            optional chat (experimental, `--profile chat`): an internal
+#            Matrix homeserver and bridges; see README, "Chat (experimental)"
 #
 # There is no MX and no SMTP server: Rave fetches mail from the users' other
 # accounts and sends through those accounts' own SMTP servers.
@@ -24,6 +27,10 @@ services:
         condition: service_healthy
       tika:
         condition: service_started
+      # Chat profile only: Rave reads /chat-secrets at start.
+      chat-init:
+        condition: service_completed_successfully
+        required: false
     env_file:
       # RAVE_ENV_FILE: another file instead of .env (test.sh uses its own).
       - path: ${RAVE_ENV_FILE:-.env}
@@ -110,6 +117,11 @@ services:
       # in .env when every user is a full address, or after giving Dovecot a
       # default realm.
       LOGIN_REQUIRE_ADDRESS: ${LOGIN_REQUIRE_ADDRESS:-false}
+      # --- Chat (experimental; README, "Chat (experimental)") -------------
+      # Only used with MATRIX_MODE=internal in .env and the chat profile.
+      MATRIX_HOMESERVER_URL: http://matrix:8008
+      MATRIX_SERVER_NAME: chat.internal
+      CHAT_SECRETS_DIR: /chat-secrets
       DATA_DIR: /data
       RUST_LOG: ${RUST_LOG:-info,tantivy=warn,async_imap=warn}
     volumes:
@@ -125,12 +137,16 @@ services:
       # (8-bit text comes back changed), so Rave reads the Maildir files at
       # the paths the API gives. Deleting mail goes through the API.
       - ${MAIL_DATA:-mail}:/srv/vmail:ro
+      # The chat profile's registration token and bridge secrets (empty
+      # without it).
+      - chat-secrets:/chat-secrets:ro
     ports:
       # Only this host by default; your reverse proxy forwards to it.
       - "${RAVE_BIND:-127.0.0.1}:${RAVE_PORT:-3001}:3001"
     networks:
       - internal
       - edge
+      - chat
 
   dovecot:
     # The -root variant starts as root so it can run as any MAIL_UID (an
@@ -212,12 +228,94 @@ services:
     networks:
       - edge
 
+  # --- Chat (experimental): `--profile chat`, or COMPOSE_PROFILES=chat in
+  # .env together with MATRIX_MODE=internal. See README, "Chat (experimental)".
+  chat-init:
+    # Makes the homeserver config, the bridge registrations and the secrets
+    # (once; later runs only write them again from the kept secrets).
+    image: ${CHAT_INIT_IMAGE:-alpine:3.22}
+    profiles: ["chat"]
+    restart: "no"
+    command: ["sh", "/stack/init.sh"]
+    environment:
+      MATRIX_SERVER_NAME: chat.internal
+    volumes:
+      - ./chat/init.sh:/stack/init.sh:ro
+      - chat-config:/chat-config
+      - chat-secrets:/chat-secrets
+      # Only to see whether the homeserver has started before.
+      - matrix-data:/hs-data:ro
+    network_mode: none
+
+  matrix:
+    # Continuwuity: a small Matrix homeserver. Not federated and no published
+    # port: only Rave and the bridges reach it, at http://matrix:8008.
+    image: ${MATRIX_IMAGE:-forgejo.ellis.link/continuwuation/continuwuity:v26.11.1}
+    profiles: ["chat"]
+    restart: unless-stopped
+    depends_on:
+      chat-init:
+        condition: service_completed_successfully
+    environment:
+      CONTINUWUITY_CONFIG: /chat-config/continuwuity.toml
+    volumes:
+      - chat-config:/chat-config:ro
+      - matrix-data:/var/lib/continuwuity
+    networks:
+      - chat
+
+  mautrix-whatsapp:
+    image: ${MAUTRIX_WHATSAPP_IMAGE:-dock.mau.dev/mautrix/whatsapp:v0.2611.0}
+    profiles: ["chat"]
+    restart: unless-stopped
+    depends_on:
+      chat-init:
+        condition: service_completed_successfully
+      matrix:
+        condition: service_started
+    entrypoint: ["sh", "/stack/bridge-start.sh"]
+    environment:
+      BRIDGE: whatsapp
+    volumes:
+      - ./chat/bridge-start.sh:/stack/bridge-start.sh:ro
+      - chat-config:/chat-config:ro
+      - whatsapp-data:/data
+    networks:
+      - chat
+      # The way out to WhatsApp's servers.
+      - chat-out
+
+  mautrix-signal:
+    image: ${MAUTRIX_SIGNAL_IMAGE:-dock.mau.dev/mautrix/signal:v0.2611.0}
+    profiles: ["chat"]
+    restart: unless-stopped
+    depends_on:
+      chat-init:
+        condition: service_completed_successfully
+      matrix:
+        condition: service_started
+    entrypoint: ["sh", "/stack/bridge-start.sh"]
+    environment:
+      BRIDGE: signal
+    volumes:
+      - ./chat/bridge-start.sh:/stack/bridge-start.sh:ro
+      - chat-config:/chat-config:ro
+      - signal-data:/data
+    networks:
+      - chat
+      - chat-out
+
 networks:
   # Rave, Dovecot and Tika. No way out to the internet, no published ports.
   internal:
     internal: true
   # Rave's way out (fetching other accounts, sending, OAuth) and Caddy's in.
   edge: {}
+  # Chat profile: Rave, the homeserver and the bridges; no way out.
+  chat:
+    internal: true
+  # The bridges' way out to their networks.
+  chat-out: {}
 
 volumes:
   mail:
@@ -225,3 +323,9 @@ volumes:
   rave-data:
   caddy-data:
   caddy-config:
+  # Chat profile.
+  chat-config:
+  chat-secrets:
+  matrix-data:
+  whatsapp-data:
+  signal-data:
