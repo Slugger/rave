@@ -447,7 +447,9 @@ function Encryption({ account }: { account: ChatExternalAccount }) {
   const t = useTranslations("settings.chatMatrix");
   const crypto = useChatCrypto("external");
   const c = crypto.data;
-  const verified = !!c?.device_verified;
+  // The SDK always trusts its own device locally; what other clients see is
+  // whether our cross-signing identity has signed this device.
+  const verified = !!c?.device_cross_signed_by_owner;
   // An incoming request from another device: offered here (polled while this page is open).
   const incoming = useChatVerification("external", !verified, 5000);
   const [dialog, setDialog] = useState<"verify" | "answer" | "recover" | null>(null);

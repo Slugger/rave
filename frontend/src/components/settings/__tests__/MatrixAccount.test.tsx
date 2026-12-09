@@ -44,7 +44,9 @@ const CONNECTED: ChatState = {
 const UNVERIFIED: ChatCryptoState = {
   recovery: "Incomplete",
   cross_signing: { has_master: false, has_self_signing: false, has_user_signing: false },
-  device_verified: false,
+  // As the server reports a new device: the SDK trusts its own device, but
+  // it is not cross-signed, so other clients see it as unverified.
+  device_verified: true,
   device_cross_signed_by_owner: false,
   backup_state: "Unknown",
   backup_on_server: true,

@@ -231,7 +231,9 @@ async fn drive(request: VerificationRequest, slot: Arc<Mutex<Option<SasVerificat
 
 async fn follow_sas(sas: SasVerification, slot: Arc<Mutex<Option<SasVerification>>>) {
     *slot.lock().unwrap() = Some(sas.clone());
-    if !sas.we_started()
+    // Accept when the other device sent the start. `we_started` says who
+    // asked for the verification, not who started the SAS.
+    if matches!(sas.state(), SasState::Started { .. })
         && let Err(e) = sas.accept().await
     {
         tracing::warn!(error = %e, "Matrix: could not accept SAS");
