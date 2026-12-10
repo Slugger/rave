@@ -39,6 +39,7 @@ mod snippet;
 mod unsubscribe;
 mod users;
 mod mcp;
+mod log_filter;
 #[cfg(feature = "matrix")]
 mod matrix;
 mod shutdown;
@@ -138,10 +139,12 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         return Ok(());
     }
 
-    // Initialize structured JSON logging with env filter.
-    // Default to INFO level; override with RUST_LOG env var.
+    // Structured JSON logging. RUST_LOG (default INFO), with the chat SDK's
+    // crates at WARN unless RUST_LOG names them (log_filter.rs).
+    let filter = EnvFilter::try_new(log_filter::log_filter(std::env::var("RUST_LOG").ok().as_deref()))
+        .unwrap_or_else(|_| EnvFilter::new(log_filter::log_filter(None)));
     tracing_subscriber::registry()
-        .with(EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info")))
+        .with(filter)
         .with(fmt::layer().json())
         .init();
 
