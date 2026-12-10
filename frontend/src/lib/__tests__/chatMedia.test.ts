@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { chatFileForm, chatMediaUrl, checkChatFile, fitBox, isInlineImage, MAX_CHAT_UPLOAD, msgtypeFor, withoutUnfurlFallback } from "@/lib/chatMedia";
+import { chatDownloadName, chatFileForm, chatMediaUrl, checkChatFile, fitBox, isInlineImage, MAX_CHAT_UPLOAD, msgtypeFor, withoutUnfurlFallback } from "@/lib/chatMedia";
 import type { RoomFeatures } from "@/types/chat";
 
 const FEATURES: RoomFeatures = {
@@ -71,5 +71,21 @@ describe("withoutUnfurlFallback", () => {
       "<blockquote>a 400x216px image of me</blockquote>",
     );
     expect(withoutUnfurlFallback("", "<blockquote>400x216px image</blockquote><p>after</p>").formatted).toBe("<blockquote>400x216px image</blockquote><p>after</p>");
+  });
+});
+
+describe("chatDownloadName", () => {
+  const ts = new Date(2026, 11, 10, 15, 22, 33).getTime();
+  it("keeps a real name, adding an extension only when it has none", () => {
+    expect(chatDownloadName("report.pdf", "m.file", "application/pdf", ts, "Slack")).toBe("report.pdf");
+    expect(chatDownloadName("Screenshot", "m.image", "image/png", ts, "Slack")).toBe("Screenshot.png");
+  });
+  it("names photos the network sent without a name as WhatsApp's app does", () => {
+    expect(chatDownloadName("image.jpg", "m.image", "image/jpeg", ts, "WhatsApp")).toBe("WhatsApp Image 2026-12-10 at 15.22.33.jpg");
+    expect(chatDownloadName("image", "m.image", "image/jpeg", ts, "Telegram")).toBe("Telegram Image 2026-12-10 at 15.22.33.jpg");
+    expect(chatDownloadName(null, "m.video", "video/mp4", null, null)).toBe("Video.mp4");
+  });
+  it("puts the name in the download URL", () => {
+    expect(chatMediaUrl("!r:example.com", "$e", { download: true, name: "a b.jpg" })).toContain("?download=1&name=a%20b.jpg");
   });
 });

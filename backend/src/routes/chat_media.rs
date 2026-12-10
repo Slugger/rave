@@ -36,6 +36,11 @@ pub struct MediaQuery {
     thumbnail: Option<String>,
     #[serde(default)]
     download: Option<String>,
+    /// The name to download as (the web app names files the network sent
+    /// without one, "WhatsApp Image 2026-12-10 at 15.22.33.jpg"); cleaned
+    /// as any file name.
+    #[serde(default)]
+    name: Option<String>,
     /// The picture of the message's link preview with this index.
     #[serde(default)]
     preview: Option<usize>,
@@ -101,7 +106,13 @@ pub async fn media(
             AppError::Status { status: StatusCode::BAD_GATEWAY, code: "CHAT_MEDIA_FAILED", message: "The file could not be fetched".to_string() }
         }
     })?;
-    let name = content["filename"].as_str().filter(|f| !f.is_empty()).or_else(|| content["body"].as_str()).unwrap_or("file");
+    let name = q
+        .name
+        .as_deref()
+        .filter(|n| !n.trim().is_empty())
+        .or_else(|| content["filename"].as_str().filter(|f| !f.is_empty()))
+        .or_else(|| content["body"].as_str())
+        .unwrap_or("file");
     Ok(file_response(data, &mime, &clean_filename(name), flag(&q.download), headers.get(header::RANGE)))
 }
 

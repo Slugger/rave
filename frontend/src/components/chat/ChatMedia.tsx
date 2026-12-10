@@ -1,12 +1,15 @@
 "use client";
 
 import { useState } from "react";
+import { useQueryClient } from "@tanstack/react-query";
 import { Dialog } from "radix-ui";
 import { Download, ExternalLink, File, Film, Image as ImageIcon, Music, X } from "lucide-react";
-import { chatMediaUrl, fitBox, isInlineImage } from "@/lib/chatMedia";
+import { chatDownloadName, chatMediaUrl, fitBox, isInlineImage } from "@/lib/chatMedia";
+import { networkName } from "@/lib/chat";
+import { CHAT_ROOMS_KEY } from "@/hooks/useChat";
 import { formatFileSize } from "@/lib/i18n/format";
 import { useTranslations } from "@/lib/i18n";
-import type { ChatLinkPreview, ChatMedia as Media, ChatMessage } from "@/types/chat";
+import type { ChatLinkPreview, ChatMedia as Media, ChatMessage, ChatRoomsResponse } from "@/types/chat";
 
 const ICONS: Record<string, typeof File> = { "m.image": ImageIcon, "m.video": Film, "m.audio": Music };
 
@@ -136,11 +139,14 @@ export function ChatMediaView({ room, m }: { room: string; m: ChatMessage }) {
   const t = useTranslations("chat");
   const [open, setOpen] = useState(false);
   const [broken, setBroken] = useState(false);
+  const qc = useQueryClient();
   const media = m.media;
   if (!media || !m.event_id) return null;
-  const name = m.filename || (media.msgtype === "m.sticker" ? m.body : null) || t("file");
+  const network = qc.getQueryData<ChatRoomsResponse>(CHAT_ROOMS_KEY)?.rooms.find((r) => r.id === room)?.network ?? null;
+  const saveAs = chatDownloadName(m.filename, media.msgtype, media.mimetype, m.ts, network ? networkName(network) : null);
+  const name = (media.msgtype === "m.sticker" ? m.body : null) || saveAs;
   const url = chatMediaUrl(room, m.event_id);
-  const download = chatMediaUrl(room, m.event_id, { download: true });
+  const download = chatMediaUrl(room, m.event_id, { download: true, name: saveAs });
   const picture = (media.msgtype === "m.image" || media.msgtype === "m.sticker") && isInlineImage(media.mimetype ?? "image/");
 
   if (picture && !broken) {

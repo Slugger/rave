@@ -238,7 +238,7 @@ describe("RoomView", () => {
     expect(screen.getByTestId("chat-audio").querySelector("audio")?.getAttribute("preload")).toBe("none");
     // Files and SVG pictures are downloads, never shown in the page.
     const cards = screen.getAllByTestId("chat-file");
-    expect(cards.map((c) => c.getAttribute("href"))).toEqual([`${base}%24e4?download=1`, `${base}%24e5?download=1`]);
+    expect(cards.map((c) => c.getAttribute("href"))).toEqual([`${base}%24e4?download=1&name=report.pdf`, `${base}%24e5?download=1&name=logo.svg`]);
     expect(cards[0].textContent).toContain("report.pdf");
     expect(cards[0].textContent).toContain("2.0 kB");
 

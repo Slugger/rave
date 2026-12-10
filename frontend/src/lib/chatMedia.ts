@@ -15,9 +15,19 @@ export const VOICE_TYPE = "org.matrix.msc3245.voice";
 const THUMB_SIDE = 800;
 
 /** The URL of a message's file, its thumbnail, or a download of it. */
-export function chatMediaUrl(room: string, eventId: string, opts: { thumbnail?: boolean; download?: boolean; preview?: number } = {}): string {
+export function chatMediaUrl(
+  room: string,
+  eventId: string,
+  opts: { thumbnail?: boolean; download?: boolean; preview?: number; name?: string } = {},
+): string {
   const q =
-    opts.preview !== undefined ? `?preview=${opts.preview}` : opts.thumbnail ? "?thumbnail=1" : opts.download ? "?download=1" : "";
+    opts.preview !== undefined
+      ? `?preview=${opts.preview}`
+      : opts.thumbnail
+        ? "?thumbnail=1"
+        : opts.download
+          ? `?download=1${opts.name ? `&name=${encodeURIComponent(opts.name)}` : ""}`
+          : "";
   return apiLinkUrl(`/chat/rooms/${encodeURIComponent(room)}/media/${encodeURIComponent(eventId)}${q}`);
 }
 
@@ -199,4 +209,51 @@ export function fitBox(width: number | null | undefined, height: number | null |
   if (!width || !height || width <= 0 || height <= 0) return null;
   const scale = Math.min(1, max / Math.max(width, height));
   return { width: Math.max(48, Math.round(width * scale)), height: Math.max(48, Math.round(height * scale)) };
+}
+
+/** Names bridges give files the network sent without one (WhatsApp `image.jpg`, Telegram `image`). */
+const PLACEHOLDER_NAME = /^(image|video|audio|sticker|file|voice message|live_photo|photo|gif)(\.[a-z0-9]+)?$/i;
+
+const EXTENSIONS: Record<string, string> = {
+  "image/jpeg": ".jpg",
+  "image/png": ".png",
+  "image/gif": ".gif",
+  "image/webp": ".webp",
+  "image/heic": ".heic",
+  "video/mp4": ".mp4",
+  "video/quicktime": ".mov",
+  "video/webm": ".webm",
+  "audio/ogg": ".ogg",
+  "audio/mpeg": ".mp3",
+  "audio/mp4": ".m4a",
+  "application/pdf": ".pdf",
+};
+
+const pad = (n: number) => String(n).padStart(2, "0");
+
+/**
+ * The name a chat file downloads as: its own name when the network sent one
+ * (Slack, documents), else one in the manner of WhatsApp's app ("WhatsApp
+ * Image 2026-12-10 at 15.22.33.jpg", local time); with an extension from its
+ * type when the name has none.
+ */
+export function chatDownloadName(
+  filename: string | null | undefined,
+  msgtype: string | null | undefined,
+  mimetype: string | null | undefined,
+  ts: number | null | undefined,
+  networkName: string | null,
+): string {
+  const ext = EXTENSIONS[(mimetype ?? "").split(";")[0].trim().toLowerCase()] ?? "";
+  const given = (filename ?? "").trim();
+  let name = given;
+  if (!given || PLACEHOLDER_NAME.test(given)) {
+    const kind = { "m.image": "Image", "m.video": "Video", "m.audio": "Audio", "m.sticker": "Sticker" }[msgtype ?? ""] ?? "File";
+    const d = ts ? new Date(ts) : null;
+    const when = d ? ` ${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} at ${pad(d.getHours())}.${pad(d.getMinutes())}.${pad(d.getSeconds())}` : "";
+    // The time's dots are no extension: this name always gets the type's.
+    return `${networkName ? `${networkName} ` : ""}${kind}${when}${ext}`;
+  }
+  if (ext && !/\.[a-z0-9]{1,5}$/i.test(name)) name += ext;
+  return name;
 }
