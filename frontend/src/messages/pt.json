@@ -2021,7 +2021,13 @@
       "searchIndex": "Índice de pesquisa",
       "searchIndexing": "Indexando o histórico de chat… {percent}",
       "searchDone": "Todo o histórico de chat é pesquisável ({count, plural, one {# mensagem} other {# mensagens}})",
-      "searchPrivacy": "O Rave mantém neste servidor um índice de pesquisa das suas conversas, também das conversas criptografadas, como o índice do seu e-mail. Ele é apagado quando você se desconecta."
+      "searchPrivacy": "O Rave mantém neste servidor um índice de pesquisa das suas conversas, também das conversas criptografadas, como o índice do seu e-mail. Ele é apagado quando você se desconecta.",
+      "notifyLogin": "Notificações de {name} ({network})",
+      "mutedTitle": "Chats silenciados",
+      "mutedDescription": "Chats que definiu para apenas menções e respostas, desativou ou silenciou por algum tempo (no menu do chat: clique direito ou toque longo). Outras apps Matrix veem as mesmas definições.",
+      "mutedNone": "Nenhum chat silenciado.",
+      "unmute": "Reativar",
+      "unmuteNamed": "Reativar {name}"
     },
     "chatMatrix": {
       "title": "A sua conta Matrix",
@@ -3760,6 +3766,21 @@
     "copySource": "Copiar",
     "sourceCopied": "Código-fonte copiado",
     "sourceFailed": "Não foi possível carregar o código-fonte",
-    "closeSource": "Fechar"
+    "closeSource": "Fechar",
+    "notifyAll": "Todas as mensagens",
+    "notifyMentions": "Apenas menções e respostas",
+    "notifyOff": "Desativadas",
+    "snoozeHour": "Silenciar por 1 hora",
+    "snoozeEight": "Silenciar por 8 horas",
+    "snoozeMorning": "Silenciar até amanhã às 08:00",
+    "snoozeWeek": "Silenciar por uma semana",
+    "snoozedUntil": "Silenciado até {time}",
+    "unsnooze": "Reativar agora",
+    "notifyFailed": "Não foi possível alterar as notificações do chat: {error}",
+    "notifyMenu": "Notificações de {name}",
+    "notifyButton": "Notificações: {state}",
+    "notifyOffLabel": "Notificações desativadas",
+    "notifyMentionsLabel": "Apenas menções e respostas",
+    "notifySnoozedLabel": "Silenciado por algum tempo"
   }
 }

@@ -2021,7 +2021,13 @@
       "searchIndex": "Search index",
       "searchIndexing": "Indexing chat history… {percent}",
       "searchDone": "All chat history is searchable ({count, plural, one {# message} other {# messages}})",
-      "searchPrivacy": "Rave keeps a search index of your chats on this server, also of encrypted chats, like the index of your mail. It is deleted when you disconnect."
+      "searchPrivacy": "Rave keeps a search index of your chats on this server, also of encrypted chats, like the index of your mail. It is deleted when you disconnect.",
+      "notifyLogin": "Notifications from {name} ({network})",
+      "mutedTitle": "Muted chats",
+      "mutedDescription": "Chats you set to mentions and replies only, turned off or muted for a while (from a chat's menu: right-click or long press). Other Matrix apps see the same settings.",
+      "mutedNone": "No muted chats.",
+      "unmute": "Unmute",
+      "unmuteNamed": "Unmute {name}"
     },
     "chatMatrix": {
       "title": "Your Matrix account",
@@ -3760,6 +3766,21 @@
     "copySource": "Copy",
     "sourceCopied": "Source copied",
     "sourceFailed": "Couldn't load the source",
-    "closeSource": "Close"
+    "closeSource": "Close",
+    "notifyAll": "All messages",
+    "notifyMentions": "Mentions and replies only",
+    "notifyOff": "Off",
+    "snoozeHour": "Mute for 1 hour",
+    "snoozeEight": "Mute for 8 hours",
+    "snoozeMorning": "Mute until tomorrow 08:00",
+    "snoozeWeek": "Mute for a week",
+    "snoozedUntil": "Muted until {time}",
+    "unsnooze": "Unmute now",
+    "notifyFailed": "Could not change the chat's notifications: {error}",
+    "notifyMenu": "Notifications for {name}",
+    "notifyButton": "Notifications: {state}",
+    "notifyOffLabel": "Notifications off",
+    "notifyMentionsLabel": "Mentions and replies only",
+    "notifySnoozedLabel": "Muted for a while"
   }
 }

@@ -575,11 +575,11 @@ impl WebPush {
     #[cfg(feature = "matrix")]
     async fn chat_unread(&self, user_hash: &str) -> u32 {
         let Some(manager) = crate::matrix::global() else { return 0 };
-        let muted = db::pool::with_user_db(&self.db_pool_manager, user_hash, db::notification_preferences::get_preferences)
+        let (networks, logins) = db::pool::with_user_db(&self.db_pool_manager, user_hash, db::notification_preferences::get_preferences)
             .await
-            .map(|p| p.chat_muted_networks)
+            .map(|p| (p.chat_muted_networks, p.chat_muted_logins))
             .unwrap_or_default();
-        u32::try_from(manager.badge_unread(user_hash, &muted).await).unwrap_or(u32::MAX)
+        u32::try_from(manager.badge_unread(user_hash, &networks, &logins).await).unwrap_or(u32::MAX)
     }
 
     /// The unread count may have changed: unless one is already waiting,
@@ -706,9 +706,10 @@ impl WebPush {
     /// `matrix`): "<sender> in <room>", a short preview of the text when it
     /// was decrypted, one notification per room, kind `chat`. Not when
     /// notifications, chat notifications or those of the room's network
-    /// (`None`: a Matrix room not bridged) are off.
+    /// (`None`: a Matrix room not bridged) or of all its network `logins`
+    /// are off. (A room that is off or snoozed never gets here.)
     #[cfg(feature = "matrix")]
-    pub async fn push_chat(&self, user_hash: &str, room_id: &str, room: &str, sender: &str, body: Option<&str>, network: Option<&str>) -> Result<(), String> {
+    pub async fn push_chat(&self, user_hash: &str, room_id: &str, room: &str, sender: &str, body: Option<&str>, source: ChatSource<'_>) -> Result<(), String> {
         let subs = self.store.list(user_hash).await;
         if subs.is_empty() {
             tracing::debug!("Chat push: no devices");
@@ -717,8 +718,8 @@ impl WebPush {
         let prefs = db::pool::with_user_db(&self.db_pool_manager, user_hash, db::notification_preferences::get_preferences)
             .await
             .map_err(|e| format!("DB error: {e}"))?;
-        if !prefs.chat_notifies(network) {
-            tracing::debug!(network = network.unwrap_or("matrix"), "Chat push: off in the settings");
+        if !prefs.chat_notifies(source.network, source.logins) {
+            tracing::debug!(network = source.network.unwrap_or("matrix"), "Chat push: off in the settings");
             return Ok(());
         }
         let sound = prefs.sound;
@@ -926,6 +927,15 @@ enum SendError {
 }
 
 /// Spam and trash never notify, even when picked under Notifications.
+/// Where a chat message comes from, for the per-network and per-login
+/// notification settings: the room's network (`None`: a Matrix room not
+/// bridged) and the user's network logins it is in.
+#[cfg(feature = "matrix")]
+pub struct ChatSource<'a> {
+    pub network: Option<&'a str>,
+    pub logins: &'a [String],
+}
+
 #[cfg(test)]
 fn is_junk_or_trash(folder: &str) -> bool {
     crate::folder_kind::is_junk_or_trash_name(folder)

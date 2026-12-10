@@ -9,15 +9,16 @@ import type { ChatRoomsResponse } from "@/types/chat";
 
 /**
  * Unread chat messages on the Chat icon: the room list (kept live by the
- * WebSocket's chat events, no polling), without muted and low-priority rooms
- * and networks whose notifications are off. 0 when chat is off.
+ * WebSocket's chat events, no polling), without rooms that are off or snoozed,
+ * low-priority rooms and networks or logins whose notifications are off; rooms
+ * set to mentions count only mentions. 0 when chat is off.
  */
 export function useChatUnread(): number {
   const on = useChatConnected();
   const { data } = useChatRooms(on);
   const { data: prefs } = useNotificationPreferences();
   if (!on || !data) return 0;
-  return chatUnread(data.rooms, prefs?.chat_muted_networks ?? []);
+  return chatUnread(data.rooms, prefs?.chat_muted_networks ?? [], prefs?.chat_muted_logins ?? []);
 }
 
 /** What `POST /chat/read-all` answers. */

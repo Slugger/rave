@@ -2021,7 +2021,13 @@
       "searchIndex": "Indice di ricerca",
       "searchIndexing": "Indicizzazione della cronologia chat… {percent}",
       "searchDone": "Tutta la cronologia chat è ricercabile ({count, plural, one {# messaggio} other {# messaggi}})",
-      "searchPrivacy": "Rave conserva su questo server un indice di ricerca delle tue chat, anche di quelle cifrate, come l'indice della tua posta. Viene eliminato quando ti disconnetti."
+      "searchPrivacy": "Rave conserva su questo server un indice di ricerca delle tue chat, anche di quelle cifrate, come l'indice della tua posta. Viene eliminato quando ti disconnetti.",
+      "notifyLogin": "Notifiche da {name} ({network})",
+      "mutedTitle": "Chat silenziate",
+      "mutedDescription": "Le chat impostate su solo menzioni e risposte, disattivate o silenziate per un po’ (dal menu della chat: clic destro o pressione prolungata). Le altre app Matrix vedono le stesse impostazioni.",
+      "mutedNone": "Nessuna chat silenziata.",
+      "unmute": "Riattiva",
+      "unmuteNamed": "Riattiva {name}"
     },
     "chatMatrix": {
       "title": "Il tuo account Matrix",
@@ -3760,6 +3766,21 @@
     "copySource": "Copia",
     "sourceCopied": "Sorgente copiata",
     "sourceFailed": "Impossibile caricare la sorgente",
-    "closeSource": "Chiudi"
+    "closeSource": "Chiudi",
+    "notifyAll": "Tutti i messaggi",
+    "notifyMentions": "Solo menzioni e risposte",
+    "notifyOff": "Disattivate",
+    "snoozeHour": "Silenzia per 1 ora",
+    "snoozeEight": "Silenzia per 8 ore",
+    "snoozeMorning": "Silenzia fino a domani alle 08:00",
+    "snoozeWeek": "Silenzia per una settimana",
+    "snoozedUntil": "Silenziato fino a {time}",
+    "unsnooze": "Riattiva ora",
+    "notifyFailed": "Impossibile modificare le notifiche della chat: {error}",
+    "notifyMenu": "Notifiche per {name}",
+    "notifyButton": "Notifiche: {state}",
+    "notifyOffLabel": "Notifiche disattivate",
+    "notifyMentionsLabel": "Solo menzioni e risposte",
+    "notifySnoozedLabel": "Silenziato per un po’"
   }
 }

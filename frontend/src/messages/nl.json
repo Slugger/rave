@@ -2021,7 +2021,13 @@
       "searchIndex": "Zoekindex",
       "searchIndexing": "Chatgeschiedenis wordt geïndexeerd… {percent}",
       "searchDone": "De hele chatgeschiedenis is doorzoekbaar ({count, plural, one {# bericht} other {# berichten}})",
-      "searchPrivacy": "Rave houdt op deze server een zoekindex van je chats bij, ook van versleutelde chats, net als de index van je e-mail. Die wordt verwijderd wanneer je de verbinding verbreekt."
+      "searchPrivacy": "Rave houdt op deze server een zoekindex van je chats bij, ook van versleutelde chats, net als de index van je e-mail. Die wordt verwijderd wanneer je de verbinding verbreekt.",
+      "notifyLogin": "Meldingen van {name} ({network})",
+      "mutedTitle": "Gedempte chats",
+      "mutedDescription": "Chats die je op alleen vermeldingen en antwoorden hebt gezet, hebt uitgezet of tijdelijk hebt gedempt (via het menu van de chat: rechtsklik of lang drukken). Andere Matrix-apps zien dezelfde instellingen.",
+      "mutedNone": "Geen gedempte chats.",
+      "unmute": "Aanzetten",
+      "unmuteNamed": "{name} aanzetten"
     },
     "chatMatrix": {
       "title": "Je Matrix-account",
@@ -3760,6 +3766,21 @@
     "copySource": "Kopiëren",
     "sourceCopied": "Bron gekopieerd",
     "sourceFailed": "Kon de bron niet laden",
-    "closeSource": "Sluiten"
+    "closeSource": "Sluiten",
+    "notifyAll": "Alle berichten",
+    "notifyMentions": "Alleen vermeldingen en antwoorden",
+    "notifyOff": "Uit",
+    "snoozeHour": "1 uur dempen",
+    "snoozeEight": "8 uur dempen",
+    "snoozeMorning": "Dempen tot morgen 08:00",
+    "snoozeWeek": "Een week dempen",
+    "snoozedUntil": "Gedempt tot {time}",
+    "unsnooze": "Nu weer aanzetten",
+    "notifyFailed": "Meldingen van de chat konden niet worden gewijzigd: {error}",
+    "notifyMenu": "Meldingen voor {name}",
+    "notifyButton": "Meldingen: {state}",
+    "notifyOffLabel": "Meldingen uit",
+    "notifyMentionsLabel": "Alleen vermeldingen en antwoorden",
+    "notifySnoozedLabel": "Tijdelijk gedempt"
   }
 }

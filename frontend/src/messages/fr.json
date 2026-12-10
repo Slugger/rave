@@ -2021,7 +2021,13 @@
       "searchIndex": "Index de recherche",
       "searchIndexing": "Indexation de l'historique des conversations… {percent}",
       "searchDone": "Tout l'historique des conversations est consultable ({count, plural, one {# message} other {# messages}})",
-      "searchPrivacy": "Rave conserve sur ce serveur un index de recherche de vos conversations, y compris des conversations chiffrées, comme l'index de vos e-mails. Il est supprimé lorsque vous vous déconnectez."
+      "searchPrivacy": "Rave conserve sur ce serveur un index de recherche de vos conversations, y compris des conversations chiffrées, comme l'index de vos e-mails. Il est supprimé lorsque vous vous déconnectez.",
+      "notifyLogin": "Notifications de {name} ({network})",
+      "mutedTitle": "Discussions en sourdine",
+      "mutedDescription": "Les discussions réglées sur mentions et réponses uniquement, désactivées ou coupées temporairement (depuis le menu de la discussion : clic droit ou appui long). Les autres applications Matrix voient les mêmes réglages.",
+      "mutedNone": "Aucune discussion en sourdine.",
+      "unmute": "Réactiver",
+      "unmuteNamed": "Réactiver {name}"
     },
     "chatMatrix": {
       "title": "Votre compte Matrix",
@@ -3760,6 +3766,21 @@
     "copySource": "Copier",
     "sourceCopied": "Source copiée",
     "sourceFailed": "Impossible de charger la source",
-    "closeSource": "Fermer"
+    "closeSource": "Fermer",
+    "notifyAll": "Tous les messages",
+    "notifyMentions": "Mentions et réponses uniquement",
+    "notifyOff": "Désactivées",
+    "snoozeHour": "Couper pendant 1 heure",
+    "snoozeEight": "Couper pendant 8 heures",
+    "snoozeMorning": "Couper jusqu’à demain 08:00",
+    "snoozeWeek": "Couper pendant une semaine",
+    "snoozedUntil": "Coupé jusqu’à {time}",
+    "unsnooze": "Réactiver maintenant",
+    "notifyFailed": "Impossible de modifier les notifications de la discussion : {error}",
+    "notifyMenu": "Notifications pour {name}",
+    "notifyButton": "Notifications : {state}",
+    "notifyOffLabel": "Notifications désactivées",
+    "notifyMentionsLabel": "Mentions et réponses uniquement",
+    "notifySnoozedLabel": "Coupé temporairement"
   }
 }

@@ -131,6 +131,9 @@ export interface ChatLast extends ChatShown {
   own: boolean;
 }
 
+/** How a room notifies. */
+export type ChatNotifyLevel = "all" | "mentions" | "off";
+
 export interface ChatRoom {
   id: string;
   name: string | null;
@@ -140,8 +143,19 @@ export interface ChatRoom {
   direct: boolean;
   unread: number;
   notifications: number;
-  /** Muted in Matrix (push rules): left out of the Chat icon's count (older servers leave it out). */
+  /** Muted in Matrix (push rules), or snoozed: left out of the Chat icon's count (older servers leave it out). */
   muted?: boolean;
+  /**
+   * The room's notification level (Matrix push rules, shared with other clients): every message,
+   * mentions and replies only, or none (also while snoozed). Older servers leave it out.
+   */
+  notify?: ChatNotifyLevel;
+  /** The level is the user's own choice for this room (not the account's default). */
+  notify_custom?: boolean;
+  /** Muted for a while: when it goes back (ms), else null. */
+  snoozed_until?: number | null;
+  /** The user's network logins the room is in (`whatsapp:46700000000`), as far as the bridge says. */
+  logins?: string[];
   /** Tagged low priority: left out of the Chat icon's count. */
   low_priority?: boolean;
   /** When the last message was sent, ms; null when the room has none. */
@@ -322,6 +336,8 @@ export interface BridgeLogin {
   id: string;
   name: string;
   state: string;
+  /** What `chat_muted_logins` holds to mute this login's chats (`whatsapp:46700000000`); older servers leave it out. */
+  mute_key?: string;
 }
 
 export interface BridgeInputField {

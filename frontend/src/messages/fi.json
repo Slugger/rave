@@ -2021,7 +2021,13 @@
       "searchIndex": "Hakuhakemisto",
       "searchIndexing": "Chat-historiaa indeksoidaan… {percent}",
       "searchDone": "Koko chat-historia on haettavissa ({count, plural, one {# viesti} other {# viestiä}})",
-      "searchPrivacy": "Rave säilyttää keskusteluistasi hakuhakemistoa tällä palvelimella, myös salatuista keskusteluista, kuten sähköpostisi hakemistoa. Se poistetaan, kun katkaiset yhteyden."
+      "searchPrivacy": "Rave säilyttää keskusteluistasi hakuhakemistoa tällä palvelimella, myös salatuista keskusteluista, kuten sähköpostisi hakemistoa. Se poistetaan, kun katkaiset yhteyden.",
+      "notifyLogin": "Ilmoitukset tililtä {name} ({network})",
+      "mutedTitle": "Mykistetyt keskustelut",
+      "mutedDescription": "Keskustelut, jotka asetit vain maininnoille ja vastauksille, poistit käytöstä tai mykistit hetkeksi (keskustelun valikosta: oikea napsautus tai pitkä painallus). Muut Matrix-sovellukset näkevät samat asetukset.",
+      "mutedNone": "Ei mykistettyjä keskusteluja.",
+      "unmute": "Poista mykistys",
+      "unmuteNamed": "Poista mykistys: {name}"
     },
     "chatMatrix": {
       "title": "Matrix-tilisi",
@@ -3760,6 +3766,21 @@
     "copySource": "Kopioi",
     "sourceCopied": "Lähde kopioitu",
     "sourceFailed": "Lähdettä ei voitu ladata",
-    "closeSource": "Sulje"
+    "closeSource": "Sulje",
+    "notifyAll": "Kaikki viestit",
+    "notifyMentions": "Vain maininnat ja vastaukset",
+    "notifyOff": "Pois",
+    "snoozeHour": "Mykistä 1 tunniksi",
+    "snoozeEight": "Mykistä 8 tunniksi",
+    "snoozeMorning": "Mykistä huomiseen klo 08:00 asti",
+    "snoozeWeek": "Mykistä viikoksi",
+    "snoozedUntil": "Mykistetty {time} asti",
+    "unsnooze": "Poista mykistys nyt",
+    "notifyFailed": "Keskustelun ilmoituksia ei voitu muuttaa: {error}",
+    "notifyMenu": "Ilmoitukset: {name}",
+    "notifyButton": "Ilmoitukset: {state}",
+    "notifyOffLabel": "Ilmoitukset pois",
+    "notifyMentionsLabel": "Vain maininnat ja vastaukset",
+    "notifySnoozedLabel": "Mykistetty hetkeksi"
   }
 }

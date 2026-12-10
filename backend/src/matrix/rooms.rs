@@ -62,6 +62,10 @@ pub struct BridgeInfo {
     pub network: String,
     pub room_type: Option<String>,
     pub bot: Option<String>,
+    /// The network login the portal belongs to (bridgev2 `channel` →
+    /// `fi.mau.receiver`): set for chats of one login (DMs), not for groups
+    /// several of the user's logins share.
+    pub receiver: Option<String>,
 }
 
 /// What is looked up once per room and run.
@@ -101,6 +105,7 @@ pub fn bridge_info(event_json: &str) -> Option<BridgeInfo> {
         network,
         room_type: s("com.beeper.room_type.v2").or_else(|| s("com.beeper.room_type")),
         bot: s("bridgebot"),
+        receiver: c["channel"]["fi.mau.receiver"].as_str().filter(|s| !s.is_empty()).map(str::to_string),
     })
 }
 
@@ -332,6 +337,11 @@ pub struct RoomMeta {
     /// id): messages they send from the phone come from these, and their
     /// name and picture stand for the user in that bridge's rooms.
     own_ghosts: Mutex<HashMap<String, String>>,
+    /// The user's network logins by their ghost: ghost → login key
+    /// (`whatsapp:46700000000`, see [`super::mute`]).
+    own_logins: Mutex<HashMap<String, String>>,
+    /// Notification levels and snoozes of the rooms.
+    pub mute: super::mute::Mute,
     /// Global profiles of senders whose room membership lacks a display name
     /// or avatar (a bridge ghost that joined before the bridge named it):
     /// when asked, and what came back (`None`: the lookup failed).
@@ -353,11 +363,13 @@ pub struct RoomMeta {
 impl RoomMeta {
     pub fn new(client: Client, fetch_bridge_state: bool, bots: Vec<String>, names: Option<std::sync::Arc<super::names::ContactNames>>) -> Self {
         Self {
+            mute: super::mute::Mute::new(client.clone()),
             client,
             fetch_bridge_state,
             bots,
             bridged: Mutex::new(HashMap::new()),
             own_ghosts: Mutex::new(HashMap::new()),
+            own_logins: Mutex::new(HashMap::new()),
             profiles: Mutex::new(HashMap::new()),
             names,
             external: None,
@@ -489,6 +501,39 @@ impl RoomMeta {
 
     pub fn set_own_ghosts(&self, ghosts: HashMap<String, String>) {
         *self.own_ghosts.lock().unwrap() = ghosts;
+    }
+
+    pub fn set_own_logins(&self, logins: HashMap<String, String>) {
+        *self.own_logins.lock().unwrap() = logins;
+    }
+
+    /// The user's network logins a bridged room is in, as login keys
+    /// (`whatsapp:46700000000`, lower case): the portal's receiver when the
+    /// bridge names one; else the only login on that network; else those
+    /// whose own ghost is a member. Empty for rooms not bridged, or when
+    /// nothing tells (a group shared by two logins, double puppeted).
+    pub async fn logins(&self, room: &Room) -> Vec<String> {
+        let Some(info) = self.bridge(room).await.info else { return Vec::new() };
+        if let Some(r) = &info.receiver {
+            return vec![super::mute::login_key(&info.network, r)];
+        }
+        let prefix = format!("{}:", info.network);
+        let mine: Vec<(String, String)> =
+            self.own_logins.lock().unwrap().iter().filter(|(_, k)| k.starts_with(&prefix)).map(|(g, k)| (g.clone(), k.clone())).collect();
+        if let [(_, one)] = mine.as_slice() {
+            return vec![one.clone()];
+        }
+        let mut out = Vec::new();
+        for (ghost, key) in mine {
+            let Ok(id) = UserId::parse(ghost.as_str()) else { continue };
+            if let Ok(Some(m)) = room.get_member_no_sync(&id).await
+                && *m.membership() == MembershipState::Join
+            {
+                out.push(key);
+            }
+        }
+        out.sort();
+        out
     }
 
     /// Whether a sender is the user: their Matrix ID or one of their ghosts.
@@ -866,6 +911,7 @@ impl RoomMeta {
         let room_type = bridge.info.as_ref().and_then(|i| i.room_type.as_deref());
         let group = is_group(room_type, direct, room.name().is_some_and(|n| !n.is_empty()), room.joined_members_count(), bots_joined);
         let (last, ts) = self.last(room).await.unzip();
+        let (notify, notify_custom) = self.mute.level(room).await;
         json!({
             "id": room.room_id().as_str(),
             "name": self.room_name(room).await,
@@ -879,9 +925,17 @@ impl RoomMeta {
             "homeserver": self.external,
             "unread": room.num_unread_messages(),
             "notifications": room.num_unread_notifications(),
-            // Muted in Matrix (push rules), or tagged low priority: left out
-            // of the Chat icon's count (`crate::unread_badge::chat_room_counts`).
-            "muted": matches!(room.user_defined_notification_mode().await, Some(matrix_sdk::notification_settings::RoomNotificationMode::Mute)),
+            // The notification level (`all`, `mentions`, `off`; Matrix push
+            // rules, `off` while snoozed), whether it is the user's own for
+            // the room, and until when it is snoozed (ms, else null). `muted`
+            // (`off`) for older web apps. Low priority, `off` and muted
+            // networks or logins are left out of the Chat icon's count
+            // (`crate::unread_badge::chat_room_badge`).
+            "notify": notify.as_str(),
+            "notify_custom": notify_custom,
+            "snoozed_until": self.mute.snoozed_until(room.room_id()),
+            "muted": notify == super::mute::Level::Off,
+            "logins": self.logins(room).await,
             "low_priority": room.is_low_priority(),
             // Marked unread by the user (here or in another client).
             "marked_unread": room.is_marked_unread(),
@@ -1003,7 +1057,7 @@ mod tests {
         let ev = r#"{"type":"m.bridge","state_key":"net.example://whatsapp/1","content":{"bridgebot":"@whatsappbot:chat.example.com","protocol":{"id":"whatsapp","displayname":"WhatsApp"},"com.beeper.room_type":"dm"}}"#;
         assert_eq!(
             bridge_info(ev),
-            Some(BridgeInfo { network: "whatsapp".into(), room_type: Some("dm".into()), bot: Some("@whatsappbot:chat.example.com".into()) })
+            Some(BridgeInfo { network: "whatsapp".into(), room_type: Some("dm".into()), bot: Some("@whatsappbot:chat.example.com".into()), receiver: None })
         );
         let v2 = r#"{"type":"m.bridge","content":{"protocol":{"id":"signal"},"com.beeper.room_type":"dm","com.beeper.room_type.v2":"group_dm"}}"#;
         assert_eq!(bridge_info(v2).unwrap().room_type.as_deref(), Some("group_dm"));
@@ -1011,6 +1065,9 @@ mod tests {
         assert_eq!(bridge_info(old).map(|i| i.network).as_deref(), Some("signal"));
         let slack = r#"{"type":"m.bridge","content":{"protocol":{"id":"slackgo","displayname":"Slack"}}}"#;
         assert_eq!(bridge_info(slack).map(|i| i.network).as_deref(), Some("slack"));
+        // bridgev2: the login a portal belongs to.
+        let dm = r#"{"type":"m.bridge","content":{"protocol":{"id":"whatsapp"},"channel":{"id":"46700000002@s.whatsapp.net","fi.mau.receiver":"46700000001"}}}"#;
+        assert_eq!(bridge_info(dm).unwrap().receiver.as_deref(), Some("46700000001"));
         assert_eq!(bridge_info(r#"{"type":"m.room.name","content":{"protocol":{"id":"x"}}}"#), None);
         assert_eq!(bridge_info(r#"{"type":"m.bridge","content":{}}"#), None);
         assert_eq!(bridge_info("nope"), None);

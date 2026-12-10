@@ -238,7 +238,11 @@ describe("message actions", () => {
 
 describe("chat list", () => {
   it("marks a chat marked unread with a dot", () => {
-    render(<RoomList rooms={[{ ...ROOM, marked_unread: true }]} loading={false} error={false} activeId={null} onOpen={vi.fn()} />);
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <RoomList rooms={[{ ...ROOM, marked_unread: true }]} loading={false} error={false} activeId={null} onOpen={vi.fn()} />
+      </QueryClientProvider>,
+    );
     expect(screen.getByTestId("chat-marked-unread")).toBeTruthy();
   });
 });

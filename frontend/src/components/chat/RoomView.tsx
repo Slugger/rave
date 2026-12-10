@@ -1,7 +1,7 @@
 "use client";
 
 import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { ChevronLeft, File, Film, Image as ImageIcon, Loader2, MessageSquareText, Music, X } from "lucide-react";
+import { AtSign, Bell, BellOff, ChevronLeft, File, Film, Image as ImageIcon, Loader2, MessageSquareText, Music, X } from "lucide-react";
 import { ChatAvatar } from "./ChatAvatar";
 import { ChatMediaView, LinkPreviewCard } from "./ChatMedia";
 import { DisappearingMark, ForwardedLabel, SpecialContent, SystemLine } from "./ChatSpecial";
@@ -25,6 +25,8 @@ import type { ChatMessage, ChatRoom } from "@/types/chat";
 import { MessageBody } from "./MessageBody";
 import { NetworkBadge, RoomAvatar } from "./RoomList";
 import { useShownLabel } from "./useShownLabel";
+import { useRoomNotifyMenu } from "./RoomNotifyMenu";
+import { isSnoozed, notifyMark } from "@/lib/chatNotify";
 import { MessageReactions } from "./MessageReactions";
 import { MessageActionSheet, MessageToolbar } from "./MessageToolbar";
 import { useMessageActions } from "./useMessageActions";
@@ -534,6 +536,33 @@ function ThreadPanel({
  * scrolled to the top), answers and threads, and the composer (see
  * Composer). What is shown is marked read.
  */
+/** The header's bell: how the chat notifies, and its menu (also right-click / long press on the chat's row). */
+function RoomNotifyButton({ room }: { room: ChatRoom }) {
+  const t = useTranslations("chat");
+  const menu = useRoomNotifyMenu(room);
+  const mark = notifyMark(room);
+  const Icon = mark === "off" ? BellOff : mark === "mentions" ? AtSign : Bell;
+  const state = mark === "off" ? (isSnoozed(room) ? t("notifySnoozedLabel") : t("notifyOffLabel")) : mark === "mentions" ? t("notifyMentionsLabel") : t("notifyAll");
+  return (
+    <>
+      <Button
+        variant="ghost"
+        size="icon"
+        className="ml-auto shrink-0"
+        aria-label={t("notifyButton", { state })}
+        title={state}
+        aria-haspopup="menu"
+        data-testid="chat-notify-button"
+        data-notify={mark ?? "all"}
+        onClick={(e) => menu.openAt(e.currentTarget)}
+      >
+        <Icon className={cn("size-4", mark && "text-muted-foreground")} />
+      </Button>
+      {menu.menu}
+    </>
+  );
+}
+
 export function RoomView({ room, onBack }: { room: ChatRoom; onBack?: () => void }) {
   const t = useTranslations("chat");
   const mobile = useIsMobile();
@@ -739,6 +768,7 @@ export function RoomView({ room, onBack }: { room: ChatRoom; onBack?: () => void
           <RoomAvatar room={room} className="size-8" />
           <h2 className="min-w-0 truncate text-sm font-semibold">{roomTitle(room)}</h2>
           <NetworkBadge network={room.network} server={room.homeserver} />
+          <RoomNotifyButton room={room} />
         </div>
         {room.account === "external" && (timeline.data?.utd ?? 0) > 0 && (
           <p className="border-b border-border bg-muted/40 px-3 py-1.5 text-xs text-muted-foreground" data-testid="chat-utd-hint">

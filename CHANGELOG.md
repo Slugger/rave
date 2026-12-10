@@ -94,6 +94,14 @@ version may change configuration or behaviour. Details of each change are in
 - **Meeting dot on the Calendar icon** (rail and phone's bottom bar): filled while a meeting is in
   progress, a ring when one starts within 15 minutes; the tooltip says which ("Now: Standup (until
   14:30)", "+1" for more). Its menu opens the meeting or joins its meeting link.
+- **Chat (experimental, `matrix` builds): notifications per chat.** A chat's menu (right-click,
+  long press or ⋮ in the chat list, the bell in its header) sets it to all messages, mentions and
+  replies only (for busy groups) or off, kept in your Matrix push rules so other Matrix apps
+  follow it; or mutes it for 1 hour, 8 hours, until tomorrow 08:00 or a week, after which it goes
+  back by itself, also across restarts. Chats that are off or muted send no push and leave the
+  Chat icon's count; their own count stays in the list, greyed, with a crossed-out bell. Settings
+  → Chat can also turn off one of several accounts on a network (two WhatsApp numbers, two Slack
+  workspaces) and lists the muted chats with an Unmute button.
 - **Chat (experimental, `matrix` builds): unread count on the Chat icon** (rail and phone's bottom
   bar): the unread messages of chats that notify (not muted in Matrix, not low priority, not on a
   network whose notifications are off in Settings → Chat). The tab title, favicon and app icon show

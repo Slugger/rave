@@ -371,6 +371,7 @@ const MIGRATIONS: &[(u32, &str)] = &[
     (108, include_str!("../../migrations/V108__inbox_source_filtered_accounts.sql")),
     (109, include_str!("../../migrations/V109__date_recheck.sql")),
     (110, include_str!("../../migrations/V110__chat_search_index.sql")),
+    (111, include_str!("../../migrations/V111__chat_snooze.sql")),
 ];
 
 #[cfg(test)]

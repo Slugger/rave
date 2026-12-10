@@ -32,6 +32,7 @@ pub mod external;
 pub mod index;
 pub mod internal;
 pub mod media;
+pub mod mute;
 pub mod names;
 pub mod rooms;
 pub mod special;
@@ -453,22 +454,29 @@ impl MatrixManager {
     }
 
     /// Unread chat messages for the app badge, as the Chat icon counts them
-    /// (`crate::unread_badge::chat_room_counts`): rooms of all the user's
-    /// accounts, not muted, not low priority, not on a network in
-    /// `muted_networks`.
-    pub async fn badge_unread(&self, user: &str, muted_networks: &[String]) -> u64 {
+    /// (`crate::unread_badge::chat_room_badge`): rooms of all the user's
+    /// accounts, by their notification level, not low priority, not on a
+    /// network or login whose notifications are off.
+    pub async fn badge_unread(&self, user: &str, muted_networks: &[String], muted_logins: &[String]) -> u64 {
         let mut n = 0;
         for c in self.all(user).await {
             for room in c.client.joined_rooms() {
-                let count = crate::unread_badge::chat_room_unread(room.num_unread_messages(), room.num_unread_notifications());
-                if count == 0 || room.is_low_priority() {
+                let (unread, notifications) = (room.num_unread_messages(), room.num_unread_notifications());
+                if crate::unread_badge::chat_room_unread(unread, notifications) == 0 || room.is_low_priority() {
                     continue;
                 }
-                let muted = matches!(room.user_defined_notification_mode().await, Some(matrix_sdk::notification_settings::RoomNotificationMode::Mute));
+                let (level, _) = c.meta.mute.level(&room).await;
                 let network = c.meta.network(&room).await;
-                if crate::unread_badge::chat_room_counts(muted, false, network.as_deref(), muted_networks) {
-                    n += count;
-                }
+                let logins = c.meta.logins(&room).await;
+                let r = crate::unread_badge::ChatBadgeRoom {
+                    notify: level.as_str(),
+                    low_priority: false,
+                    network: network.as_deref(),
+                    logins: &logins,
+                    unread,
+                    notifications,
+                };
+                n += crate::unread_badge::chat_room_badge(&r, muted_networks, muted_logins);
             }
         }
         n
@@ -602,6 +610,8 @@ impl MatrixManager {
         }
         let meta = Arc::new(meta);
         let refresh_own = Arc::new(Notify::new());
+        // Snoozed rooms: back to their level when the time is up.
+        tasks.push(mute::spawn_task(meta.clone(), client.clone(), self.event_bus.clone(), self.db.clone(), user.to_string(), account));
 
         // Another of the user's devices asks to verify this one.
         let verifier = Arc::new(verify::Verifier::default());
@@ -723,6 +733,16 @@ impl MatrixManager {
                 })
                 .await;
         }
+        // Rooms set to mentions: replies to the user's messages, and mentions
+        // of their network ghosts, that the push rules do not notify about
+        // ([`mute::extra_push`]).
+        {
+            let (user, stats, meta, viewing) = (user.to_string(), stats.clone(), meta.clone(), viewing.clone());
+            client.add_event_handler(move |_: OriginalSyncRoomMessageEvent, room: Room, raw: RawEvent| {
+                let (user, stats, meta, viewing) = (user.clone(), stats.clone(), meta.clone(), viewing.clone());
+                async move { notify_mentions_mode(&user, raw, room, &meta, &viewing, connected_at, stats).await }
+            });
+        }
 
         // Offline mode: when the homeserver cannot be reached (not up yet,
         // restarting) the service checks /versions and syncs again by itself.
@@ -838,15 +858,19 @@ impl MatrixManager {
             tasks.push(tokio::spawn(async move {
                 loop {
                     if let Some(mxid) = client.user_id().map(|u| u.to_string()) {
-                        let mut ghosts = HashMap::new();
+                        let (mut ghosts, mut logins) = (HashMap::new(), HashMap::new());
                         for b in bridges.configs() {
                             let Some(p) = bridges.provisioner(&b.id) else { continue };
                             match p.whoami(&mxid).await {
-                                Ok(w) => ghosts.extend(bridges::own_ghosts(b, &w, &server).into_iter().map(|g| (g, b.id.clone()))),
+                                Ok(w) => {
+                                    ghosts.extend(bridges::own_ghosts(b, &w, &server).into_iter().map(|g| (g, b.id.clone())));
+                                    logins.extend(bridges::own_logins(b, &w, &server));
+                                }
                                 Err(e) => tracing::debug!(bridge = %b.id, error = %e, "Matrix: whoami for own ghosts"),
                             }
                         }
                         meta.set_own_ghosts(ghosts);
+                        meta.set_own_logins(logins);
                     }
                     tokio::select! {
                         _ = wake.notified() => {}
@@ -1194,6 +1218,59 @@ async fn notify(
     if ev.origin_server_ts() < connected_at || meta.is_own(ev.sender().as_str()) {
         return;
     }
+    // Snoozed, or muted a moment ago (the rules here may lag behind).
+    if meta.mute.level(&room).await.0 == mute::Level::Off {
+        tracing::debug!(user = %short(user), "Matrix: no push for a room that is off");
+        return;
+    }
+    push_event(user, ev, room, meta, viewing, stats).await;
+}
+
+/// A message in a room set to mentions that the push rules did not notify
+/// about but Rave does ([`mute::extra_push`]): a reply to one of the user's
+/// messages, or a mention of their network ghost.
+async fn notify_mentions_mode(
+    user: &str,
+    raw: RawEvent,
+    room: Room,
+    meta: &RoomMeta,
+    viewing: &Viewing,
+    connected_at: MilliSecondsSinceUnixEpoch,
+    stats: Arc<std::sync::Mutex<SyncStats>>,
+) {
+    let Ok(v) = serde_json::from_str::<serde_json::Value>(raw.get()) else { return };
+    let sender = v["sender"].as_str().unwrap_or_default();
+    if v["origin_server_ts"].as_u64().is_none_or(|ts| ts < u64::from(connected_at.0)) || meta.is_own(sender) {
+        return;
+    }
+    let (level, _) = meta.mute.level(&room).await;
+    if level != mute::Level::Mentions {
+        return;
+    }
+    let content = &v["content"];
+    let mentioned = mute::mentions_own(content, |id| meta.is_own(id));
+    let mut reply_to_own = false;
+    if !mentioned
+        && let Some(target) = mute::reply_target(content).and_then(|t| matrix_sdk::ruma::OwnedEventId::try_from(t).ok())
+        && let Ok(ev) = room.load_or_fetch_event(&target, None).await
+        && let Ok(Some(s)) = ev.raw().get_field::<String>("sender")
+    {
+        reply_to_own = meta.is_own(&s);
+    }
+    if !mentioned && !reply_to_own {
+        return;
+    }
+    let raw_ev = matrix_sdk::ruma::serde::Raw::<AnySyncTimelineEvent>::from_json(raw.0.clone());
+    let rules_notify = matches!(room.event_push_actions(&raw_ev).await, Ok(Some(actions)) if actions.iter().any(|a| a.should_notify()));
+    if !mute::extra_push(level, rules_notify, mentioned, reply_to_own) {
+        return;
+    }
+    let Ok(ev) = raw_ev.deserialize() else { return };
+    push_event(user, ev, room, meta, viewing, stats).await;
+}
+
+/// Push a message (see [`notify`]): not for the room open in front, nor edits.
+async fn push_event(user: &str, ev: AnySyncTimelineEvent, room: Room, meta: &RoomMeta, viewing: &Viewing, stats: Arc<std::sync::Mutex<SyncStats>>) {
     if viewing.is_open(room.room_id(), Instant::now()) {
         tracing::debug!(user = %short(user), "Matrix: no push for the room open in front");
         return;
@@ -1227,10 +1304,11 @@ async fn notify(
         None => meta.sender_name(&room, ev.sender().as_str()).await,
     };
     let network = meta.network(&room).await;
-    tracing::info!(user = %short(user), latency_ms = latency, encrypted_undecrypted = body.is_none(), "Matrix: chat_push_call");
+    let logins = meta.logins(&room).await;
+    tracing::info!(user = %short(user), latency_ms = latency, encrypted_undecrypted = body.is_none(), event = %ev.event_id(), "Matrix: chat_push_call");
     if let Some(push) = crate::web_push::global() {
         let room_id = room.room_id().to_string();
-        if let Err(e) = push.push_chat(user, &room_id, &room_name, &sender, body.as_deref(), network.as_deref()).await {
+        if let Err(e) = push.push_chat(user, &room_id, &room_name, &sender, body.as_deref(), crate::web_push::ChatSource { network: network.as_deref(), logins: &logins }).await {
             tracing::warn!(error = %e, "Chat push failed");
         }
     }

@@ -2021,7 +2021,13 @@
       "searchIndex": "Suchindex",
       "searchIndexing": "Chatverlauf wird indexiert… {percent}",
       "searchDone": "Der gesamte Chatverlauf ist durchsuchbar ({count, plural, one {# Nachricht} other {# Nachrichten}})",
-      "searchPrivacy": "Rave führt auf diesem Server einen Suchindex deiner Chats, auch verschlüsselter Chats, wie den Index deiner E-Mails. Er wird gelöscht, wenn du die Verbindung trennst."
+      "searchPrivacy": "Rave führt auf diesem Server einen Suchindex deiner Chats, auch verschlüsselter Chats, wie den Index deiner E-Mails. Er wird gelöscht, wenn du die Verbindung trennst.",
+      "notifyLogin": "Benachrichtigungen von {name} ({network})",
+      "mutedTitle": "Stummgeschaltete Chats",
+      "mutedDescription": "Chats, die du auf Erwähnungen und Antworten beschränkt, ausgeschaltet oder vorübergehend stummgeschaltet hast (im Menü des Chats: Rechtsklick oder langes Drücken). Andere Matrix-Apps sehen dieselben Einstellungen.",
+      "mutedNone": "Keine stummgeschalteten Chats.",
+      "unmute": "Einschalten",
+      "unmuteNamed": "{name} wieder einschalten"
     },
     "chatMatrix": {
       "title": "Ihr Matrix-Konto",
@@ -3760,6 +3766,21 @@
     "copySource": "Kopieren",
     "sourceCopied": "Quelltext kopiert",
     "sourceFailed": "Der Quelltext konnte nicht geladen werden",
-    "closeSource": "Schließen"
+    "closeSource": "Schließen",
+    "notifyAll": "Alle Nachrichten",
+    "notifyMentions": "Nur Erwähnungen und Antworten",
+    "notifyOff": "Aus",
+    "snoozeHour": "1 Stunde stummschalten",
+    "snoozeEight": "8 Stunden stummschalten",
+    "snoozeMorning": "Bis morgen 08:00 stummschalten",
+    "snoozeWeek": "Eine Woche stummschalten",
+    "snoozedUntil": "Stumm bis {time}",
+    "unsnooze": "Jetzt wieder einschalten",
+    "notifyFailed": "Benachrichtigungen des Chats konnten nicht geändert werden: {error}",
+    "notifyMenu": "Benachrichtigungen für {name}",
+    "notifyButton": "Benachrichtigungen: {state}",
+    "notifyOffLabel": "Benachrichtigungen aus",
+    "notifyMentionsLabel": "Nur Erwähnungen und Antworten",
+    "notifySnoozedLabel": "Vorübergehend stumm"
   }
 }

@@ -2021,7 +2021,13 @@
       "searchIndex": "Sökindex",
       "searchIndexing": "Indexerar chatthistoriken… {percent}",
       "searchDone": "All chatthistorik går att söka i ({count, plural, one {# meddelande} other {# meddelanden}})",
-      "searchPrivacy": "Rave har ett sökindex över dina chattar på den här servern, även över krypterade chattar, precis som indexet över din e-post. Det tas bort när du kopplar från."
+      "searchPrivacy": "Rave har ett sökindex över dina chattar på den här servern, även över krypterade chattar, precis som indexet över din e-post. Det tas bort när du kopplar från.",
+      "notifyLogin": "Aviseringar från {name} ({network})",
+      "mutedTitle": "Tystade chattar",
+      "mutedDescription": "Chattar du satt till bara omnämnanden och svar, stängt av eller tystat en stund (från chattens meny: högerklick eller långt tryck). Andra Matrix-appar ser samma inställningar.",
+      "mutedNone": "Inga tystade chattar.",
+      "unmute": "Slå på ljudet",
+      "unmuteNamed": "Slå på ljudet för {name}"
     },
     "chatMatrix": {
       "title": "Ditt Matrix-konto",
@@ -3760,6 +3766,21 @@
     "copySource": "Kopiera",
     "sourceCopied": "Källan kopierad",
     "sourceFailed": "Kunde inte hämta källan",
-    "closeSource": "Stäng"
+    "closeSource": "Stäng",
+    "notifyAll": "Alla meddelanden",
+    "notifyMentions": "Bara omnämnanden och svar",
+    "notifyOff": "Av",
+    "snoozeHour": "Tysta i 1 timme",
+    "snoozeEight": "Tysta i 8 timmar",
+    "snoozeMorning": "Tysta till i morgon 08:00",
+    "snoozeWeek": "Tysta i en vecka",
+    "snoozedUntil": "Tystad till {time}",
+    "unsnooze": "Slå på ljudet nu",
+    "notifyFailed": "Kunde inte ändra chattens aviseringar: {error}",
+    "notifyMenu": "Aviseringar för {name}",
+    "notifyButton": "Aviseringar: {state}",
+    "notifyOffLabel": "Aviseringar av",
+    "notifyMentionsLabel": "Bara omnämnanden och svar",
+    "notifySnoozedLabel": "Tystad en stund"
   }
 }

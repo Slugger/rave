@@ -2021,7 +2021,13 @@
       "searchIndex": "Søgeindeks",
       "searchIndexing": "Indekserer chathistorikken… {percent}",
       "searchDone": "Hele chathistorikken er søgbar ({count, plural, one {# besked} other {# beskeder}})",
-      "searchPrivacy": "Rave har et søgeindeks over dine chats på denne server, også over krypterede chats, ligesom indekset over din mail. Det slettes, når du afbryder forbindelsen."
+      "searchPrivacy": "Rave har et søgeindeks over dine chats på denne server, også over krypterede chats, ligesom indekset over din mail. Det slettes, når du afbryder forbindelsen.",
+      "notifyLogin": "Notifikationer fra {name} ({network})",
+      "mutedTitle": "Chats uden lyd",
+      "mutedDescription": "Chats, du har sat til kun omtaler og svar, slået fra eller gjort lydløse et stykke tid (fra chattens menu: højreklik eller langt tryk). Andre Matrix-apps ser de samme indstillinger.",
+      "mutedNone": "Ingen chats uden lyd.",
+      "unmute": "Slå lyden til",
+      "unmuteNamed": "Slå lyden til for {name}"
     },
     "chatMatrix": {
       "title": "Din Matrix-konto",
@@ -3760,6 +3766,21 @@
     "copySource": "Kopiér",
     "sourceCopied": "Kilden er kopieret",
     "sourceFailed": "Kunne ikke hente kilden",
-    "closeSource": "Luk"
+    "closeSource": "Luk",
+    "notifyAll": "Alle beskeder",
+    "notifyMentions": "Kun omtaler og svar",
+    "notifyOff": "Fra",
+    "snoozeHour": "Slå lyden fra i 1 time",
+    "snoozeEight": "Slå lyden fra i 8 timer",
+    "snoozeMorning": "Slå lyden fra til i morgen kl. 08:00",
+    "snoozeWeek": "Slå lyden fra i en uge",
+    "snoozedUntil": "Lyden er slået fra til {time}",
+    "unsnooze": "Slå lyden til nu",
+    "notifyFailed": "Kunne ikke ændre chattens notifikationer: {error}",
+    "notifyMenu": "Notifikationer for {name}",
+    "notifyButton": "Notifikationer: {state}",
+    "notifyOffLabel": "Notifikationer fra",
+    "notifyMentionsLabel": "Kun omtaler og svar",
+    "notifySnoozedLabel": "Lyden er slået fra et stykke tid"
   }
 }

@@ -233,6 +233,21 @@ More in [browser, PWA and app](apps.md).
   <img src="screenshots/phone-message.webp" alt="Reading a message on a phone" width="25%">
 </p>
 
+### Chat notifications (experimental, `matrix` builds)
+
+- Each chat notifies for **all messages**, **mentions and replies only** (for busy groups) or
+  **not at all**: from its menu in the chat list (right-click, long press or the ⋮ button) or the
+  bell in its header. The level is kept in your Matrix push rules, so Element and other Matrix
+  apps follow the same choice.
+- **Mute for a while**: 1 hour, 8 hours, until tomorrow 08:00 or a week; the menu shows until
+  when, and the chat goes back to its level by itself (also after a server restart).
+- A chat that is off or muted for a while sends no push and is left out of the Chat icon's count;
+  its row keeps its own unread number, greyed, with a crossed-out bell. A chat set to mentions
+  counts and notifies only for mentions of you and replies to your messages.
+- Settings → Chat turns notifications off per network (WhatsApp, Signal, ...) and per connected
+  account on a network (two WhatsApp numbers, two Slack workspaces), and lists the muted chats
+  with a button to unmute each.
+
 ### Filters and vacation
 
 - Filters are your server-side Sieve script, so they run when Rave is closed

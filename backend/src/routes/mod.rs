@@ -14,6 +14,8 @@ pub mod chat_media;
 pub mod chat_search;
 #[cfg(feature = "matrix")]
 pub mod chat_source;
+#[cfg(feature = "matrix")]
+pub mod chat_notify;
 pub mod auth;
 pub mod avatars;
 pub mod mfa;
@@ -1158,6 +1160,7 @@ pub fn create_router(svc: AppServices) -> Router {
             .route("/chat/rooms/{id}/leave", post(chat::leave))
             .route("/chat/search", get(chat_search::search))
             .route("/chat/search/status", get(chat_search::status))
+            .route("/chat/rooms/{id}/notify", put(chat_notify::set))
             .layer(middleware::from_fn(auth_guard))
             .layer(middleware::from_fn(csrf_protection)),
     );
