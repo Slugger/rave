@@ -34,6 +34,10 @@ version may change configuration or behaviour. Details of each change are in
   and when sharing to a chat), the coloured letter where there is none. A chat with one person
   shows theirs. The pictures come through Rave (`/api/chat/avatar`) as small square thumbnails,
   only PNG, JPEG, WebP or GIF, cached in the browser.
+- **Chat (experimental): link previews** that the bridges send (Slack unfurls, WhatsApp and
+  Signal previews) show as cards under the message, with the picture (a GIF moves); Rave never
+  fetches the links itself. The "400x216px image" text Slack's bridge adds for a picture-only
+  unfurl is left out (that picture is not in the message, so there is none to show).
 - **Chat (experimental): unnamed group chats** (Slack group messages, for one) are named after
   the people in them ("Anna, Bo, Carl +2") instead of Matrix IDs.
 - **Chat (experimental): the divider between the chat list and the open chat can be dragged** (or
