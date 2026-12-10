@@ -1,0 +1,11 @@
+[Unit]
+Description=Rave demo: drip tick every minute (demo.sh drips every DEMO_DRIP_INTERVAL minutes)
+
+[Timer]
+OnCalendar=minutely
+RandomizedDelaySec=20
+AccuracySec=1s
+Persistent=false
+
+[Install]
+WantedBy=timers.target

@@ -226,23 +226,24 @@ def load_appservice(state_dir):
     return a
 
 
-def registration_yaml(server_name, a):
+def registration_yaml(server_name, a, as_id=AS_ID):
     esc = server_name.replace(".", "\\.")
-    return (f"id: {AS_ID}\nurl: null\nas_token: {a['as_token']}\nhs_token: {a['hs_token']}\n"
-            f"sender_localpart: _demoseed\nrate_limited: false\nnamespaces:\n  users:\n"
+    return (f"id: {as_id}\nurl: null\nas_token: {a['as_token']}\nhs_token: {a['hs_token']}\n"
+            f"sender_localpart: _{as_id}\nrate_limited: false\nnamespaces:\n  users:\n"
             f"  - regex: '^@.*:{esc}$'\n    exclusive: false\n  aliases: []\n  rooms: []\n")
 
 
-def register_appservice(m, a, admin_password):
+def register_appservice(m, a, admin_password, as_id=AS_ID):
     """Sign in as the server's admin and register the appservice in the
-    admin room (Continuwuity's `!admin appservices register`)."""
+    admin room (Continuwuity's `!admin appservices register`). Registering
+    an id again replaces its tokens."""
     login = m.call("POST", "/_matrix/client/v3/login", {
         "type": "m.login.password", "identifier": {"type": "m.id.user", "user": "_rave_admin"},
-        "password": admin_password, "initial_device_display_name": "chat_seed"}, token=NO_AUTH)
+        "password": admin_password, "initial_device_display_name": as_id}, token=NO_AUTH)
     tok = login["access_token"]
     try:
         room = m.call("GET", "/_matrix/client/v3/directory/room/" + q(f"#admins:{m.server}"), token=tok)["room_id"]
-        body = "!admin appservices register\n```\n" + registration_yaml(m.server, a) + "```"
+        body = "!admin appservices register\n```\n" + registration_yaml(m.server, a, as_id) + "```"
         sent = m.call("PUT", f"/_matrix/client/v3/rooms/{q(room)}/send/m.room.message/{secrets.token_hex(8)}",
                       {"msgtype": "m.text", "body": body}, token=tok)["event_id"]
         for _ in range(20):
@@ -253,7 +254,7 @@ def register_appservice(m, a, admin_password):
                 if ev["event_id"] == sent:
                     break
                 text = ev.get("content", {}).get("body", "")
-                if ev["sender"] != login["user_id"] and AS_ID in text:
+                if ev["sender"] != login["user_id"] and as_id in text:
                     if "registered" not in text.lower():
                         raise RuntimeError("appservice registration: " + text[:200])
                     return

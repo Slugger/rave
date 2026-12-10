@@ -52,8 +52,9 @@ federated and has no bridges. All three networks are
 | `seed/seed_api.py` | Signs in through the API (the first sign-in, which also adds the example connected accounts), adds the contacts and events, names the identity, turns chat on for the demo login and runs `chat_seed.py` (with `--chat-hs`), waits until Rave lists the chats and has synced and indexed the mailbox, then gives the tags Rave made from the keywords their names and colours from `tags.json`. |
 | `seed/warm_previews.py` | Converts every office attachment of the seed mailbox with the seed-time Gotenberg and writes the PDFs into the demo user's preview cache under Rave's keys. |
 | `seed/chat_seed.py` | Made-up chats for the demo user on a homeserver without real bridges; `seed_api.py` runs it for the demo, and it works on a deploy/stack chat profile too. See [Chat data](#chat-data). |
-| `demo.sh` | `setup` (once, as root: the state's own disk image), `seed`, `reset`, `guard`, `up`, `down`. `seed`, `reset`, `guard` and `up` hold a lock, so they never overlap; every start is followed by a check that Rave reports `demo` in `/api/health` (else Rave is stopped). |
-| `systemd/` | Timers: reset every hour on the hour, disk guard every 5 minutes at :02, :07, ... |
+| `seed/drip.py` | Between the resets, a new chat message (now and then a short exchange, a reaction or a thread reply) or a new mail every few minutes; `demo.sh drip` runs it. See [Drip](#drip). |
+| `demo.sh` | `setup` (once, as root: the state's own disk image), `seed`, `reset`, `guard`, `drip`, `up`, `down`. `seed`, `reset`, `guard`, `drip` and `up` hold a lock, so they never overlap; every start is followed by a check that Rave reports `demo` in `/api/health` (else Rave is stopped). |
+| `systemd/` | Timers: reset every hour on the hour, disk guard every 5 minutes at :02, :07, ..., the drip's tick every minute. |
 | `test/iframe.html` | A local page that frames the demo twice (phone and desktop), as the docs site will. |
 
 ## Connected accounts
@@ -177,6 +178,57 @@ containers stopped. `demo.sh reset` puts both back together: no leave-and-reseed
 left over in Rave's list and the unread counts are those of the seed. The newest chat messages
 are minutes to hours before the seed, so seed again now and then (weekly keeps "yesterday"
 believable; the hourly reset does not move the dates).
+
+## Drip
+
+Without it the demo stands still between resets. The drip makes it feel used: every few
+minutes something new arrives, so a visitor sees a message appear in an open channel, the
+room's unread count and the Chat and Mail badges go up.
+
+- **When.** `rave-demo-drip.timer` ticks every minute; `demo.sh drip --timer` acts every
+  `DEMO_DRIP_INTERVAL` minutes (default 5, give or take a minute at random) and does nothing on
+  the other ticks.
+- **What.** About one run in `DEMO_DRIP_MAIL_EVERY` (default 5) delivers a mail; the others post
+  in chat. Most chat runs post one message from one of the room's made-up people in `#dev`,
+  `#general`, the WhatsApp family group or a DM (Priya, Nora, Rosa, Leo, Elin, Mateo, Hugo). In
+  the channels and the group about a quarter of the runs are a short exchange of two or three
+  messages a few seconds apart; about one run in seven is an emoji reaction to the newest
+  message, and in `#dev` now and then a reply in the newest thread. The mail is one of a few short ones from the mail demo's senders (a newsletter,
+  Greenbox's box, a Parcelway notice, the building, a colleague, a friend), addressed to the
+  login or a connected account as `generate.py` routes the same sender. The lines are fixed in
+  `drip.py`: only the demo's made-up people and example domains, nothing that names a date, and
+  none repeats until most of the others have been used. Timestamps are "now".
+- **Limits.** At most `DEMO_DRIP_MAX_PER_HOUR` posts (messages, reactions and mail; default 20)
+  in any 60 minutes, and never twice in the same room within a minute. Visitors' own messages
+  do not count.
+- **Safety.** It takes demo.sh's lock with `try`: while a reset, seed or guard holds it, the run
+  is skipped (and a reset waits a few seconds for a running drip). It also skips when Rave,
+  Dovecot or the homeserver is not running, Rave is not routed as `.env` says (`seed` runs it
+  with routing off), the homeserver is in seeding mode, Rave's health check is not `healthy`, or
+  `/api/health` lacks `demo`. On any error it logs one line and exits 0. The work runs in a
+  throwaway `SEED_PYTHON_IMAGE` container (read-only, no capabilities, 128 MB, 32 pids) on one
+  internal network: the chat network for chat (homeserver and Rave), the demo network for mail
+  (Dovecot's LMTP and Rave). Nothing else is reached.
+- **How it posts.** Mail goes in over LMTP like the demo's own "sent" mail. Chat goes through an
+  appservice of its own (`demodrip`, like `chat_seed.py`'s `demoseed`) that sends as the ghosts
+  without back-dating. Its tokens are in `.run/drip/state.json` (mode 600, never printed) with the
+  last hour's posts and the recently used lines; the snapshot does not know them, so the first
+  chat run after each reset registers them again through the admin room with chat-config's
+  `admin_password` (about a second). Everything the drip posted is gone at the next reset.
+
+Settings in `.env`:
+
+```sh
+#DEMO_DRIP=on                 # off: the timer does nothing (./demo.sh drip still runs once)
+#DEMO_DRIP_INTERVAL=5         # minutes between runs, give or take one
+#DEMO_DRIP_MAX_PER_HOUR=20    # posts in any 60 minutes
+#DEMO_DRIP_MAIL_EVERY=5       # about one run in this many is a mail
+```
+
+`./demo.sh drip` runs once by hand (ignoring `DEMO_DRIP` and the interval, but not the lock,
+the checks or the cap). To turn it off, set `DEMO_DRIP=off`, or
+`sudo systemctl disable --now rave-demo-drip.timer`. The timer's unit logs only the drip's own
+lines (`journalctl -u rave-demo-drip`), not systemd's start and stop lines every minute.
 
 ## Deploying behind Traefik
 
@@ -311,8 +363,14 @@ framing is governed by the page's CSP (`frame-ancestors 'self'` plus `DEMO_FRAME
 sudo -u rave-demo ./demo.sh seed            # generate, fill, snapshot, start with routing on
 sudo cp systemd/rave-demo-* /etc/systemd/system/
 sudo systemctl daemon-reload
-sudo systemctl enable --now rave-demo-reset.timer rave-demo-guard.timer
+sudo systemctl enable --now rave-demo-reset.timer rave-demo-guard.timer rave-demo-drip.timer
 ```
+
+The units expect the checkout at `/srv/rave/deploy/demo`; for another directory change
+`WorkingDirectory`, `ExecStart` and, in `rave-demo-drip.service`, `ReadWritePaths` (the drip
+writes only its state under `.run`). Adding the drip to a running demo needs no new seed:
+copy `seed/drip.py`, `seed/chat_seed.py`, `demo.sh` and the two drip units, then enable
+`rave-demo-drip.timer`.
 
 Re-run `./demo.sh seed` now and then so the newest mail and chats stay recent: the mailbox
 ends on the day it was generated, the chats a few hours before it (weekly keeps the chats'

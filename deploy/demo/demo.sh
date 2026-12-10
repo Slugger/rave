@@ -12,14 +12,18 @@
 #                      then start the demo
 #   ./demo.sh reset    put the snapshot back and start again
 #   ./demo.sh guard    reset early when the live state or the disk is too full
+#   ./demo.sh drip     one new chat message (or a short exchange, a reaction)
+#                      or, now and then, one new mail in the running demo
+#                      (seed/drip.py); the drip timer runs `drip --timer`,
+#                      which follows DEMO_DRIP and DEMO_DRIP_INTERVAL
 #   ./demo.sh up|down  start or stop the demo (docker compose)
 #
 # Settings come from .env next to this script (see .env.example). The state
 # lives in DEMO_STATE (default ./state): live/ is mounted into the
 # containers, snapshot/ is what `reset` restores. File operations on it run
 # in a throwaway container (the files belong to the containers' users), so
-# this script needs Docker but not root (except `setup`). seed, reset and
-# guard take a lock, so they never run over each other; after every start
+# this script needs Docker but not root (except `setup`). seed, reset, guard
+# and drip take a lock, so they never run over each other; after every start
 # the script checks that Rave reports DEMO_MODE and stops it if not.
 set -eu
 cd "$(dirname "$0")"
@@ -77,9 +81,9 @@ user_dir() {
   echo "vmail/$(echo "$domain" | tr '[:upper:]' '[:lower:]')/$(echo "$local" | tr '[:upper:]' '[:lower:]')"
 }
 
-# One of seed/reset/guard/up at a time. `lock wait` waits (up to 15
-# minutes), `lock try` gives up at once (the guard: whatever holds the lock
-# is a reset or a seed, which leave a fresh state).
+# One of seed/reset/guard/drip/up at a time. `lock wait` waits (up to 15
+# minutes), `lock try` gives up at once (the guard and the drip: whatever
+# holds the lock is a reset or a seed, which leave a fresh state).
 lock() {
   exec 9>"$RUN_DIR/lock"
   if [ "$1" = try ]; then
@@ -263,6 +267,97 @@ guard() {
   return 0
 }
 
+# The drip (seed/drip.py): between the hourly resets, a new chat message
+# every few minutes and now and then a mail, so visitors see things arrive.
+# Harmless by design: it skips (one line, exit 0) while anything else holds
+# the lock, while the demo is not running as configured (routing as in .env,
+# the homeserver not in seeding mode, Rave healthy and in DEMO_MODE), over
+# the hourly cap, and on any error. Its state (the appservice's tokens, the
+# last hour's posts) is .run/drip/state.json, mode 600, never printed.
+DRIP_DIR=$RUN_DIR/drip
+drip_note() { echo "drip: $*"; }
+
+# A random number in 0..n-1.
+rand() { echo $(( $(od -An -N2 -tu2 /dev/urandom | tr -d ' ') % $1 )); }
+
+drip() {
+  umask 077
+  mkdir -p "$DRIP_DIR" || { drip_note "cannot make $DRIP_DIR"; return 0; }
+  interval=${DEMO_DRIP_INTERVAL:-5}
+  case $interval in '' | *[!0-9]* | 0) drip_note "DEMO_DRIP_INTERVAL must be whole minutes; using 5"; interval=5 ;; esac
+  if [ "$1" = --timer ]; then
+    case ${DEMO_DRIP:-on} in
+      on | true | yes | 1) ;;
+      *) return 0 ;;
+    esac
+    # The timer ticks every minute; run when due (DEMO_DRIP_INTERVAL
+    # minutes after the last run, give or take one).
+    now=$(date +%s)
+    next=$(cat "$DRIP_DIR/next" 2>/dev/null || echo 0)
+    case $next in '' | *[!0-9]*) next=0 ;; esac
+    [ "$now" -ge "$next" ] || return 0
+    echo $((now + interval * 60 - 60 + $(rand 121))) > "$DRIP_DIR/next" || true
+  fi
+  lock try
+  # Running as configured: the three services up, routing as .env has it
+  # (seed starts Rave with routing off), the homeserver out of seeding mode.
+  rave=$(compose ps -q rave 2>/dev/null) || rave=
+  dovecot=$(compose ps -q dovecot 2>/dev/null) || dovecot=
+  matrix=$(compose ps -q matrix 2>/dev/null) || matrix=
+  if [ -z "$rave" ] || [ -z "$dovecot" ] || [ -z "$matrix" ]; then
+    drip_note "the demo is not running; skipping"; return 0
+  fi
+  routed=$(docker inspect -f '{{index .Config.Labels "traefik.enable"}} {{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}}' "$rave" 2>/dev/null) || routed=
+  if [ "${routed% *}" != "${DEMO_TRAEFIK:-false}" ]; then
+    drip_note "Rave is not routed as configured (seeding?); skipping"; return 0
+  fi
+  case ${routed#* } in healthy | none) ;; *) drip_note "Rave is ${routed#* }; skipping"; return 0 ;; esac
+  if ! docker inspect -f '{{range .Config.Env}}{{println .}}{{end}}' "$matrix" 2>/dev/null | grep -qx 'CONTINUWUITY_ALLOW_REGISTRATION=false'; then
+    drip_note "the homeserver is in seeding mode; skipping"; return 0
+  fi
+  # About one run in DEMO_DRIP_MAIL_EVERY delivers a mail (to Dovecot, on
+  # the demo network); the others chat (on the chat network).
+  every=${DEMO_DRIP_MAIL_EVERY:-5}
+  case $every in '' | *[!0-9]* | 0) every=5 ;; esac
+  project=${COMPOSE_PROJECT_NAME:-rave-demo}
+  if [ "$(rand "$every")" = 0 ]; then
+    set -- --mode mail --network "${project}_demo"
+  else
+    set -- --mode chat --network "$CHAT_NETWORK" \
+      --mount "type=bind,src=$STATE/live/chat-config/secrets/admin_password,dst=/run/admin_password,readonly"
+  fi
+  mode=$2; shift 2
+  [ -f "$DRIP_DIR/state.json" ] || : > "$DRIP_DIR/state.json"
+  # A small, read-only, unprivileged helper; root inside only to read the
+  # admin password (owned by root in the state). --mount fails instead of
+  # making a missing file, should the state be half there.
+  # A helper left over from a killed run (we hold the lock: none is running).
+  docker rm -f "$project-drip" >/dev/null 2>&1 || true
+  rc=0
+  timeout 180 docker run --rm -i --name "$project-drip" "$@" \
+    --read-only --cap-drop ALL --security-opt no-new-privileges --memory 128m --pids-limit 32 \
+    --mount "type=bind,src=$PWD/seed,dst=/seed,readonly" "$PYTHON_IMAGE" \
+    python3 -I /seed/drip.py --mode "$mode" --user "$DEMO_USER" --name "${DEMO_NAME:-Alex Morgan}" \
+    --server-name "${DEMO_CHAT_SERVER_NAME:-chat.internal}" --admin-password-file /run/admin_password \
+    --max-per-hour "${DEMO_DRIP_MAX_PER_HOUR:-20}" \
+    < "$DRIP_DIR/state.json" > "$DRIP_DIR/state.new" 2> "$DRIP_DIR/log" || rc=$?
+  # drip.py logs one or two lines; docker's own errors may be longer.
+  head -n 3 "$DRIP_DIR/log" | cut -c 1-300
+  if [ $rc -eq 124 ]; then
+    docker rm -f "$project-drip" >/dev/null 2>&1 || true
+    drip_note "timed out; skipping"
+  elif [ $rc -ne 0 ]; then
+    drip_note "the helper container failed ($rc); skipping"
+  fi
+  # drip.py prints the state even after an error (what it did still counts).
+  if [ -s "$DRIP_DIR/state.new" ] && [ "$(head -c 1 "$DRIP_DIR/state.new")" = "{" ]; then
+    mv "$DRIP_DIR/state.new" "$DRIP_DIR/state.json" || true
+  else
+    rm -f "$DRIP_DIR/state.new"
+  fi
+  return 0
+}
+
 case ${1:-} in
   setup) setup ;;
   seed) seed ;;
@@ -270,5 +365,6 @@ case ${1:-} in
   guard) guard ;;
   up) lock wait; start ;;
   down) compose down ;;
-  *) sed -n '2,20p' "$0"; exit 2 ;;
+  drip) drip "${2:-}" ;;
+  *) sed -n '2,24p' "$0"; exit 2 ;;
 esac

@@ -1,0 +1,28 @@
+[Unit]
+Description=Rave demo: drip a chat message or a mail into the running demo
+After=docker.service
+Requires=docker.service
+
+[Service]
+Type=oneshot
+# Runs when due (DEMO_DRIP_INTERVAL in .env) and skips quietly while a
+# reset, seed or guard holds demo.sh's lock. A run takes seconds; a short
+# exchange in a room up to half a minute.
+TimeoutStartSec=300
+User=rave-demo
+WorkingDirectory=/srv/rave/deploy/demo
+ExecStart=/srv/rave/deploy/demo/demo.sh drip --timer
+# The script's lines at notice, systemd's own start/stop lines (info) for
+# this every-minute unit dropped.
+SyslogLevel=notice
+LogLevelMax=notice
+# Writes only its own state under .run; everything else goes through Docker.
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=read-only
+ReadWritePaths=/srv/rave/deploy/demo/.run
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
