@@ -143,7 +143,10 @@ function Bubble({ m, room, group, showSender }: { m: ChatMessage; room: string; 
   const withAvatar = group && !m.own;
   const name = m.sender_name || m.sender;
   const bubble = (
-    <div className={cn("flex min-w-0 flex-col", m.own ? "items-end" : "items-start", withAvatar && "flex-1")}>
+    // Full width, so the bubble's max-width is a share of the row: a wrapper
+    // as wide as its content made the percentage circular and wrapped short
+    // messages ("He he") onto two lines.
+    <div className={cn("flex w-full min-w-0 flex-col", m.own ? "items-end" : "items-start", withAvatar && "flex-1")}>
       {withAvatar && showSender && <span className="mb-0.5 px-1 text-xs font-medium text-muted-foreground">{name}</span>}
       <div
         className={cn(
@@ -158,7 +161,7 @@ function Bubble({ m, room, group, showSender }: { m: ChatMessage; room: string; 
   );
   if (!withAvatar) {
     return (
-      <div className={cn("flex flex-col", m.own ? "items-end" : "items-start")} data-testid="chat-message" data-own={m.own}>
+      <div className={cn("flex w-full flex-col", m.own ? "items-end" : "items-start")} data-testid="chat-message" data-own={m.own}>
         {bubble}
       </div>
     );
