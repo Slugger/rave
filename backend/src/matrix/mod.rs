@@ -34,6 +34,7 @@ pub mod internal;
 pub mod media;
 pub mod names;
 pub mod rooms;
+pub mod special;
 pub mod supervise;
 pub mod verify;
 
@@ -622,7 +623,7 @@ impl MatrixManager {
         let connected_at = MilliSecondsSinceUnixEpoch::now();
         {
             let (bus, user, stats, meta) = (self.event_bus.clone(), user.to_string(), stats.clone(), meta.clone());
-            client.add_event_handler(move |ev: OriginalSyncRoomMessageEvent, room: Room| {
+            client.add_event_handler(move |ev: OriginalSyncRoomMessageEvent, room: Room, raw: RawEvent| {
                 let (bus, user, stats, meta) = (bus.clone(), user.clone(), stats.clone(), meta.clone());
                 async move {
                     stats.lock().unwrap().messages_seen += 1;
@@ -631,9 +632,14 @@ impl MatrixManager {
                     }
                     let latency = now_ms().saturating_sub(u64::from(ev.origin_server_ts.0));
                     tracing::info!(user = %short(&user), latency_ms = latency, event = %ev.event_id, "Matrix: chat_ws_event");
-                    let content = serde_json::to_value(&ev.content).unwrap_or_default();
+                    let mut content = serde_json::to_value(&ev.content).unwrap_or_default();
+                    // Bridge markers (a bot's own name) are not in the SDK's content.
+                    if let Ok(v) = serde_json::from_str::<serde_json::Value>(raw.get()) {
+                        special::add_raw_fields(&mut content, &v["content"]);
+                    }
                     let (_, msgtype, formatted) = rooms::content_fields(&content);
                     let shown = rooms::message_shown(&content);
+                    let profile_name = shown.as_ref().and_then(|s| s.profile.as_ref()).and_then(|p| p.name.clone());
                     let kind = match &shown {
                         _ if content["m.relates_to"]["rel_type"] == "m.replace" => "edit",
                         Some(s) => s.kind,
@@ -645,7 +651,10 @@ impl MatrixManager {
                         MailEvent::ChatMessage {
                             room: room.room_id().to_string(),
                             room_name: meta.room_name(&room).await,
-                            sender_name: meta.sender_name(&room, &sender).await,
+                            sender_name: match profile_name {
+                                Some(n) => n,
+                                None => meta.sender_name(&room, &sender).await,
+                            },
                             own: meta.is_own(&sender),
                             network: meta.network(&room).await,
                             body: rooms::cap(ev.content.body(), rooms::MAX_BODY),
@@ -1189,6 +1198,8 @@ async fn notify(
         tracing::debug!(user = %short(user), "Matrix: no push for the room open in front");
         return;
     }
+    // A bot's own name for this message (Slack).
+    let mut profile_name = None;
     let body = match &ev {
         AnySyncTimelineEvent::MessageLike(AnySyncMessageLikeEvent::RoomMessage(m)) => {
             let Some(o) = m.as_original() else { return };
@@ -1196,8 +1207,13 @@ async fn notify(
             if matches!(o.content.relates_to, Some(matrix_sdk::ruma::events::room::message::Relation::Replacement(_))) {
                 return;
             }
-            let content = serde_json::to_value(&o.content).unwrap_or_default();
-            preview(rooms::message_shown(&content).as_ref())
+            let mut content = serde_json::to_value(&o.content).unwrap_or_default();
+            if let Ok(v) = raw.deserialize_as::<serde_json::Value>() {
+                special::add_raw_fields(&mut content, &v["content"]);
+            }
+            let shown = rooms::message_shown(&content);
+            profile_name = shown.as_ref().and_then(|s| s.profile.as_ref()).and_then(|p| p.name.clone());
+            preview(shown.as_ref())
         }
         AnySyncTimelineEvent::MessageLike(AnySyncMessageLikeEvent::Sticker(_)) => Some("Sticker".to_string()),
         AnySyncTimelineEvent::MessageLike(AnySyncMessageLikeEvent::RoomEncrypted(_)) => None,
@@ -1206,7 +1222,10 @@ async fn notify(
     stats.lock().unwrap().notifications += 1;
     let latency = now_ms().saturating_sub(u64::from(ev.origin_server_ts().0));
     let room_name = meta.room_name(&room).await.unwrap_or_else(|| room.room_id().to_string());
-    let sender = meta.sender_name(&room, ev.sender().as_str()).await;
+    let sender = match profile_name {
+        Some(n) => n,
+        None => meta.sender_name(&room, ev.sender().as_str()).await,
+    };
     let network = meta.network(&room).await;
     tracing::info!(user = %short(user), latency_ms = latency, encrypted_undecrypted = body.is_none(), "Matrix: chat_push_call");
     if let Some(push) = crate::web_push::global() {

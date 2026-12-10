@@ -86,8 +86,10 @@ export interface ChatInvite {
  * What a message shows as (the server decides): "message" (`body` the
  * text), "media" (`msgtype` m.image/m.file/m.video/m.audio, `filename`, `body`
  * the caption or null), "sticker", "poll" (`body` the question), "call",
- * "redacted", "utd" / "utd:<reason>" (could not be decrypted: the only kind
- * that means so), "other". Older servers leave it out.
+ * "system" (a bridge's notice: `system` the icon, `body` its text), "waiting"
+ * (WhatsApp has yet to send it), "unsupported", "view_once", "redacted",
+ * "utd" / "utd:<reason>" (could not be decrypted: the only kind that means
+ * so), "other". Older servers leave it out.
  */
 export interface ChatShown {
   kind?: string | null;
@@ -96,6 +98,28 @@ export interface ChatShown {
   filename?: string | null;
   /** A "call": "voice" or "video" when the bridge says (a call on the network). */
   call_type?: string | null;
+  /** A "call" that was missed (or rejected). */
+  call_missed?: boolean;
+  /** A "system" line's icon. */
+  system?: ChatSystemIcon | null;
+  /** A "poll": its question and options (null: only the question is known). */
+  poll?: ChatPoll | null;
+  /** A "media" file that is a contact card (vCard). */
+  contact?: boolean;
+  /** Forwarded (the bridge's "Forwarded" line is taken off the text). */
+  forwarded?: boolean;
+  /** Sent in a chat with disappearing messages. */
+  disappearing?: boolean;
+}
+
+export type ChatSystemIcon = "timer" | "history" | "calendar" | "pin" | "payment" | "security" | "info";
+
+/** A poll as the bridge sent it (`org.matrix.msc3381.poll.start`); votes are cast in the app. */
+export interface ChatPoll {
+  question: string | null;
+  options: { id: string; text: string }[];
+  max_selections: number;
+  disclosed: boolean;
 }
 
 /** A room's newest message with something to show. */
@@ -197,6 +221,8 @@ export interface ChatMessage extends ChatShown {
   sender_name: string | null;
   /** The sender's picture (a path under /api, see ChatAvatar), or null; older servers leave it out. */
   sender_avatar?: string | null;
+  /** A bot's or webhook's own profile for this message (Slack): `sender_name` and `sender_avatar` are its. */
+  profile_id?: string | null;
   own: boolean;
   ts: number;
   /** Matrix HTML (formatted_body) or null; shown sanitized, else `body`. */
@@ -414,3 +440,11 @@ export type ChatWsEvent =
   /** A reaction came or went, or a message was deleted: the room's timeline loads again. */
   | { type: "ChatTimelineChange"; data: { room: string; kind: "reaction" | "redaction" | string } }
   | { type: "ChatBridgeLogin"; data: { bridge: string; login_id: string; step: BridgeStep } };
+
+/** A message's event as JSON (GET /chat/rooms/{room}/events/{event}/source). */
+export interface ChatEventSource {
+  event: unknown;
+  /** Its latest edit, or null. */
+  edit: unknown;
+  encrypted: boolean;
+}

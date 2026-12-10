@@ -155,10 +155,15 @@ const MAX_FILENAME: usize = 1024;
 
 /// What an event shows as in the chat list and the timeline. `kind`:
 /// `message` (text, notice, emote, location: `body`), `media` (`msgtype`
-/// m.image/m.file/m.video/m.audio, `filename`, `body` the caption or null),
-/// `sticker`, `poll`, `call` (a Matrix call, or a bridge's notice of a call
-/// on the network: `call_type` `voice`/`video` when known) or `utd` (an
-/// `m.room.encrypted` event that could not be decrypted).
+/// m.image/m.file/m.video/m.audio, `filename`, `body` the caption or null;
+/// `contact` for a vCard), `sticker`, `poll` (`poll` the question and
+/// options when known), `call` (a Matrix call, or a bridge's notice of a call
+/// on the network: `call_type` `voice`/`video` when known, `call_missed`),
+/// `system` (a bridge's notice of something on the network: `system` the
+/// icon, `body` the bridge's text), `waiting` (WhatsApp is still to send the
+/// message), `unsupported` (open it in the app), `view_once` or `utd` (an
+/// `m.room.encrypted` event that could not be decrypted). See
+/// [`super::special`] for the bridge markers.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Shown {
     pub kind: &'static str,
@@ -167,6 +172,20 @@ pub struct Shown {
     pub msgtype: Option<String>,
     pub filename: Option<String>,
     pub call_type: Option<String>,
+    pub call_missed: bool,
+    /// A `system` line's icon: `timer`, `history`, `calendar`, `pin`,
+    /// `payment`, `security` or `info`.
+    pub system: Option<&'static str>,
+    /// The message's own sender (a Slack bot or webhook).
+    pub profile: Option<super::special::Profile>,
+    /// Forwarded (WhatsApp; its "↷ Forwarded" line is taken off the text).
+    pub forwarded: bool,
+    /// Sent in a chat with disappearing messages.
+    pub disappearing: bool,
+    /// No "(edited)" for this message's edits.
+    pub hide_edited: bool,
+    pub poll: Option<Value>,
+    pub contact: bool,
 }
 
 impl Shown {
@@ -174,7 +193,9 @@ impl Shown {
         Self { kind, body, ..Default::default() }
     }
 
-    /// `{kind, body, formatted, msgtype, filename, call_type}`.
+    /// `{kind, body, formatted, msgtype, filename, call_type, call_missed,
+    /// system, profile ({id, name} or null), forwarded, disappearing, poll,
+    /// contact}`.
     pub fn to_json(&self) -> Value {
         json!({
             "kind": self.kind,
@@ -183,6 +204,13 @@ impl Shown {
             "msgtype": self.msgtype,
             "filename": self.filename,
             "call_type": self.call_type,
+            "call_missed": self.call_missed,
+            "system": self.system,
+            "profile": self.profile.as_ref().map(|p| p.to_json()),
+            "forwarded": self.forwarded,
+            "disappearing": self.disappearing,
+            "poll": self.poll,
+            "contact": self.contact,
         })
     }
 }
@@ -190,17 +218,57 @@ impl Shown {
 /// An `m.room.message` content as shown; `None` without a `msgtype` (a
 /// redacted message) and for verification requests.
 pub fn message_shown(content: &Value) -> Option<Shown> {
+    use super::special;
     let msgtype = content["msgtype"].as_str().filter(|t| !t.is_empty())?;
     if msgtype == "m.key.verification.request" {
         return None;
     }
-    let (body, _, formatted) = content_fields(content);
-    // A call on the network (WhatsApp): the bridge's text says to answer in
-    // the app; `com.beeper.action_message` marks it, with voice or video.
+    let (mut body, _, mut formatted) = content_fields(content);
+    let profile = special::profile(content);
+    if let Some(name) = profile.as_ref().and_then(|p| p.name.as_deref())
+        && content["com.beeper.per_message_profile"]["has_fallback"] == true
+    {
+        special::strip_profile_fallback(name, &mut body, &mut formatted);
+    }
+    let forwarded = special::strip_forwarded(&mut body, &mut formatted);
+    let mut shown = message_kind(content, msgtype, body, formatted);
+    shown.profile = profile;
+    shown.forwarded = forwarded;
+    shown.disappearing = content["com.beeper.disappearing_timer"]["timer"].as_u64().is_some_and(|t| t > 0);
+    shown.hide_edited = content["com.beeper.dont_render_edited"] == true;
+    Some(shown)
+}
+
+fn message_kind(content: &Value, msgtype: &str, body: Option<String>, formatted: Option<String>) -> Shown {
+    use super::special;
+    let system = |icon: &'static str, body: Option<String>| Shown { kind: "system", body, system: Some(icon), msgtype: Some(msgtype.to_string()), ..Default::default() };
+    let label = |kind: &'static str, body: Option<String>| Shown { kind, body, msgtype: Some(msgtype.to_string()), ..Default::default() };
+    // A bridge's notice of something on the network (`com.beeper.action_message`):
+    // a call (WhatsApp: answer in the app), else a system line.
     let action = &content["com.beeper.action_message"];
-    if action["type"] == "call" {
-        let call_type = action["call_type"].as_str().filter(|t| matches!(*t, "voice" | "video")).map(str::to_string);
-        return Some(Shown { kind: "call", body, call_type, ..Default::default() });
+    if let Some(t) = action["type"].as_str() {
+        if t == "call" {
+            let call_type = action["call_type"].as_str().filter(|t| matches!(*t, "voice" | "video")).map(str::to_string);
+            let call_missed = special::call_missed(body.as_deref());
+            return Shown { kind: "call", body, call_type, call_missed, ..Default::default() };
+        }
+        return system(special::action_icon(t), body);
+    }
+    if content["fi.mau.whatsapp.undecryptable"] == true {
+        return label(special::undecryptable_kind(body.as_deref()), body);
+    }
+    if content.get("fi.mau.unsupported").is_some_and(|u| !u.is_null() && *u != false) || body.as_deref().is_some_and(special::unsupported_text) {
+        return label("unsupported", body);
+    }
+    if content["com.beeper.view_limited"].is_object() || body.as_deref().is_some_and(special::view_once_text) {
+        return label("view_once", body);
+    }
+    if content["fi.mau.signal.payment"].is_object() || content["fi.mau.signal.gift_badge"].is_object() {
+        return system("payment", body);
+    }
+    if let Some(poll) = special::poll(content) {
+        let question = poll["question"].as_str().map(str::to_string);
+        return Shown { kind: "poll", body: question, poll: Some(poll), msgtype: Some(msgtype.to_string()), ..Default::default() };
     }
     if MEDIA_TYPES.contains(&msgtype) {
         // With a separate `filename`, a different `body` is a caption;
@@ -211,9 +279,10 @@ pub fn message_shown(content: &Value) -> Option<Shown> {
             Some(f) => (Some(f), None, None),
             None => (body.filter(|b| !b.is_empty()).map(|b| cap(&b, MAX_FILENAME)), None, None),
         };
-        return Some(Shown { kind: "media", body: caption, formatted, msgtype: Some(msgtype.to_string()), filename, call_type: None });
+        let contact = special::is_contact(content, filename.as_deref());
+        return Shown { kind: "media", body: caption, formatted, msgtype: Some(msgtype.to_string()), filename, contact, ..Default::default() };
     }
-    Some(Shown { kind: "message", body: Some(body.unwrap_or_default()), formatted, msgtype: Some(msgtype.to_string()), filename: None, call_type: None })
+    Shown { kind: "message", body: Some(body.unwrap_or_default()), formatted, msgtype: Some(msgtype.to_string()), ..Default::default() }
 }
 
 /// A timeline event (`{type, content, ...}`) as shown, or `None` for one
@@ -230,7 +299,7 @@ pub fn event_shown(event: &Value, utd: bool) -> Option<Shown> {
         "m.poll.start" | "org.matrix.msc3381.poll.start" => {
             let q = &content["org.matrix.msc3381.poll.start"]["question"];
             let question = text(&q["org.matrix.msc1767.text"]).or_else(|| text(&q["body"])).or_else(|| text(&content["org.matrix.msc1767.text"]));
-            Some(Shown::kind("poll", question))
+            Some(Shown { poll: super::special::poll(content), ..Shown::kind("poll", question) })
         }
         "m.call.invite" | "m.rtc.notification" | "org.matrix.msc4075.rtc.notification" | "m.call.notify" | "org.matrix.msc4075.call.notify" => {
             Some(Shown::kind("call", None))
@@ -671,8 +740,15 @@ impl RoomMeta {
                 None => self.last_paginated(room).await?,
             },
         };
+        // A bridge's notice that says what it is only in its text (see
+        // `special::bridged_notice`); a bot's own name (Slack).
+        let shown = if self.bridge(room).await.info.is_some() { super::special::bridged_notice(shown) } else { shown };
         let mut v = shown.to_json();
-        v["sender_name"] = json!(self.sender_name(room, &sender).await);
+        let name = match shown.profile.and_then(|p| p.name) {
+            Some(n) => n,
+            None => self.sender_name(room, &sender).await,
+        };
+        v["sender_name"] = json!(name);
         v["own"] = json!(self.is_own(&sender));
         v["type"] = etype;
         v["sender"] = json!(sender);
@@ -992,7 +1068,7 @@ mod tests {
         assert_eq!((text.kind, text.body.as_deref()), ("message", Some("hi")));
         // Media: the file name, and a caption only when it differs from it.
         let photo = event_shown(&ev("m.room.message", json!({"msgtype": "m.image", "body": "IMG_1.jpg", "url": "mxc://x/y"})), false).unwrap();
-        assert_eq!(photo, Shown { kind: "media", body: None, formatted: None, msgtype: Some("m.image".into()), filename: Some("IMG_1.jpg".into()), call_type: None });
+        assert_eq!(photo, Shown { kind: "media", body: None, formatted: None, msgtype: Some("m.image".into()), filename: Some("IMG_1.jpg".into()), ..Default::default() });
         // A bridge's notice of a call on the network (WhatsApp), voice or video.
         let call = event_shown(&ev("m.room.message", json!({"msgtype": "m.text", "body": "Incoming video call. Use the WhatsApp app to answer.", "com.beeper.action_message": {"type": "call", "call_type": "video"}})), false).unwrap();
         assert_eq!((call.kind, call.call_type.as_deref()), ("call", Some("video")));
@@ -1024,6 +1100,53 @@ mod tests {
             assert_eq!(event_shown(&ev(t, c), false), None, "{t}");
         }
         assert_eq!(event_shown(&json!({"content": {"body": "x"}}), false), None);
+    }
+
+    #[test]
+    fn bridge_markers_show_as() {
+        let shown = |c: Value| message_shown(&c).unwrap();
+        // A Slack bot's own profile: its name and picture, without the fallback.
+        let bot = shown(json!({"msgtype": "m.text", "body": "CI: build passed", "format": "org.matrix.custom.html", "formatted_body": "<strong data-mx-profile-fallback>CI: </strong>build <b>passed</b>",
+            "com.beeper.per_message_profile": {"id": "B1", "displayname": "CI", "avatar_url": "mxc://example.com/ci", "has_fallback": true}}));
+        assert_eq!((bot.kind, bot.body.as_deref(), bot.formatted.as_deref()), ("message", Some("build passed"), Some("build <b>passed</b>")));
+        assert_eq!(bot.to_json()["profile"], json!({"id": "B1", "name": "CI"}));
+        // Without has_fallback the text is left as it is.
+        let plain = shown(json!({"msgtype": "m.text", "body": "CI: x", "com.beeper.per_message_profile": {"id": "B1", "displayname": "CI"}}));
+        assert_eq!(plain.body.as_deref(), Some("CI: x"));
+        assert!(shown(json!({"msgtype": "m.text", "body": "x", "com.beeper.dont_render_edited": true})).hide_edited);
+        // WhatsApp still waiting for the message; a view-once one; unsupported.
+        let waiting = shown(json!({"msgtype": "m.notice", "body": "Decrypting message from WhatsApp failed, waiting for sender to re-send... (learn more)", "fi.mau.whatsapp.undecryptable": true}));
+        assert_eq!((waiting.kind, waiting.body.is_some()), ("waiting", true), "the text stays for copy and search");
+        assert_eq!(shown(json!({"msgtype": "m.notice", "body": "Unknown message type, please view it on the WhatsApp app"})).kind, "unsupported");
+        assert_eq!(shown(json!({"msgtype": "m.text", "body": "x", "fi.mau.unsupported": true})).kind, "unsupported");
+        assert_eq!(shown(json!({"msgtype": "m.notice", "body": "You received a view once message. For added privacy, you can only open it on the WhatsApp app."})).kind, "view_once");
+        assert_eq!(shown(json!({"msgtype": "m.image", "body": "a.jpg", "com.beeper.view_limited": {"type": "count", "count": 1}})).kind, "view_once");
+        // Calls: missed by the text, a system line for other actions.
+        let missed = shown(json!({"msgtype": "m.notice", "body": "Missed voice call", "com.beeper.action_message": {"type": "call", "call_type": "voice"}}));
+        assert_eq!((missed.kind, missed.call_missed), ("call", true));
+        for (t, icon) in [("disappearing_timer", "timer"), ("message_history_notice", "history"), ("call_scheduled", "calendar"), ("telegram_supergroup_upgrade", "info")] {
+            let s = shown(json!({"msgtype": "m.notice", "body": "b", "com.beeper.action_message": {"type": t}}));
+            assert_eq!((s.kind, s.system, s.body.as_deref()), ("system", Some(icon), Some("b")), "{t}");
+        }
+        assert_eq!(shown(json!({"msgtype": "m.notice", "body": "Payments are not yet supported", "fi.mau.signal.payment": {}})).system, Some("payment"));
+        // A disappearing chat's message, a forwarded one.
+        assert!(shown(json!({"msgtype": "m.text", "body": "x", "com.beeper.disappearing_timer": {"type": "after_read", "timer": 86400000}})).disappearing);
+        let fwd = shown(json!({"msgtype": "m.text", "body": "↷ Forwarded\n\nhi"}));
+        assert_eq!((fwd.forwarded, fwd.body.as_deref()), (true, Some("hi")));
+        // A poll sent as a message (bridges without extensible-event polls).
+        let poll = shown(json!({"msgtype": "m.text", "body": "Lunch?\n\n1. Pizza\n\n(This message is a poll. Please open WhatsApp to vote.)", "fi.mau.whatsapp.poll": {},
+            "org.matrix.msc3381.poll.start": {"question": {"org.matrix.msc1767.text": "Lunch?"}, "answers": [{"id": "x", "org.matrix.msc1767.text": "Pizza"}]}}));
+        assert_eq!((poll.kind, poll.body.as_deref(), poll.poll.as_ref().map(|p| p["options"][0]["text"].clone())), ("poll", Some("Lunch?"), Some(json!("Pizza"))));
+        // A contact card.
+        let vcf = shown(json!({"msgtype": "m.file", "body": "Anna.vcf", "filename": "Anna.vcf", "info": {"mimetype": "text/vcard"}, "url": "mxc://example.com/v"}));
+        assert_eq!((vcf.kind, vcf.contact), ("media", true));
+        // What only the text says, in a bridged room.
+        let ended = crate::matrix::special::bridged_notice(shown(json!({"msgtype": "m.notice", "body": "Call ended"})));
+        assert_eq!(ended.kind, "call");
+        let pin = crate::matrix::special::bridged_notice(shown(json!({"msgtype": "m.notice", "body": "Pinned a message"})));
+        assert_eq!((pin.kind, pin.system), ("system", Some("pin")));
+        let text = crate::matrix::special::bridged_notice(shown(json!({"msgtype": "m.text", "body": "Call ended"})));
+        assert_eq!(text.kind, "message");
     }
 
     #[test]

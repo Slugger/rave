@@ -1,9 +1,11 @@
 "use client";
 
 import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { ChevronLeft, File, Film, Image as ImageIcon, Loader2, MessageSquareText, Music, Phone, Video, X } from "lucide-react";
+import { ChevronLeft, File, Film, Image as ImageIcon, Loader2, MessageSquareText, Music, X } from "lucide-react";
 import { ChatAvatar } from "./ChatAvatar";
 import { ChatMediaView, LinkPreviewCard } from "./ChatMedia";
+import { DisappearingMark, ForwardedLabel, SpecialContent, SystemLine } from "./ChatSpecial";
+import { isSpecial, sameRun } from "@/lib/chatSpecial";
 import { withoutUnfurlFallback } from "@/lib/chatMedia";
 import { dropHandlers, useChatFiles, type PendingFile } from "./ChatFiles";
 import { Composer, type ComposerSend } from "./Composer";
@@ -88,12 +90,14 @@ function MessageContent({ m, room }: { m: ChatMessage; room: string }) {
   return (
     <>
       <ReplyQuote m={m} />
+      {m.forwarded && <ForwardedLabel />}
       <MessageInner m={m} room={room} />
       {m.edited && m.kind !== "redacted" && (
         <span className="text-[11px] text-muted-foreground" data-testid="chat-edited">
           {t("edited")}
         </span>
       )}
+      {m.disappearing && <DisappearingMark />}
     </>
   );
 }
@@ -115,6 +119,7 @@ function MessageText({ m, room }: { m: ChatMessage; room: string }) {
 function MessageInner({ m, room }: { m: ChatMessage; room: string }) {
   const labelOf = useShownLabel();
   const label = labelOf(m);
+  if (isSpecial(m)) return <SpecialContent m={m} room={room} label={label} />;
   if (label === null) return <MessageText m={m} room={room} />;
   if ((m.kind === "media" || m.kind === "sticker") && m.media && m.event_id) {
     return (
@@ -148,30 +153,7 @@ function MessageInner({ m, room }: { m: ChatMessage; room: string }) {
       </div>
     );
   }
-  if (m.kind === "call") return <CallLine m={m} label={label} />;
   return <span className="italic opacity-80">{label}</span>;
-}
-
-/**
- * A call: a Matrix call, or a bridge's notice of a call on the network
- * (WhatsApp), which is answered on the phone: the bridge carries no calls.
- */
-function CallLine({ m, label }: { m: ChatMessage; label: string }) {
-  const t = useTranslations("chat");
-  const Icon = m.call_type === "video" ? Video : Phone;
-  // A bridge's notice has text (its own "answer in the app"); a Matrix call has none.
-  const bridged = !!m.body;
-  return (
-    <div className="flex min-w-0 items-center gap-2.5 rounded-md bg-black/5 px-2.5 py-2 dark:bg-white/10" data-testid="chat-call" data-call-type={m.call_type ?? ""}>
-      <span className="flex size-7 shrink-0 items-center justify-center rounded-full bg-green-600/15 text-green-700 dark:text-green-400">
-        <Icon className="size-4" aria-hidden />
-      </span>
-      <span className="min-w-0">
-        <span className="block font-medium">{label}</span>
-        {bridged && <span className="block text-xs text-muted-foreground">{t("callAnswerOnPhone")}</span>}
-      </span>
-    </div>
-  );
 }
 
 /**
@@ -299,7 +281,7 @@ function MessageRow({
 }) {
   const t = useTranslations("chat");
   const newDay = !prev || dayKey(prev.ts) !== dayKey(m.ts);
-  const newRun = newDay || prev.sender !== m.sender || m.ts - prev.ts > RUN_GAP;
+  const newRun = newDay || !sameRun(prev, m) || m.ts - prev.ts > RUN_GAP;
   const canAct = !!m.event_id && !m.event_id.startsWith("~");
   const h = actions.handlersFor(m);
   const onThread = h.thread;
@@ -327,8 +309,10 @@ function MessageRow({
         else onActions(m.event_id);
       }}
     >
-      {layout === "bubbles" ? (
-        <Bubble m={m} room={room.id} group={room.is_group} showSender={newDay || prev.sender !== m.sender} below={reactions} />
+      {m.kind === "system" ? (
+        <SystemLine m={m} />
+      ) : layout === "bubbles" ? (
+        <Bubble m={m} room={room.id} group={room.is_group} showSender={newDay || !sameRun(prev, m)} below={reactions} />
       ) : (
         <CompactRow m={m} room={room.id} header={newRun} below={reactions} />
       )}
@@ -501,14 +485,14 @@ function ThreadPanel({
                     m={m}
                     room={room.id}
                     group={room.is_group}
-                    showSender={i === 0 || list[i - 1].sender !== m.sender}
+                    showSender={!sameRun(list[i - 1], m)}
                     below={<ReactionsUnder m={m} features={room.features} align={m.own ? "end" : "start"} onToggle={(k) => onReact(m, k)} />}
                   />
                 ) : (
                   <CompactRow
                     m={m}
                     room={room.id}
-                    header={i === 0 || list[i - 1].sender !== m.sender || m.ts - list[i - 1].ts > RUN_GAP}
+                    header={!sameRun(list[i - 1], m) || m.ts - list[i - 1].ts > RUN_GAP}
                     below={<ReactionsUnder m={m} features={room.features} align="start" onToggle={(k) => onReact(m, k)} />}
                   />
                 )}

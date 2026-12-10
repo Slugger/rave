@@ -84,8 +84,29 @@ export function chatLayoutFor(pref: string | null | undefined, network: string |
 
 /** What a message shows instead of (or before) its text, as a translation key in "chat". */
 export type ShownLabel =
-  | { key: "unreadable" | "unsupported" | "photo" | "video" | "audio" | "file" | "sticker" | "poll" | "call" | "callVoice" | "callVideo" | "deleted" }
+  | {
+      key:
+        | "unreadable"
+        | "unsupported"
+        | "photo"
+        | "video"
+        | "audio"
+        | "file"
+        | "sticker"
+        | "poll"
+        | "call"
+        | "callVoice"
+        | "callVideo"
+        | "callMissed"
+        | "callMissedVideo"
+        | "deleted"
+        | "waitingMessage"
+        | "unsupportedInApp"
+        | "viewOnce"
+        | "contact";
+    }
   | { key: "fileNamed"; name: string }
+  | { key: "contactNamed"; name: string }
   | { key: "pollNamed"; question: string };
 
 /**
@@ -108,6 +129,10 @@ export function shownLabel(m: ChatShown): ShownLabel | null {
         case "m.audio":
           return { key: "audio" };
         default:
+          if (m.contact) {
+            const name = (m.filename ?? "").replace(/\.vcf$/i, "").trim();
+            return name ? { key: "contactNamed", name } : { key: "contact" };
+          }
           return m.filename ? { key: "fileNamed", name: m.filename } : { key: "file" };
       }
     case "sticker":
@@ -115,7 +140,17 @@ export function shownLabel(m: ChatShown): ShownLabel | null {
     case "poll":
       return m.body ? { key: "pollNamed", question: m.body } : { key: "poll" };
     case "call":
+      if (m.call_missed) return m.call_type === "video" ? { key: "callMissedVideo" } : { key: "callMissed" };
       return m.call_type === "voice" ? { key: "callVoice" } : m.call_type === "video" ? { key: "callVideo" } : { key: "call" };
+    case "system":
+      // The bridge's own text says what happened.
+      return m.body ? null : { key: "unsupported" };
+    case "waiting":
+      return { key: "waitingMessage" };
+    case "unsupported":
+      return { key: "unsupportedInApp" };
+    case "view_once":
+      return { key: "viewOnce" };
     case "redacted":
       return { key: "deleted" };
     default:

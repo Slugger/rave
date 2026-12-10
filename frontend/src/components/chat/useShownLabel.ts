@@ -15,6 +15,8 @@ export function useShownLabel() {
       switch (l.key) {
         case "fileNamed":
           return t("fileNamed", { name: l.name });
+        case "contactNamed":
+          return t("contactNamed", { name: l.name });
         case "pollNamed":
           return t("pollNamed", { question: l.question });
         default:
