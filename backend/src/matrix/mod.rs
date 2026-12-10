@@ -21,13 +21,20 @@
 //!   the portal rooms its bridges invite the user to, and drives bridge logins
 //!   ([`bridges`]). No recovery or cross-signing in this mode: the portals are
 //!   unencrypted.
+//! - External accounts ([`external`]): besides that main account a user may
+//!   connect their own account on another homeserver (matrix.org, ...),
+//!   [`Account::External`], with its own store in `matrix-ext/`, its own
+//!   client, end-to-end encryption with recovery and verification
+//!   ([`verify`]). Its rooms join the same chat list.
 
 pub mod bridges;
+pub mod external;
 pub mod internal;
 pub mod media;
 pub mod names;
 pub mod rooms;
 pub mod supervise;
+pub mod verify;
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -45,8 +52,11 @@ use matrix_sdk::ruma::events::room::message::{OriginalSyncRoomMessageEvent, Room
 use matrix_sdk::ruma::events::{AnySyncMessageLikeEvent, AnySyncTimelineEvent};
 use matrix_sdk::ruma::{MilliSecondsSinceUnixEpoch, OwnedRoomId, RoomId};
 use matrix_sdk::sync::Notification;
-use matrix_sdk::{Client, Room, RoomState, SessionChange};
+use matrix_sdk::{AuthSession, Client, Room, RoomState, SessionChange};
 use matrix_sdk::authentication::matrix::MatrixSession;
+use matrix_sdk::authentication::oauth::OAuthSession;
+use matrix_sdk::encryption::verification::VerificationRequest;
+use matrix_sdk::ruma::events::key::verification::request::ToDeviceKeyVerificationRequestEvent;
 use matrix_sdk::SqliteStoreConfig;
 use matrix_sdk_ui::sync_service::SyncService;
 use matrix_sdk_ui::timeline::{RoomExt, Timeline};
@@ -55,6 +65,7 @@ use sha2_10::Sha256;
 use tokio::sync::{Mutex, Notify};
 
 use self::bridges::BridgeLogins;
+use self::external::External;
 use self::internal::InternalConfig;
 use self::rooms::{RoomMeta, Throttle};
 use crate::realtime::events::{EventBus, MailEvent};
@@ -100,6 +111,33 @@ const OWN_GHOSTS_REFRESH: Duration = Duration::from_secs(600);
 
 static GLOBAL: OnceLock<Arc<MatrixManager>> = OnceLock::new();
 
+/// Which of a user's Matrix accounts: the main one (internal mode's, on
+/// Rave's own homeserver) or their own account on another homeserver.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Account {
+    #[default]
+    Main,
+    External,
+}
+
+impl Account {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Account::Main => "main",
+            Account::External => "external",
+        }
+    }
+
+    /// The store directory in the user's data directory.
+    fn dir_name(self) -> &'static str {
+        match self {
+            Account::Main => "matrix",
+            Account::External => "matrix-ext",
+        }
+    }
+}
+
 pub fn global() -> Option<&'static Arc<MatrixManager>> {
     GLOBAL.get()
 }
@@ -139,18 +177,20 @@ pub async fn init(data_dir: &str, event_bus: Arc<EventBus>, db: Arc<crate::db::p
         file_key,
         max_clients,
         clients: Mutex::new(HashMap::new()),
+        external: Mutex::new(HashMap::new()),
         event_bus,
         internal,
         db,
         rebuilds: std::sync::Mutex::new(HashMap::new()),
+        ext: External::from_env()?,
     });
     GLOBAL.set(manager.clone()).map_err(|_| "Matrix already set up".to_string())?;
     // Users with a stored session opted in: start them in the background.
     tokio::spawn(async move {
         let users = manager.stored_users();
         tracing::info!(users = users.len(), max_clients, "Matrix: starting connected users");
-        for user in users {
-            if let Err(e) = manager.start(&user).await {
+        for (user, account) in users {
+            if let Err(e) = manager.start_account(&user, account).await {
                 tracing::warn!(user = %short(&user), error = %e, "Matrix: could not start client; retrying");
                 // The homeserver may still be starting (internal mode): retry
                 // with backoff rather than give up.
@@ -159,7 +199,7 @@ pub async fn init(data_dir: &str, event_bus: Arc<EventBus>, db: Arc<crate::db::p
                     let mut delay = Duration::from_secs(5);
                     for _ in 0..START_RETRIES {
                         tokio::time::sleep(delay).await;
-                        match manager.start(&user).await {
+                        match manager.start_account(&user, account).await {
                             Ok(()) => return,
                             Err(e) => tracing::warn!(user = %short(&user), error = %e, "Matrix: could not start client"),
                         }
@@ -178,6 +218,8 @@ pub struct MatrixManager {
     session_box: SecretBox,
     max_clients: usize,
     clients: Mutex<HashMap<String, Arc<UserClient>>>,
+    /// External accounts (`Account::External`), by user.
+    external: Mutex<HashMap<String, Arc<UserClient>>>,
     event_bus: Arc<EventBus>,
     internal: Option<InternalConfig>,
     /// The users' databases (contact names for numbers).
@@ -185,6 +227,7 @@ pub struct MatrixManager {
     /// Clients built again because their sync kept failing: how often in a
     /// row, and when last (for the backoff).
     rebuilds: std::sync::Mutex<HashMap<String, (u32, Instant)>>,
+    pub ext: External,
 }
 
 /// One user's running Matrix device.
@@ -201,6 +244,11 @@ pub struct UserClient {
     refresh_own: Arc<Notify>,
     /// The rooms open in front in one of the user's Rave windows.
     pub viewing: Arc<Viewing>,
+    pub account: Account,
+    /// Interactive verification of this device (external accounts).
+    pub verify: Arc<verify::Verifier>,
+    /// The homeserver rejected the token for good: reconnect.
+    pub token_rejected: Arc<std::sync::atomic::AtomicBool>,
 }
 
 /// The rooms a Rave window shows in front: no push for their messages.
@@ -241,7 +289,7 @@ fn short(user: &str) -> &str {
     &user[..user.len().min(8)]
 }
 
-fn now_ms() -> u64 {
+pub(crate) fn now_ms() -> u64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_millis() as u64)
@@ -250,26 +298,44 @@ fn now_ms() -> u64 {
 
 impl MatrixManager {
     fn matrix_dir(&self, user: &str) -> PathBuf {
-        self.data_dir.join(user).join("matrix")
+        self.account_dir(user, Account::Main)
     }
 
-    /// The store key of one user: HKDF of the server key, bound to the user.
-    fn store_key(&self, user: &str) -> [u8; 32] {
+    fn account_dir(&self, user: &str, account: Account) -> PathBuf {
+        self.data_dir.join(user).join(account.dir_name())
+    }
+
+    /// The store key of one user's account: HKDF of the server key, bound to
+    /// the user (and the account).
+    fn store_key(&self, user: &str, account: Account) -> [u8; 32] {
         let mut key = [0u8; 32];
+        let info = match account {
+            Account::Main => user.to_string(),
+            Account::External => format!("{user}|external"),
+        };
         Hkdf::<Sha256>::new(Some(b"rave matrix store v1"), &self.file_key)
-            .expand(user.as_bytes(), &mut key)
+            .expand(info.as_bytes(), &mut key)
             .expect("32 bytes is a valid HKDF length");
         key
     }
 
-    fn aad(user: &str) -> String {
-        format!("matrix-session|{user}")
+    fn aad(user: &str, account: Account) -> String {
+        match account {
+            Account::Main => format!("matrix-session|{user}"),
+            Account::External => format!("matrix-session|{user}|external"),
+        }
     }
 
-    fn save_session(&self, user: &str, session: &MatrixSession, homeserver: &str) -> Result<(), String> {
-        let plain = serde_json::to_vec(&StoredSession { session: session.clone(), homeserver: homeserver.to_string() })
+    fn save_session(&self, user: &str, account: Account, session: &AuthSession, homeserver: &str) -> Result<(), String> {
+        let (matrix, oauth) = match session {
+            AuthSession::Matrix(s) => (Some(s.clone()), None),
+            AuthSession::OAuth(s) => (None, Some((**s).clone())),
+            #[allow(unreachable_patterns)]
+            _ => return Err("unknown kind of session".into()),
+        };
+        let plain = serde_json::to_vec(&StoredSession { session: matrix, oauth, homeserver: homeserver.to_string() })
             .map_err(|e| e.to_string())?;
-        self.write_sealed(&self.matrix_dir(user).join(SESSION_FILE), &Self::aad(user), &plain)
+        self.write_sealed(&self.account_dir(user, account).join(SESSION_FILE), &Self::aad(user, account), &plain)
     }
 
     fn write_sealed(&self, path: &Path, aad: &str, plain: &[u8]) -> Result<(), String> {
@@ -303,82 +369,86 @@ impl MatrixManager {
         self.internal.as_ref().map(|i| &i.bridges)
     }
 
-    fn load_session(&self, user: &str) -> Result<Option<StoredSession>, String> {
-        let path = self.matrix_dir(user).join(SESSION_FILE);
+    fn load_session(&self, user: &str, account: Account) -> Result<Option<StoredSession>, String> {
+        let path = self.account_dir(user, account).join(SESSION_FILE);
         let Ok(sealed) = std::fs::read(&path) else { return Ok(None) };
-        let (plain, _) = self.session_box.open(&Self::aad(user), &sealed).ok_or("session does not open")?;
+        let (plain, _) = self.session_box.open(&Self::aad(user, account), &sealed).ok_or("session does not open")?;
         serde_json::from_slice(&plain).map(Some).map_err(|e| e.to_string())
     }
 
-    /// Users with a stored Matrix session.
-    fn stored_users(&self) -> Vec<String> {
+    /// Users' accounts with a stored Matrix session.
+    fn stored_users(&self) -> Vec<(String, Account)> {
         let Ok(dir) = std::fs::read_dir(&self.data_dir) else { return Vec::new() };
-        dir.filter_map(|e| e.ok())
-            .filter(|e| e.path().join("matrix").join(SESSION_FILE).is_file())
-            .filter_map(|e| e.file_name().into_string().ok())
-            .collect()
+        let mut out = Vec::new();
+        for e in dir.filter_map(|e| e.ok()) {
+            let Ok(name) = e.file_name().into_string() else { continue };
+            for account in [Account::Main, Account::External] {
+                if e.path().join(account.dir_name()).join(SESSION_FILE).is_file() {
+                    out.push((name.clone(), account));
+                }
+            }
+        }
+        out
     }
 
-    async fn builder(&self, user: &str, homeserver: &str) -> Result<Client, String> {
-        let dir = self.matrix_dir(user);
+    async fn builder(&self, user: &str, account: Account, homeserver: &str) -> Result<Client, String> {
+        let dir = self.account_dir(user, account);
         std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-        let key = self.store_key(user);
+        let key = self.store_key(user, account);
         let store = SqliteStoreConfig::new(&dir).key(Some(&key)).pool_max_size(STORE_POOL);
-        Client::builder()
+        let mut b = Client::builder()
             .homeserver_url(homeserver)
             .sqlite_store_with_config_and_cache_path(store, None::<&Path>)
             .handle_refresh_tokens()
-            .request_config(RequestConfig::new().timeout(Duration::from_secs(60)))
-            .with_encryption_settings(EncryptionSettings {
+            .request_config(RequestConfig::new().timeout(Duration::from_secs(60)));
+        // An external homeserver is named by the user: through the guard.
+        if account == Account::External {
+            b = b.http_client(self.ext.net.http()?);
+        }
+        b.with_encryption_settings(EncryptionSettings {
                 auto_enable_cross_signing: false,
-                // Recovery imports the backup key: then fetch all room keys once.
+                // Recovery or verification brings the backup key: then fetch
+                // all room keys once.
                 backup_download_strategy: BackupDownloadStrategy::OneShot,
-                // Internal mode has no recovery, so no key backup either.
-                auto_enable_backups: self.internal.is_none(),
+                // Internal mode has no recovery, so no key backup either. An
+                // external account turns backups on only when recovery or
+                // verification brings the key (never a new backup of its own).
+                auto_enable_backups: account == Account::Main && self.internal.is_none(),
             })
             .build()
             .await
             .map_err(|e| format!("client: {e}"))
     }
 
+    fn map(&self, account: Account) -> &Mutex<HashMap<String, Arc<UserClient>>> {
+        match account {
+            Account::Main => &self.clients,
+            Account::External => &self.external,
+        }
+    }
+
+    /// The user's main account's client.
     pub async fn get(&self, user: &str) -> Option<Arc<UserClient>> {
         self.clients.lock().await.get(user).cloned()
     }
 
-    pub async fn running(&self) -> usize {
-        self.clients.lock().await.len()
+    pub async fn get_account(&self, user: &str, account: Account) -> Option<Arc<UserClient>> {
+        self.map(account).lock().await.get(user).cloned()
     }
 
-    /// Password login (legacy auth); the password is used once, not kept.
-    pub async fn connect_password(&self, user: &str, homeserver: &str, login: &str, password: &str) -> Result<String, String> {
-        if self.internal.is_some() {
-            return Err("This server runs its own chat server: turn chat on instead of signing in".into());
+    /// Every running client of the user (main first).
+    pub async fn all(&self, user: &str) -> Vec<Arc<UserClient>> {
+        let mut out = Vec::new();
+        for account in [Account::Main, Account::External] {
+            if let Some(c) = self.get_account(user, account).await {
+                out.push(c);
+            }
         }
-        if self.get(user).await.is_some() {
-            return Err("Matrix is already connected".into());
-        }
-        if self.running().await >= self.max_clients {
-            return Err("This server has as many Matrix connections as it allows".into());
-        }
-        // A new device: never resume an older crypto store against it.
-        let dir = self.matrix_dir(user);
-        if dir.exists() {
-            std::fs::remove_dir_all(&dir).map_err(|e| e.to_string())?;
-        }
-        let client = self.builder(user, homeserver).await?;
-        client
-            .matrix_auth()
-            .login_username(login, password)
-            .initial_device_display_name("Rave")
-            .send()
-            .await
-            .map_err(|e| format!("login: {e}"))?;
-        let session = client.matrix_auth().session().ok_or("no session after login")?;
-        self.save_session(user, &session, homeserver)?;
-        let device = session.meta.device_id.to_string();
-        drop(client);
-        self.start(user).await?;
-        Ok(device)
+        out
+    }
+
+    pub async fn running(&self) -> usize {
+        self.clients.lock().await.len() + self.external.lock().await.len()
     }
 
     /// Internal mode: turn chat on. Signs in to the account Rave registered
@@ -397,7 +467,7 @@ impl MatrixManager {
         if dir.exists() {
             std::fs::remove_dir_all(&dir).map_err(|e| e.to_string())?;
         }
-        let mut client = self.builder(user, &cfg.homeserver).await?;
+        let mut client = self.builder(user, Account::Main, &cfg.homeserver).await?;
         let mut signed_in = false;
         if let Some(account) = self.load_account(user) {
             match client
@@ -413,7 +483,7 @@ impl MatrixManager {
                     tracing::warn!(user = %short(user), "Matrix: the stored internal account was refused; registering a new one");
                     drop(client);
                     std::fs::remove_dir_all(&dir).map_err(|e| e.to_string())?;
-                    client = self.builder(user, &cfg.homeserver).await?;
+                    client = self.builder(user, Account::Main, &cfg.homeserver).await?;
                 }
                 Err(e) => return Err(format!("login: {e}")),
             }
@@ -427,26 +497,41 @@ impl MatrixManager {
             tracing::info!(user = %short(user), "Matrix: registered an internal account");
         }
         let session = client.matrix_auth().session().ok_or("no session after sign-in")?;
-        self.save_session(user, &session, &cfg.homeserver)?;
+        self.save_session(user, Account::Main, &AuthSession::Matrix(session.clone()), &cfg.homeserver)?;
         let user_id = session.meta.user_id.to_string();
         drop(client);
         self.start(user).await?;
         Ok(user_id)
     }
 
-    /// Start a user's client from the stored session.
+    /// Start a user's main client from the stored session.
     pub async fn start(&self, user: &str) -> Result<(), String> {
-        let mut clients = self.clients.lock().await;
+        self.start_account(user, Account::Main).await
+    }
+
+    /// Start one of a user's clients from the stored session.
+    pub async fn start_account(&self, user: &str, account: Account) -> Result<(), String> {
+        let others = match account {
+            Account::Main => self.external.lock().await.len(),
+            Account::External => self.clients.lock().await.len(),
+        };
+        let mut clients = self.map(account).lock().await;
         if clients.contains_key(user) {
             return Ok(());
         }
-        if clients.len() >= self.max_clients {
+        if clients.len() + others >= self.max_clients {
             return Err("Matrix client limit reached".into());
         }
-        let stored = self.load_session(user)?.ok_or("not connected")?;
+        let stored = self.load_session(user, account)?.ok_or("not connected")?;
         let started = Instant::now();
-        let client = self.builder(user, &stored.homeserver).await?;
-        client.restore_session(stored.session).await.map_err(|e| format!("restore: {e}"))?;
+        let client = self.builder(user, account, &stored.homeserver).await?;
+        let session: AuthSession = match (stored.oauth, stored.session) {
+            (Some(o), _) => o.into(),
+            (None, Some(m)) => m.into(),
+            (None, None) => return Err("stored session is empty".into()),
+        };
+        client.restore_session(session).await.map_err(|e| format!("restore: {e}"))?;
+        let token_rejected = Arc::new(std::sync::atomic::AtomicBool::new(false));
         let stats = Arc::new(std::sync::Mutex::new(SyncStats { started_ms: now_ms(), ..Default::default() }));
         let mut tasks = Vec::new();
 
@@ -454,20 +539,22 @@ impl MatrixManager {
         {
             let mut changes = client.subscribe_to_session_changes();
             let (client, user, homeserver) = (client.clone(), user.to_string(), stored.homeserver.clone());
+            let rejected = token_rejected.clone();
             let me = global().cloned();
             tasks.push(tokio::spawn(async move {
                 while let Ok(change) = changes.recv().await {
                     match change {
                         SessionChange::TokensRefreshed => {
-                            if let (Some(me), Some(session)) = (&me, client.matrix_auth().session())
-                                && let Err(e) = me.save_session(&user, &session, &homeserver)
+                            if let (Some(me), Some(session)) = (&me, client.session())
+                                && let Err(e) = me.save_session(&user, account, &session, &homeserver)
                             {
                                 tracing::warn!(user = %short(&user), error = %e, "Matrix: could not store refreshed tokens");
                             }
                         }
                         SessionChange::UnknownToken(data) => {
                             let soft_logout = data.soft_logout;
-                            tracing::warn!(user = %short(&user), soft_logout, "Matrix: the homeserver rejected the token");
+                            rejected.store(true, std::sync::atomic::Ordering::Relaxed);
+                            tracing::warn!(user = %short(&user), soft_logout, account = account.as_str(), "Matrix: the homeserver rejected the token");
                         }
                     }
                 }
@@ -477,10 +564,33 @@ impl MatrixManager {
         // The media cache: the user's retention, cleaned daily.
         tasks.push(media::spawn_maintenance(client.clone(), user.to_string()));
 
-        let bots = self.bridges().map(|b| b.configs().map(|c| c.bot_mxid.clone()).collect()).unwrap_or_default();
-        let names = Arc::new(names::ContactNames::new(user, self.db.clone()));
-        let meta = Arc::new(RoomMeta::new(client.clone(), self.internal.is_some(), bots, Some(names)));
+        let main = account == Account::Main;
+        let bots = if main { self.bridges().map(|b| b.configs().map(|c| c.bot_mxid.clone()).collect()).unwrap_or_default() } else { Vec::new() };
+        // Phone numbers named by the user's contacts: the bridges' ghosts
+        // (main account).
+        let names = main.then(|| Arc::new(names::ContactNames::new(user, self.db.clone())));
+        let mut meta = RoomMeta::new(client.clone(), main && self.internal.is_some(), bots, names);
+        if !main {
+            meta = meta.external(client.user_id().map(|u| u.server_name().to_string()).unwrap_or_default());
+        }
+        let meta = Arc::new(meta);
         let refresh_own = Arc::new(Notify::new());
+
+        // Another of the user's devices asks to verify this one.
+        let verifier = Arc::new(verify::Verifier::default());
+        if !main {
+            let verifier = verifier.clone();
+            client.add_event_handler(move |ev: ToDeviceKeyVerificationRequestEvent, client: Client| {
+                let verifier = verifier.clone();
+                async move {
+                    let request: Option<VerificationRequest> =
+                        client.encryption().get_verification_request(&ev.sender, &ev.content.transaction_id).await;
+                    if let Some(request) = request {
+                        verifier.incoming(request);
+                    }
+                }
+            });
+        }
 
         // Every new message to the user's WebSocket.
         let connected_at = MilliSecondsSinceUnixEpoch::now();
@@ -592,7 +702,7 @@ impl MatrixManager {
                         }
                         supervise::Action::Rebuild => {
                             if let Some(m) = global().cloned() {
-                                m.rebuild(&user);
+                                m.rebuild(&user, account);
                             }
                             return;
                         }
@@ -648,7 +758,7 @@ impl MatrixManager {
 
         // Internal mode: the bridge ghosts of the user's own network
         // accounts (their messages from the phone are the user's own).
-        if let (Some(bridges), Some(cfg)) = (self.bridges().cloned(), self.internal.as_ref())
+        if let (Some(bridges), Some(cfg)) = (self.bridges().cloned().filter(|_| main), self.internal.as_ref())
             && bridges.configs().next().is_some()
         {
             let (client, meta, wake, server) = (client.clone(), meta.clone(), refresh_own.clone(), cfg.server_name.clone());
@@ -674,7 +784,7 @@ impl MatrixManager {
         }
 
         // Internal mode: join the portal rooms the bridges invite the user to.
-        if let Some(bridges) = self.bridges().filter(|b| b.configs().next().is_some()) {
+        if let Some(bridges) = self.bridges().filter(|b| main && b.configs().next().is_some()) {
             let wake = Arc::new(Notify::new());
             {
                 let wake = wake.clone();
@@ -764,19 +874,22 @@ impl MatrixManager {
                 meta,
                 refresh_own,
                 viewing,
+                account,
+                verify: verifier,
+                token_rejected,
             }),
         );
-        tracing::info!(user = %short(user), running = clients.len(), "Matrix: client started");
+        tracing::info!(user = %short(user), account = account.as_str(), running = clients.len() + others, "Matrix: client started");
         Ok(())
     }
 
     /// The user's sync kept failing after new sessions: stop the client and
     /// start it again from the stored session, after a backoff that grows
     /// while rebuilds follow each other (reset after an hour without one).
-    fn rebuild(self: &Arc<Self>, user: &str) {
+    fn rebuild(self: &Arc<Self>, user: &str, account: Account) {
         let n = {
             let mut r = self.rebuilds.lock().unwrap();
-            let e = r.entry(user.to_string()).or_insert((0, Instant::now()));
+            let e = r.entry(format!("{user}|{}", account.as_str())).or_insert((0, Instant::now()));
             if e.1.elapsed() > REBUILD_QUIET {
                 e.0 = 0;
             }
@@ -785,26 +898,38 @@ impl MatrixManager {
             e.0
         };
         let delay = rebuild_delay(n);
-        tracing::warn!(user = %short(user), rebuilds = n, in_s = delay.as_secs(), "Matrix: sync still failing after new sessions; building the client again");
+        tracing::warn!(user = %short(user), account = account.as_str(), rebuilds = n, in_s = delay.as_secs(), "Matrix: sync still failing after new sessions; building the client again");
         let (me, user) = (self.clone(), user.to_string());
         // Detached: stopping the client aborts the task that asked.
         tokio::spawn(async move {
-            me.stop(&user).await;
+            me.stop_account(&user, account).await;
             tokio::time::sleep(delay).await;
-            if let Err(e) = me.start(&user).await {
+            if let Err(e) = me.start_account(&user, account).await {
                 tracing::warn!(user = %short(&user), error = %e, "Matrix: could not build the client again");
             }
         });
     }
 
-    /// Stop a user's client (shutdown, disable, rename, disconnect).
+    /// Stop a user's main client (shutdown, disable, rename, disconnect).
     pub async fn stop(&self, user: &str) {
-        let Some(c) = self.clients.lock().await.remove(user) else { return };
+        self.stop_account(user, Account::Main).await
+    }
+
+    /// Stop all of a user's clients.
+    #[cfg(test)]
+    pub async fn stop_all(&self, user: &str) {
+        for account in [Account::Main, Account::External] {
+            self.stop_account(user, account).await;
+        }
+    }
+
+    pub async fn stop_account(&self, user: &str, account: Account) {
+        let Some(c) = self.map(account).lock().await.remove(user) else { return };
         c.sync.stop().await;
         for t in &c.tasks {
             t.abort();
         }
-        tracing::info!(user = %short(user), uptime_s = c.started.elapsed().as_secs(), "Matrix: client stopped");
+        tracing::info!(user = %short(user), account = account.as_str(), uptime_s = c.started.elapsed().as_secs(), "Matrix: client stopped");
     }
 
     /// Disconnect: log the device out at the homeserver and forget it here.
@@ -828,7 +953,7 @@ impl MatrixManager {
         Ok(())
     }
 
-    /// Bytes on disk under the user's `matrix/`.
+    /// Bytes on disk under the user's `matrix/` and `matrix-ext/`.
     pub fn store_bytes(&self, user: &str) -> u64 {
         fn walk(p: &Path) -> u64 {
             std::fs::read_dir(p)
@@ -843,7 +968,7 @@ impl MatrixManager {
                 })
                 .unwrap_or(0)
         }
-        walk(&self.matrix_dir(user))
+        walk(&self.matrix_dir(user)) + walk(&self.account_dir(user, Account::External))
     }
 }
 
@@ -951,9 +1076,13 @@ fn stale_invites<'a>(invited: impl Iterator<Item = &'a RoomId>, joined: &HashSet
     invited.filter(|r| joined.contains(*r)).collect()
 }
 
+/// A stored session: native Matrix (password, internal mode) or OAuth.
 #[derive(serde::Serialize, serde::Deserialize)]
 struct StoredSession {
-    session: MatrixSession,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    session: Option<MatrixSession>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    oauth: Option<OAuthSession>,
     homeserver: String,
 }
 

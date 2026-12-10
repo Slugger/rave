@@ -1126,9 +1126,24 @@ pub fn create_router(svc: AppServices) -> Router {
             )
             .route("/chat/viewing", post(chat::viewing))
             .route("/chat/debug", get(chat::debug))
+            .route("/chat/connect/discover", post(chat::connect_discover))
+            .route("/chat/connect/oauth/start", post(chat::connect_oauth_start))
+            .route(
+                "/chat/connect/device-code",
+                post(chat::connect_device_code_start).get(chat::connect_device_code_status).delete(chat::connect_device_code_cancel),
+            )
+            .route("/chat/connect/external", delete(chat::disconnect_external))
+            .route("/chat/crypto/verify", get(chat::verify_state).post(chat::verify_action))
+            .route("/chat/rooms/{id}/join", post(chat::join))
+            .route("/chat/rooms/{id}/leave", post(chat::leave))
             .layer(middleware::from_fn(auth_guard))
             .layer(middleware::from_fn(csrf_protection)),
     );
+    // The homeserver's redirect back from an external account's sign-in: no
+    // session (SameSite=Strict) and no CSRF header; the state and the nonce
+    // cookie find and check the sign-in.
+    #[cfg(feature = "matrix")]
+    let api_router = api_router.route("/chat/connect/oauth/callback", get(chat::connect_oauth_callback));
 
     let index_path = Path::new(&config.static_dir).join("index.html");
     let static_service = ServeDir::new(&config.static_dir).fallback(ServeFile::new(index_path));

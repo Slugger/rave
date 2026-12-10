@@ -195,11 +195,20 @@ pub struct RoomMeta {
     own_ghosts: Mutex<HashSet<String>>,
     /// The user's contacts, for names that are phone numbers.
     names: Option<std::sync::Arc<super::names::ContactNames>>,
+    /// An external account: its homeserver's name (shown with its rooms).
+    external: Option<String>,
 }
 
 impl RoomMeta {
     pub fn new(client: Client, fetch_bridge_state: bool, bots: Vec<String>, names: Option<std::sync::Arc<super::names::ContactNames>>) -> Self {
-        Self { client, fetch_bridge_state, bots, bridged: Mutex::new(HashMap::new()), own_ghosts: Mutex::new(HashSet::new()), names }
+        Self { client, fetch_bridge_state, bots, bridged: Mutex::new(HashMap::new()), own_ghosts: Mutex::new(HashSet::new()), names, external: None }
+    }
+
+    /// The rooms of an external account on `server`: network `matrix` unless
+    /// bridged, and the account and server in each summary.
+    pub fn external(mut self, server: String) -> Self {
+        self.external = Some(server);
+        self
     }
 
     /// A person's or room's name, or the user's contact name for it when it
@@ -287,9 +296,11 @@ impl RoomMeta {
         self.bridge(room).await.features
     }
 
-    /// The network a room is bridged to (`whatsapp`, ...), or `None`.
+    /// The network a room is bridged to (`whatsapp`, ...); `matrix` for a
+    /// plain room of an external account, else `None`.
     pub async fn network(&self, room: &Room) -> Option<String> {
-        self.bridge(room).await.info.map(|i| i.network)
+        let bridged = self.bridge(room).await.info.map(|i| i.network);
+        bridged.or_else(|| self.external.as_ref().map(|_| "matrix".to_string()))
     }
 
     /// The last event the chat list can show (see [`event_shown`]): the
@@ -369,8 +380,11 @@ impl RoomMeta {
             "encrypted": room.latest_encryption_state().await.map(|s| s.is_encrypted()).unwrap_or(false),
             "direct": direct,
             "is_group": is_group(room_type, direct, room.joined_members_count(), bots_joined),
-            // The bridged network (`whatsapp`, `signal`, ...), null for Matrix.
-            "network": bridge.info.as_ref().map(|i| i.network.as_str()),
+            // The bridged network (`whatsapp`, `signal`, ...); `matrix` for an
+            // external account's own rooms, null for the internal account's.
+            "network": bridge.info.as_ref().map(|i| i.network.as_str()).or(self.external.as_ref().map(|_| "matrix")),
+            "account": if self.external.is_some() { "external" } else { "main" },
+            "homeserver": self.external,
             "unread": room.num_unread_messages(),
             "notifications": room.num_unread_notifications(),
             "ts": room.latest_event_timestamp().map(|t| u64::from(t.0)),

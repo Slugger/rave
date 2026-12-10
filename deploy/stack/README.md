@@ -904,6 +904,18 @@ WhatsApp does not allow third-party clients; bans are rare but possible. To turn
 both lines out of `.env` and `docker compose up -d --remove-orphans`; the volumes stay until you
 remove them.
 
+**Your own Matrix account.** Besides the internal account, each user can connect an account they
+already have on another homeserver (Settings → Chat → Your Matrix account). Rave's server signs
+in as a new device of that account and keeps its encryption keys (sealed, in the user's data
+directory), so whoever runs this server could read those chats: the page says so before
+connecting. Sign-in is the homeserver's own page (it sends the browser back to
+`<Rave>/api/chat/connect/oauth/callback`, so Rave must be reached over https; set
+`MATRIX_PUBLIC_URL` if `WEBAUTHN_RP_ORIGIN` is not that address), a code entered on another
+device, or a password where the server still allows one. Nothing in the stack changes for it; Rave
+needs a way out to the homeserver. `MATRIX_EXTERNAL=off` in `.env` turns it off,
+`MATRIX_ALLOWED_PRIVATE_HOSTS` lets users reach a homeserver on your own network (see
+[configuration](../../docs/configuration.md)).
+
 ## Coming from Gmail's "Check mail from other accounts"
 
 Google is removing Gmail's support for third-party accounts (Gmail Help, *Learn about changes

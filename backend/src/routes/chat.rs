@@ -4,10 +4,38 @@
 //! Contract (the web app codes against it):
 //!
 //! - `GET /state` → `{mode: "internal"|"external", server_name, connected,
-//!   user_id, bridges_available}`.
+//!   user_id, bridges_available, external_available, external}`; `external`
+//!   (the user's own account on another homeserver, next to the internal
+//!   one) is null or `{user_id, device_id, homeserver, server_name, auth
+//!   ("password"|"oauth"), token_rejected}`.
+//! - External account (`crate::matrix::external`): `POST /connect/discover
+//!   {server}` (a Matrix ID, server name or URL) → `{homeserver,
+//!   server_name, oauth: null|{issuer, device_code, registration}, password,
+//!   sliding_sync, oauth_redirect (whether browser sign-in can come back
+//!   here)}`; `POST /connect/password {homeserver, user, password}` →
+//!   `{user_id}`; `POST /connect/oauth/start {server}` → `{url}` (open it;
+//!   the homeserver sends the browser back to `GET /connect/oauth/callback`,
+//!   which redirects to `/mail?chat_connect=connected|cancelled|expired|
+//!   failed#/settings/chat`); `POST /connect/device-code {server}` and `GET`
+//!   → `{status: "pending", user_code, verification_uri,
+//!   verification_uri_complete, expires_at} | {status: "connected",
+//!   user_id} | {status: "denied"|"expired"} | {status: "failed", error}`,
+//!   `DELETE` cancels; `DELETE /connect/external` disconnects (signs the
+//!   device out).
+//! - Encryption, per account (`?account=main|external`, body `account` for
+//!   POSTs; default main): `GET /crypto/state`, `POST /crypto/recover
+//!   {recovery_key}`, `GET /crypto/verify` → the verification flow
+//!   (`matrix::verify::Verifier::state`), `POST /crypto/verify {action:
+//!   start|accept|confirm|mismatch|cancel}`.
+//! - Invites: `GET /rooms` lists them in `invite_list` (`{id, name, inviter,
+//!   inviter_name, direct, account, homeserver, network}`); `POST
+//!   /rooms/{id}/join` accepts, `POST /rooms/{id}/leave` declines (or leaves
+//!   a joined room).
 //! - `GET /rooms` → `{rooms: [Room], invites}`, newest first. `Room` =
-//!   `{id, name, encrypted, direct, is_group, network (null for plain
-//!   Matrix), unread, notifications, ts, last, avatar (null for now),
+//!   `{id, name, encrypted, direct, is_group, network (null for the internal
+//!   account's plain Matrix rooms, `matrix` for an external account's),
+//!   account ("main"|"external"), homeserver (the external account's server
+//!   name, else null), unread, notifications, ts, last, avatar (null for now),
 //!   features (the bridge's `com.beeper.room_features` content or null)}`;
 //!   `last` = `{sender, sender_name, own, kind, body, formatted, msgtype,
 //!   filename, type}` for the newest event with something to show (kinds as
@@ -72,11 +100,16 @@ use crate::auth::session::SessionState;
 use crate::error::AppError;
 use crate::matrix::bridges::{BridgeLogins, LoginError};
 use crate::matrix::media::media_info;
+use crate::matrix::external::{self, DeviceLogin, OAuthOutcome};
 use crate::matrix::rooms::{cap, message_shown, Shown, MAX_BODY, MEDIA_TYPES};
-use crate::matrix::{self, MatrixManager, UserClient};
+use crate::matrix::{self, Account, MatrixManager, UserClient};
 
 /// A bridge refused a login step or could not be reached.
 const CHAT_BRIDGE_FAILED: &str = "CHAT_BRIDGE_FAILED";
+/// The recovery key did not open secret storage.
+const CHAT_RECOVERY_FAILED: &str = "CHAT_RECOVERY_FAILED";
+/// A verification step could not be taken (none running, no identity, ...).
+const CHAT_VERIFY_FAILED: &str = "CHAT_VERIFY_FAILED";
 
 fn manager() -> Result<&'static std::sync::Arc<MatrixManager>, AppError> {
     matrix::global().ok_or_else(|| AppError::ServiceUnavailable("Chat is not set up".to_string()))
@@ -84,6 +117,45 @@ fn manager() -> Result<&'static std::sync::Arc<MatrixManager>, AppError> {
 
 pub(crate) async fn client(user: &str) -> Result<std::sync::Arc<UserClient>, AppError> {
     manager()?.get(user).await.ok_or_else(|| AppError::NotFound("Matrix is not connected".to_string()))
+}
+
+async fn account_client(user: &str, account: Account) -> Result<std::sync::Arc<UserClient>, AppError> {
+    manager()?
+        .get_account(user, account)
+        .await
+        .ok_or_else(|| AppError::NotFound("Matrix is not connected".to_string()))
+}
+
+/// The joined room `id` among the user's accounts, with its account's client.
+pub(crate) async fn joined(user: &str, id: &str) -> Result<(std::sync::Arc<UserClient>, Room), AppError> {
+    let rid = room_id(id)?;
+    let clients = manager()?.all(user).await;
+    if clients.is_empty() {
+        return Err(AppError::NotFound("Matrix is not connected".to_string()));
+    }
+    for c in clients {
+        if let Ok(room) = joined_room(&c.client, rid.as_str()) {
+            return Ok((c, room));
+        }
+    }
+    Err(AppError::NotFound("No such chat".to_string()))
+}
+
+/// A room the user is in or invited to, among their accounts.
+async fn any_room(user: &str, id: &str) -> Result<(std::sync::Arc<UserClient>, Room), AppError> {
+    let rid = room_id(id)?;
+    for c in manager()?.all(user).await {
+        if let Some(room) = c.client.get_room(rid) {
+            return Ok((c, room));
+        }
+    }
+    Err(AppError::NotFound("No such chat".to_string()))
+}
+
+#[derive(Deserialize, Default)]
+pub struct AccountQuery {
+    #[serde(default)]
+    pub account: Account,
 }
 
 fn room_id(id: &str) -> Result<&RoomId, AppError> {
@@ -100,22 +172,166 @@ pub(crate) fn joined_room(client: &Client, id: &str) -> Result<Room, AppError> {
 
 #[derive(Deserialize)]
 pub struct PasswordBody {
+    /// A Matrix ID, server name or homeserver URL.
     pub homeserver: String,
     pub user: String,
     pub password: String,
 }
 
-/// `POST /api/chat/connect/password`: legacy password login; the password is
-/// used once and not kept.
+/// `POST /api/chat/connect/password`: connect an external account with a
+/// password (legacy login); the password is used once and not kept.
 pub async fn connect_password(
     Extension(session): Extension<SessionState>,
     Json(b): Json<PasswordBody>,
 ) -> Result<Response, AppError> {
-    let device = manager()?
-        .connect_password(&session.user_hash, &b.homeserver, &b.user, &b.password)
+    if b.user.trim().is_empty() || b.user.len() > 512 || b.password.is_empty() || b.password.len() > 1024 {
+        return Err(AppError::BadRequest("Enter your Matrix user name and password".to_string()));
+    }
+    let user_id = manager()?
+        .connect_external_password(&session.user_hash, &b.homeserver, &b.user, &b.password)
         .await
         .map_err(AppError::BadRequest)?;
-    Ok(Json(json!({ "device_id": device })).into_response())
+    Ok(Json(json!({ "user_id": user_id })).into_response())
+}
+
+#[derive(Deserialize)]
+pub struct ServerBody {
+    /// A Matrix ID, server name or homeserver URL.
+    pub server: String,
+}
+
+/// The address the homeserver sends the browser back to, before
+/// [`external::CALLBACK_PATH`]: `MATRIX_PUBLIC_URL`, else
+/// `WEBAUTHN_RP_ORIGIN` with the base path, else the browser's own origin
+/// (the `Origin` of this same-origin request) with the base path. `None`
+/// when it is not https (homeservers only send browsers back to https,
+/// localhost aside).
+fn oauth_public_url(config: &crate::config::AppConfig, headers: &axum::http::HeaderMap) -> Option<String> {
+    let m = matrix::global()?;
+    let base = config.base_path.clone().unwrap_or_default();
+    let url = m.ext.public_url.clone().or_else(|| {
+        let origin = config
+            .webauthn_rp_origin
+            .clone()
+            .filter(|o| !o.trim().is_empty())
+            .or_else(|| headers.get(axum::http::header::ORIGIN).and_then(|v| v.to_str().ok()).map(str::to_string))?;
+        Some(format!("{}{}", origin.trim().trim_end_matches('/'), base.trim_end_matches('/')))
+    })?;
+    let parsed = url::Url::parse(&url).ok()?;
+    let local = matches!(parsed.host_str(), Some("localhost" | "127.0.0.1" | "[::1]"));
+    (parsed.scheme() == "https" || local).then_some(url)
+}
+
+/// `POST /api/chat/connect/discover` `{server}`: the homeserver behind a
+/// Matrix ID or server name and how one signs in there.
+pub async fn connect_discover(
+    Extension(_session): Extension<SessionState>,
+    Extension(config): Extension<std::sync::Arc<crate::config::AppConfig>>,
+    headers: axum::http::HeaderMap,
+    Json(b): Json<ServerBody>,
+) -> Result<Response, AppError> {
+    let m = manager()?;
+    if !m.ext.enabled {
+        return Err(AppError::NotFound("Connecting Matrix accounts is turned off on this server".to_string()));
+    }
+    let (_, d) = external::discover(&m.ext.net, &b.server).await.map_err(AppError::BadRequest)?;
+    let mut v = serde_json::to_value(&d).unwrap_or_default();
+    v["oauth_redirect"] = json!(oauth_public_url(&config, &headers).is_some());
+    Ok(Json(v).into_response())
+}
+
+/// `POST /api/chat/connect/oauth/start` `{server}`: the homeserver's sign-in
+/// page to open, plus a nonce cookie (Lax, so it comes back with the
+/// homeserver's top-level redirect) tying the sign-in to this browser.
+pub async fn connect_oauth_start(
+    Extension(session): Extension<SessionState>,
+    Extension(config): Extension<std::sync::Arc<crate::config::AppConfig>>,
+    super::SecureCookies(secure): super::SecureCookies,
+    headers: axum::http::HeaderMap,
+    Json(b): Json<ServerBody>,
+) -> Result<Response, AppError> {
+    let public = oauth_public_url(&config, &headers).ok_or_else(|| {
+        AppError::BadRequest("Sign-in in the browser needs Rave on https; sign in with a code instead".to_string())
+    })?;
+    let (url, nonce) = manager()?.oauth_start(&session.user_hash, &b.server, &public).await.map_err(AppError::BadRequest)?;
+    let base = config.base_path.clone().unwrap_or_default();
+    let secure = if secure { " Secure;" } else { "" };
+    let cookie = format!(
+        "{}={nonce}; HttpOnly;{secure} SameSite=Lax; Path={base}/api/chat/connect; Max-Age={}",
+        external::NONCE_COOKIE,
+        external::PENDING_TTL.as_secs()
+    );
+    let mut res = Json(json!({ "url": url })).into_response();
+    if let Ok(v) = axum::http::HeaderValue::from_str(&cookie) {
+        res.headers_mut().insert(axum::http::header::SET_COOKIE, v);
+    }
+    Ok(res)
+}
+
+#[derive(Deserialize)]
+pub struct OAuthCallbackQuery {
+    pub state: Option<String>,
+    pub error: Option<String>,
+}
+
+/// `GET /api/chat/connect/oauth/callback`: the homeserver sends the browser
+/// back here (no session: the sign-in is found by its state and must carry
+/// the nonce cookie set when it started). Redirects to Settings → Chat with
+/// the outcome.
+pub async fn connect_oauth_callback(
+    Extension(config): Extension<std::sync::Arc<crate::config::AppConfig>>,
+    super::SecureCookies(secure): super::SecureCookies,
+    axum::extract::RawQuery(raw): axum::extract::RawQuery,
+    Query(q): Query<OAuthCallbackQuery>,
+    headers: axum::http::HeaderMap,
+) -> Response {
+    let base = config.base_path.clone().unwrap_or_default();
+    let secure = if secure { " Secure;" } else { "" };
+    let clear = format!("{}=; HttpOnly;{secure} SameSite=Lax; Path={base}/api/chat/connect; Max-Age=0", external::NONCE_COOKIE);
+    let outcome = match (manager(), q.state.as_deref()) {
+        (Ok(m), Some(state)) if state.len() <= 512 => {
+            let nonce = super::fetch_accounts::cookie_value(&headers, external::NONCE_COOKIE);
+            m.oauth_finish(state, nonce.as_deref(), raw.as_deref().unwrap_or_default(), q.error.is_some()).await.1
+        }
+        _ => OAuthOutcome::Expired,
+    };
+    (
+        StatusCode::SEE_OTHER,
+        [
+            (axum::http::header::LOCATION, format!("{base}/mail?chat_connect={}#/settings/chat", outcome.as_str())),
+            (axum::http::header::SET_COOKIE, clear),
+        ],
+    )
+        .into_response()
+}
+
+/// `POST /api/chat/connect/device-code` `{server}`: start a sign-in with a
+/// code the user approves on another device; `GET` how it goes, `DELETE`
+/// cancels.
+pub async fn connect_device_code_start(
+    Extension(session): Extension<SessionState>,
+    Json(b): Json<ServerBody>,
+) -> Result<Response, AppError> {
+    let login = manager()?.device_code_start(&session.user_hash, &b.server).await.map_err(AppError::BadRequest)?;
+    Ok(Json(login).into_response())
+}
+
+pub async fn connect_device_code_status(Extension(session): Extension<SessionState>) -> Result<Response, AppError> {
+    let login: Option<DeviceLogin> = manager()?.ext.device_login(&session.user_hash);
+    let login = login.ok_or_else(|| AppError::NotFound("No sign-in in progress".to_string()))?;
+    Ok(Json(login).into_response())
+}
+
+pub async fn connect_device_code_cancel(Extension(session): Extension<SessionState>) -> Result<Response, AppError> {
+    manager()?.ext.cancel_device_login(&session.user_hash);
+    Ok(Json(json!({ "status": "ok" })).into_response())
+}
+
+/// `DELETE /api/chat/connect/external`: sign the external account's Rave
+/// device out and forget it here.
+pub async fn disconnect_external(Extension(session): Extension<SessionState>) -> Result<Response, AppError> {
+    manager()?.disconnect_external(&session.user_hash).await.map_err(AppError::InternalError)?;
+    Ok(Json(json!({ "status": "ok" })).into_response())
 }
 
 /// `POST /api/chat/connect/internal`: internal mode, turn chat on. Rave
@@ -132,12 +348,26 @@ pub async fn connect_internal(Extension(session): Extension<SessionState>) -> Re
 pub async fn state(Extension(session): Extension<SessionState>) -> Result<Response, AppError> {
     let m = manager()?;
     let c = m.get(&session.user_hash).await;
+    let ext = m.get_account(&session.user_hash, Account::External).await;
+    let external = ext.as_ref().map(|c| {
+        let s = c.client.session();
+        json!({
+            "user_id": c.client.user_id().map(|u| u.to_string()),
+            "device_id": c.client.device_id().map(|d| d.to_string()),
+            "homeserver": c.client.homeserver().to_string(),
+            "server_name": c.client.user_id().map(|u| u.server_name().to_string()),
+            "auth": s.as_ref().map(external::auth_kind),
+            "token_rejected": c.token_rejected.load(std::sync::atomic::Ordering::Relaxed),
+        })
+    });
     Ok(Json(json!({
         "mode": if m.internal().is_some() { "internal" } else { "external" },
         "server_name": m.internal().map(|i| i.server_name.as_str()),
         "connected": c.is_some(),
         "user_id": c.as_ref().and_then(|c| c.client.user_id().map(|u| u.to_string())),
         "bridges_available": m.bridges().is_some_and(|b| b.configs().next().is_some()),
+        "external_available": m.ext.enabled,
+        "external": external,
     }))
     .into_response())
 }
@@ -151,31 +381,46 @@ pub async fn disconnect(Extension(session): Extension<SessionState>) -> Result<R
 #[derive(Deserialize)]
 pub struct RecoverBody {
     pub recovery_key: String,
+    #[serde(default)]
+    pub account: Account,
 }
 
 /// `POST /api/chat/crypto/recover`: open secret storage with the recovery key
-/// (not kept): the device signs itself and key backup opens.
+/// or passphrase (not kept): the device signs itself and key backup opens.
 pub async fn recover(Extension(session): Extension<SessionState>, Json(b): Json<RecoverBody>) -> Result<Response, AppError> {
-    let c = client(&session.user_hash).await?;
+    let c = account_client(&session.user_hash, b.account).await?;
+    let key = b.recovery_key.trim();
+    if key.is_empty() || key.len() > 1024 {
+        return Err(AppError::BadRequest("Enter your recovery key".to_string()));
+    }
     let started = std::time::Instant::now();
-    c.client
-        .encryption()
-        .recovery()
-        .recover(b.recovery_key.trim())
-        .await
-        .map_err(|e| AppError::BadRequest(format!("recovery: {e}")))?;
+    c.client.encryption().recovery().recover(key).await.map_err(|e| {
+        tracing::info!(error = %e, "Matrix: recovery failed");
+        AppError::Status {
+            status: StatusCode::BAD_REQUEST,
+            code: CHAT_RECOVERY_FAILED,
+            message: "The recovery key did not open your secure backup".to_string(),
+        }
+    })?;
     let ms = started.elapsed().as_millis() as u64;
     tracing::info!(ms, "Matrix: recovered from secret storage");
     Ok(Json(json!({ "status": "ok", "ms": ms })).into_response())
 }
 
-/// `GET /api/chat/crypto/state`.
-pub async fn crypto_state(Extension(session): Extension<SessionState>) -> Result<Response, AppError> {
-    let c = client(&session.user_hash).await?;
+/// `GET /api/chat/crypto/state?account=`: `{recovery (Enabled, Disabled,
+/// Incomplete, Unknown), cross_signing, device_verified,
+/// device_cross_signed_by_owner, backup_state, backup_on_server,
+/// identity (the account has cross-signing at all), device_id}`.
+pub async fn crypto_state(Extension(session): Extension<SessionState>, Query(q): Query<AccountQuery>) -> Result<Response, AppError> {
+    let c = account_client(&session.user_hash, q.account).await?;
     let enc = c.client.encryption();
     let own = enc.get_own_device().await.ok().flatten();
     let backups = enc.backups();
     let keys = c.client.encryption().backups().fetch_exists_on_server().await.ok();
+    let identity = match c.client.user_id() {
+        Some(me) => enc.get_user_identity(me).await.ok().flatten().is_some(),
+        None => false,
+    };
     Ok(Json(json!({
         "recovery": format!("{:?}", enc.recovery().state()),
         "cross_signing": enc.cross_signing_status().await.map(|s| json!({
@@ -185,18 +430,102 @@ pub async fn crypto_state(Extension(session): Extension<SessionState>) -> Result
         "device_cross_signed_by_owner": own.as_ref().map(|d| d.is_cross_signed_by_owner()),
         "backup_state": format!("{:?}", backups.state()),
         "backup_on_server": keys,
+        "identity": identity,
+        "device_id": c.client.device_id().map(|d| d.to_string()),
     }))
     .into_response())
 }
 
-/// `GET /api/chat/rooms`: joined rooms, newest first.
+/// `GET /api/chat/crypto/verify?account=`: the verification flow of this
+/// device (see `matrix::verify::Verifier::state`).
+pub async fn verify_state(Extension(session): Extension<SessionState>, Query(q): Query<AccountQuery>) -> Result<Response, AppError> {
+    let c = account_client(&session.user_hash, q.account).await?;
+    Ok(Json(c.verify.state()).into_response())
+}
+
+#[derive(Deserialize)]
+pub struct VerifyBody {
+    pub action: String,
+    #[serde(default)]
+    pub account: Account,
+}
+
+/// `POST /api/chat/crypto/verify` `{action, account}`: `start` (ask the
+/// user's other devices), `accept` (their request), `confirm` (the emoji
+/// match), `mismatch`, `cancel`. Returns the new state.
+pub async fn verify_action(Extension(session): Extension<SessionState>, Json(b): Json<VerifyBody>) -> Result<Response, AppError> {
+    let c = account_client(&session.user_hash, b.account).await?;
+    let v = &c.verify;
+    let r = match b.action.as_str() {
+        "start" => v.start(&c.client).await,
+        "accept" => v.accept().await,
+        "confirm" => v.confirm().await,
+        "mismatch" => v.mismatch().await,
+        "cancel" => v.cancel().await,
+        _ => return Err(AppError::BadRequest("unknown action".to_string())),
+    };
+    r.map_err(|e| AppError::Status { status: StatusCode::BAD_REQUEST, code: CHAT_VERIFY_FAILED, message: e })?;
+    Ok(Json(v.state()).into_response())
+}
+
+/// `GET /api/chat/rooms`: joined rooms of all the user's accounts, newest
+/// first, and the invites.
 pub async fn rooms(Extension(session): Extension<SessionState>) -> Result<Response, AppError> {
-    let c = client(&session.user_hash).await?;
-    let joined = c.client.joined_rooms();
-    let mut rooms = futures::future::join_all(joined.iter().map(|r| c.meta.summary(r))).await;
+    let clients = manager()?.all(&session.user_hash).await;
+    if clients.is_empty() {
+        return Err(AppError::NotFound("Matrix is not connected".to_string()));
+    }
+    let (mut rooms, mut invite_list) = (Vec::new(), Vec::new());
+    for c in &clients {
+        let joined = c.client.joined_rooms();
+        rooms.extend(futures::future::join_all(joined.iter().map(|r| c.meta.summary(r))).await);
+        for r in c.client.invited_rooms() {
+            invite_list.push(invite_json(c, &r).await);
+        }
+    }
     rooms.sort_by_key(|r| std::cmp::Reverse(r["ts"].as_u64().unwrap_or(0)));
-    let invites = c.client.invited_rooms().len();
-    Ok(Json(json!({ "rooms": rooms, "invites": invites })).into_response())
+    Ok(Json(json!({ "rooms": rooms, "invites": invite_list.len(), "invite_list": invite_list })).into_response())
+}
+
+/// An invite as `/rooms` lists it.
+async fn invite_json(c: &UserClient, room: &Room) -> serde_json::Value {
+    let details = room.invite_details().await.ok();
+    let inviter = details.as_ref().and_then(|d| d.inviter.as_ref());
+    let inviter_id = inviter.map(|m| m.user_id().to_string());
+    let homeserver = match c.account {
+        Account::External => c.client.user_id().map(|u| u.server_name().to_string()),
+        Account::Main => None,
+    };
+    json!({
+        "id": room.room_id().as_str(),
+        "name": c.meta.room_name(room).await,
+        "inviter": inviter_id,
+        "inviter_name": inviter.and_then(|m| m.display_name().map(str::to_string)),
+        "direct": room.is_direct().await.unwrap_or(false),
+        "account": c.account,
+        "homeserver": homeserver,
+        "network": c.meta.network(room).await,
+    })
+}
+
+/// `POST /api/chat/rooms/{id}/join`: accept an invite.
+pub async fn join(Extension(session): Extension<SessionState>, Path(id): Path<String>) -> Result<Response, AppError> {
+    let (_, room) = any_room(&session.user_hash, &id).await?;
+    if room.state() != matrix_sdk::RoomState::Invited {
+        return Err(AppError::BadRequest("Not invited to this chat".to_string()));
+    }
+    room.join().await.map_err(|e| AppError::InternalError(format!("join: {e}")))?;
+    Ok(Json(json!({ "status": "ok" })).into_response())
+}
+
+/// `POST /api/chat/rooms/{id}/leave`: decline an invite, or leave a chat.
+pub async fn leave(Extension(session): Extension<SessionState>, Path(id): Path<String>) -> Result<Response, AppError> {
+    let (_, room) = any_room(&session.user_hash, &id).await?;
+    if !matches!(room.state(), matrix_sdk::RoomState::Invited | matrix_sdk::RoomState::Joined) {
+        return Err(AppError::BadRequest("Not in this chat".to_string()));
+    }
+    room.leave().await.map_err(|e| AppError::InternalError(format!("leave: {e}")))?;
+    Ok(Json(json!({ "status": "ok" })).into_response())
 }
 
 #[derive(Deserialize)]
@@ -231,8 +560,7 @@ pub async fn timeline(
     Path(id): Path<String>,
     Query(q): Query<TimelineQuery>,
 ) -> Result<Response, AppError> {
-    let c = client(&session.user_hash).await?;
-    let room = joined_room(&c.client, &id)?;
+    let (c, room) = joined(&session.user_hash, &id).await?;
     let t = c.timeline(room.room_id()).await.map_err(AppError::InternalError)?;
     let want = usize::from(q.back).min(MAX_BACK);
     let mut hit_start = match t.live_back_pagination_status().await {
@@ -337,8 +665,7 @@ pub async fn send(
     Path(id): Path<String>,
     Json(b): Json<SendBody>,
 ) -> Result<Response, AppError> {
-    let c = client(&session.user_hash).await?;
-    let room = joined_room(&c.client, &id)?;
+    let (c, room) = joined(&session.user_hash, &id).await?;
     c.send_text(room.room_id(), &b.body).await.map_err(AppError::InternalError)?;
     Ok(Json(json!({ "status": "queued" })).into_response())
 }
@@ -356,8 +683,7 @@ pub async fn read(
     Path(id): Path<String>,
     Json(b): Json<ReadBody>,
 ) -> Result<Response, AppError> {
-    let c = client(&session.user_hash).await?;
-    let room = joined_room(&c.client, &id)?;
+    let (_, room) = joined(&session.user_hash, &id).await?;
     let event_id = OwnedEventId::try_from(b.event_id.as_str()).map_err(|_| AppError::BadRequest("bad event id".to_string()))?;
     let receipts = Receipts::new().fully_read_marker(event_id.clone()).public_read_receipt(event_id);
     room.send_multiple_receipts(receipts).await.map_err(|e| AppError::InternalError(format!("read receipt: {e}")))?;
@@ -374,8 +700,15 @@ pub struct ViewingBody {
 /// (`open`, repeated at least every minute while it does) or no longer does.
 /// No push for that room's messages meanwhile.
 pub async fn viewing(Extension(session): Extension<SessionState>, Json(b): Json<ViewingBody>) -> Result<Response, AppError> {
-    let c = client(&session.user_hash).await?;
-    c.viewing.set(room_id(&b.room)?, b.open, std::time::Instant::now());
+    let room = room_id(&b.room)?;
+    let clients = manager()?.all(&session.user_hash).await;
+    if clients.is_empty() {
+        return Err(AppError::NotFound("Matrix is not connected".to_string()));
+    }
+    // Room IDs are unique: the account that has the room uses it.
+    for c in clients {
+        c.viewing.set(room, b.open, std::time::Instant::now());
+    }
     Ok(Json(json!({ "status": "ok" })).into_response())
 }
 

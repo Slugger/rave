@@ -9,7 +9,12 @@ import { sortRooms } from "@/lib/chat";
 import type {
   BridgeLoginStatus,
   BridgeStep,
+  ChatAccount,
   ChatBridgesResponse,
+  ChatCryptoState,
+  ChatDeviceLogin,
+  ChatDiscovery,
+  ChatVerification,
   ChatRoom,
   ChatRoomsResponse,
   ChatState,
@@ -22,6 +27,9 @@ export const CHAT_ROOMS_KEY = ["chat", "rooms"] as const;
 export const CHAT_BRIDGES_KEY = ["chat", "bridges"] as const;
 export const chatTimelineKey = (room: string) => ["chat", "timeline", room] as const;
 export const bridgeLoginKey = (bridge: string) => ["chat", "bridge-login", bridge] as const;
+export const CHAT_DEVICE_LOGIN_KEY = ["chat", "device-login"] as const;
+export const chatCryptoKey = (account: ChatAccount) => ["chat", "crypto", account] as const;
+export const chatVerifyKey = (account: ChatAccount) => ["chat", "verify", account] as const;
 
 /** Messages asked for when a room opens, and how many more each "older" step adds. */
 export const TIMELINE_PAGE = 50;
@@ -53,10 +61,145 @@ export function useChatAvailable(): boolean {
   return !!data?.mode;
 }
 
+/** Chat is on for the user: the internal account, their own Matrix account, or both. */
+export function chatIsOn(state: ChatState | null | undefined): boolean {
+  return !!state?.mode && (state.connected || !!state.external);
+}
+
 /** Chat is set up and on: the chat view is offered. */
 export function useChatConnected(): boolean {
   const { data } = useChatState();
-  return !!data?.mode && data.connected;
+  return chatIsOn(data);
+}
+
+/** What a homeserver offers, for the Connect dialog. */
+export function useDiscoverMatrix() {
+  return useMutation({
+    mutationFn: (server: string) => apiPost<ChatDiscovery>("/chat/connect/discover", { server }),
+  });
+}
+
+/** An account was connected: state and rooms anew (not the sign-in's own query, which would poll itself again). */
+function connected(qc: QueryClient) {
+  qc.removeQueries({ queryKey: CHAT_ROOMS_KEY });
+  qc.removeQueries({ queryKey: ["chat", "crypto"] });
+  qc.removeQueries({ queryKey: ["chat", "verify"] });
+  return qc.invalidateQueries({ queryKey: CHAT_STATE_KEY });
+}
+
+/** Password sign-in to the user's own Matrix account (the password is not kept). */
+export function useConnectMatrixPassword() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (b: { homeserver: string; user: string; password: string }) =>
+      apiPost<{ user_id: string }>("/chat/connect/password", b),
+    onSuccess: () => connected(qc),
+  });
+}
+
+/** Browser sign-in: the homeserver's page to open (it sends the browser back to Rave). */
+export function startMatrixOAuth(server: string) {
+  return apiPost<{ url: string }>("/chat/connect/oauth/start", { server });
+}
+
+export function useStartDeviceCode() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (server: string) => apiPost<ChatDeviceLogin>("/chat/connect/device-code", { server }),
+    onSuccess: (login) => qc.setQueryData(CHAT_DEVICE_LOGIN_KEY, login),
+  });
+}
+
+/** A sign-in with a code, while `active`: polled every 2 s until it ends. */
+export function useDeviceCodeStatus(active: boolean) {
+  const qc = useQueryClient();
+  return useQuery({
+    queryKey: CHAT_DEVICE_LOGIN_KEY,
+    queryFn: async () => {
+      const login = await apiGet<ChatDeviceLogin>("/chat/connect/device-code");
+      if (login.status === "connected") await connected(qc);
+      return login;
+    },
+    enabled: active,
+    retry: false,
+    refetchOnWindowFocus: false,
+    refetchInterval: (q) => (active && (!q.state.data || q.state.data.status === "pending") ? 2000 : false),
+  });
+}
+
+export function cancelDeviceCode() {
+  return apiDelete<unknown>("/chat/connect/device-code");
+}
+
+export function useDisconnectExternal() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: () => apiDelete<unknown>("/chat/connect/external"),
+    onSuccess: () => {
+      qc.removeQueries({ queryKey: CHAT_ROOMS_KEY });
+      qc.removeQueries({ queryKey: ["chat", "timeline"] });
+      qc.removeQueries({ queryKey: ["chat", "crypto"] });
+      qc.removeQueries({ queryKey: ["chat", "verify"] });
+      return qc.invalidateQueries({ queryKey: CHAT_STATE_KEY });
+    },
+  });
+}
+
+/** Encryption state of one of the user's accounts (this device verified, backup). */
+export function useChatCrypto(account: ChatAccount, enabled = true) {
+  return useQuery({
+    queryKey: chatCryptoKey(account),
+    queryFn: () => apiGet<ChatCryptoState>(`/chat/crypto/state?account=${account}`),
+    enabled,
+    staleTime: 30_000,
+  });
+}
+
+/** Unlock secure backup with the recovery key (Rave does not keep the key). */
+export function useRecoverChat(account: ChatAccount) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (recoveryKey: string) =>
+      apiPost<{ status: string }>("/chat/crypto/recover", { recovery_key: recoveryKey, account }),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: chatCryptoKey(account) });
+      qc.invalidateQueries({ queryKey: ["chat", "timeline"] });
+    },
+  });
+}
+
+/** The verification flow of this device; polled every `interval` ms while enabled. */
+export function useChatVerification(account: ChatAccount, enabled: boolean, interval: number) {
+  return useQuery({
+    queryKey: chatVerifyKey(account),
+    queryFn: () => apiGet<ChatVerification>(`/chat/crypto/verify?account=${account}`),
+    enabled,
+    retry: false,
+    refetchInterval: enabled ? interval : false,
+  });
+}
+
+export type VerifyAction = "start" | "accept" | "confirm" | "mismatch" | "cancel";
+
+export function useVerifyAction(account: ChatAccount) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (action: VerifyAction) => apiPost<ChatVerification>("/chat/crypto/verify", { action, account }),
+    onSuccess: (v) => {
+      qc.setQueryData(chatVerifyKey(account), v);
+      if (v.phase === "done") qc.invalidateQueries({ queryKey: chatCryptoKey(account) });
+    },
+  });
+}
+
+/** Accept (join) or decline (leave) an invite. */
+export function useAnswerInvite() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ room, accept }: { room: string; accept: boolean }) =>
+      apiPost<unknown>(`/chat/rooms/${encodeURIComponent(room)}/${accept ? "join" : "leave"}`, {}),
+    onSuccess: () => qc.invalidateQueries({ queryKey: CHAT_ROOMS_KEY }),
+  });
 }
 
 export function useConnectChat() {

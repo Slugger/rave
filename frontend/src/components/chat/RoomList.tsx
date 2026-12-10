@@ -12,17 +12,20 @@ import type { ChatRoom } from "@/types/chat";
 import { NetworkIcon } from "./NetworkIcon";
 import { useShownLabel } from "./useShownLabel";
 
-export function NetworkBadge({ network, className }: { network: string | null; className?: string }) {
+/** The room's network; for the user's own Matrix account also its homeserver. */
+export function NetworkBadge({ network, server, className }: { network: string | null; server?: string | null; className?: string }) {
+  const name = networkName(network);
   return (
     <span
       data-testid="network-badge"
+      title={server ? `${name} · ${server}` : undefined}
       className={cn(
-        "inline-flex shrink-0 items-center gap-0.5 rounded bg-muted px-1 py-px text-[10px] font-medium leading-tight text-muted-foreground",
+        "inline-flex max-w-[45%] shrink-0 items-center gap-0.5 overflow-hidden rounded bg-muted px-1 py-px text-[10px] font-medium leading-tight text-muted-foreground",
         className,
       )}
     >
-      <NetworkIcon network={network} className="size-2.5" />
-      {networkName(network)}
+      <NetworkIcon network={network} className="size-2.5 shrink-0" />
+      <span className="overflow-hidden text-ellipsis whitespace-nowrap">{server ? `${name} · ${server}` : name}</span>
     </span>
   );
 }
@@ -92,7 +95,7 @@ function RoomRow({ room, active, onOpen }: { room: ChatRoom; active: boolean; on
         <div className="min-w-0 flex-1">
           <div className="flex items-center gap-1.5">
             <span className={cn("min-w-0 truncate text-sm", unread > 0 ? "font-semibold" : "font-medium")}>{roomTitle(room)}</span>
-            <NetworkBadge network={room.network} />
+            <NetworkBadge network={room.network} server={room.homeserver} />
             <span className="ml-auto shrink-0 text-xs text-muted-foreground">{room.ts ? formatListDate(new Date(room.ts)) : ""}</span>
           </div>
           <div className="flex items-center gap-2">

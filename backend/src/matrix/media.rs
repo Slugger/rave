@@ -105,7 +105,7 @@ pub fn spawn_maintenance(client: Client, user: String) -> tokio::task::JoinHandl
 /// The user changed "Keep media": apply it now if their chat runs.
 pub async fn retention_changed(user: &str) {
     let Some(c) = super::global() else { return };
-    if let Some(c) = c.get(user).await {
+    for c in c.all(user).await {
         apply(&c.client, user).await;
     }
 }

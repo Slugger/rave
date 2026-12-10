@@ -7,6 +7,79 @@ export interface ChatState {
   connected: boolean;
   user_id: string | null;
   bridges_available: boolean;
+  /** The user may connect their own Matrix account (older servers leave it out). */
+  external_available?: boolean;
+  /** The user's own Matrix account on another homeserver, next to the internal one. */
+  external?: ChatExternalAccount | null;
+}
+
+export interface ChatExternalAccount {
+  user_id: string | null;
+  device_id: string | null;
+  homeserver: string;
+  server_name: string | null;
+  auth: "password" | "oauth" | null;
+  /** The homeserver no longer accepts Rave's sign-in: connect again. */
+  token_rejected: boolean;
+}
+
+/** What a homeserver offers (POST /chat/connect/discover). */
+export interface ChatDiscovery {
+  homeserver: string;
+  server_name: string | null;
+  oauth: { issuer: string; device_code: boolean; registration: boolean } | null;
+  password: boolean;
+  sliding_sync: boolean;
+  /** Browser sign-in can come back to this Rave (it is on https). */
+  oauth_redirect: boolean;
+}
+
+export type ChatDeviceLogin =
+  | {
+      status: "pending";
+      user_code: string;
+      verification_uri: string;
+      verification_uri_complete: string | null;
+      expires_at: number;
+    }
+  | { status: "connected"; user_id: string }
+  | { status: "denied" }
+  | { status: "expired" }
+  | { status: "failed"; error: string };
+
+export type ChatAccount = "main" | "external";
+
+export interface ChatCryptoState {
+  /** "Enabled", "Disabled", "Incomplete" or "Unknown". */
+  recovery: string;
+  cross_signing: { has_master: boolean; has_self_signing: boolean; has_user_signing: boolean } | null;
+  device_verified: boolean | null;
+  device_cross_signed_by_owner: boolean | null;
+  backup_state: string;
+  backup_on_server: boolean | null;
+  /** The account has cross-signing at all. */
+  identity: boolean;
+  device_id: string | null;
+}
+
+export interface ChatVerification {
+  phase: "none" | "incoming" | "waiting" | "emoji" | "confirmed" | "done" | "cancelled";
+  incoming?: boolean;
+  emoji?: { symbol: string; description: string }[] | null;
+  other_device?: { device_id: string; name: string | null } | null;
+  cancel_reason?: string | null;
+  cancelled_by_us?: boolean | null;
+}
+
+export interface ChatInvite {
+  id: string;
+  name: string | null;
+  inviter: string | null;
+  inviter_name: string | null;
+  direct: boolean;
+  account: ChatAccount;
+  homeserver: string | null;
+  network: string | null;
 }
 
 /**
@@ -47,6 +120,10 @@ export interface ChatRoom {
   avatar: string | null;
   /** The bridge's `com.beeper.room_features` (what the network takes), or null. */
   features?: RoomFeatures | null;
+  /** Which of the user's accounts the room is in (older servers leave it out). */
+  account?: ChatAccount;
+  /** The external account's server name, else null. */
+  homeserver?: string | null;
 }
 
 /** Per message type (`m.image`, `m.file`, ...): which file types and how large. */
@@ -82,7 +159,9 @@ export interface ChatMedia {
 
 export interface ChatRoomsResponse {
   rooms: ChatRoom[];
-  invites: unknown[];
+  /** How many invites (older servers: a count only). */
+  invites: number | unknown[];
+  invite_list?: ChatInvite[];
 }
 
 export interface ChatMessage extends ChatShown {

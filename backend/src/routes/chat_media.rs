@@ -17,7 +17,7 @@ use matrix_sdk::ruma::{OwnedEventId, UInt};
 use serde::Deserialize;
 use serde_json::{json, Value};
 
-use super::chat::{client, joined_room};
+use super::chat::joined;
 use crate::auth::session::SessionState;
 use crate::error::AppError;
 use crate::matrix::media::{self, FetchError, FileRefusal};
@@ -61,8 +61,7 @@ pub async fn media(
     Query(q): Query<MediaQuery>,
     headers: HeaderMap,
 ) -> Result<Response, AppError> {
-    let c = client(&session.user_hash).await?;
-    let room = joined_room(&c.client, &id)?;
+    let (c, room) = joined(&session.user_hash, &id).await?;
     let eid = OwnedEventId::try_from(event_id.as_str()).map_err(|_| AppError::BadRequest("bad event id".to_string()))?;
     let not_found = || AppError::NotFound("No such file".to_string());
     let ev = room.load_or_fetch_event(&eid, None).await.map_err(|_| not_found())?;
@@ -199,8 +198,7 @@ pub async fn send_attachment(
     Path(id): Path<String>,
     multipart: Multipart,
 ) -> Result<Response, AppError> {
-    let c = client(&session.user_hash).await?;
-    let room = joined_room(&c.client, &id)?;
+    let (c, room) = joined(&session.user_hash, &id).await?;
     let u = read_upload(multipart).await?;
     let (filename, ct, data) = u.file.ok_or_else(|| AppError::BadRequest("No file".to_string()))?;
     let mime: mime::Mime = ct.parse().unwrap_or(mime::APPLICATION_OCTET_STREAM);
