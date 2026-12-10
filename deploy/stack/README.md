@@ -829,17 +829,15 @@ the user's data when they are deleted.
 An optional compose profile `chat` runs an internal Matrix homeserver
 ([Continuwuity](https://continuwuity.org)) with the
 [mautrix](https://docs.mau.fi/bridges/) WhatsApp and Signal bridges, for Rave's chat. Off by
-default and experimental. What users get and how they sign in to each network:
+default and in beta. What users get, how they sign in to each network and the known limits:
 [docs/chat.md](../../docs/chat.md).
 
-Chat needs a Rave image built with the `matrix` Cargo feature; the published images do not
-include it yet. From the repository root:
+Chat is in the published Rave image. If you built your own chat image earlier
+(`RAVE_IMAGE=rave-local:chat`), remove that line from `.env` so updates pull the published image
+again. To build an image without chat: `docker build --build-arg CARGO_FEATURES= -t rave-local .`
+from the repository root.
 
-```bash
-docker build --build-arg CARGO_FEATURES=matrix -t rave-local:chat .
-```
-
-and `RAVE_IMAGE=rave-local:chat` in `.env`. Then, also in `.env`:
+In `.env`:
 
 ```bash
 COMPOSE_PROFILES=chat          # with Caddy too: COMPOSE_PROFILES=caddy,chat
@@ -945,7 +943,8 @@ in `CHAT_BRIDGES` (`whatsappbot`, `whatsapp_*`, `signalbot`, `signal_*`, ...). I
 
 WhatsApp does not allow third-party clients; bans are rare but possible. To turn chat off, take
 both lines out of `.env` and `docker compose up -d --remove-orphans`; the volumes stay until you
-remove them.
+remove them. `./rave-stack backup` copies the chat volumes with the rest
+([Backup and restore](#backup-and-restore)).
 
 **Your own Matrix account.** Besides the internal account, each user can connect an account they
 already have on another homeserver (Settings → Chat → Your Matrix account). Rave's server signs
@@ -955,7 +954,8 @@ connecting. Sign-in is the homeserver's own page (it sends the browser back to
 `<Rave>/api/chat/connect/oauth/callback`, so Rave must be reached over https; set
 `MATRIX_PUBLIC_URL` if `WEBAUTHN_RP_ORIGIN` is not that address), a code entered on another
 device, or a password where the server still allows one. Nothing in the stack changes for it; Rave
-needs a way out to the homeserver. `MATRIX_EXTERNAL=off` in `.env` turns it off,
+needs a way out to the homeserver. It is offered only with `MATRIX_EXTERNAL=on` in `.env` (in
+the `.env.example` new stacks start from; a stack set up before chat came adds the line),
 `MATRIX_ALLOWED_PRIVATE_HOSTS` lets users reach a homeserver on your own network (see
 [configuration](../../docs/configuration.md)).
 

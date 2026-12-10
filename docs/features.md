@@ -76,7 +76,7 @@ More in [attachment search](attachment-search.md).
 - `from:`, `to:`, `subject:`, `has:attachment`, `filename:`, `has:invite`, `is:starred`,
   `is:unread`, `is:read`, `after:`/`before:`, `-word` to exclude, `"a phrase"`, `word*`. Saved
   searches sit in the folder list.
-- Chat (beta, `matrix` builds): messages in all your chats and chat accounts, encrypted
+- Chat (beta): messages in all your chats and chat accounts, encrypted
   chats and the text of files posted in them included, from a search field over the chat list
   and in their own block in mail search; a hit opens the chat at that message. Rave reads older
   history into the index in the background (Settings → Chat shows how far). The index is kept on
@@ -237,7 +237,7 @@ More in [browser, PWA and app](apps.md).
   <img src="screenshots/phone-message.webp" alt="Reading a message on a phone" width="25%">
 </p>
 
-### Chat (beta, `matrix` builds)
+### Chat (beta)
 
 Your chats next to your mail, in the same app. The full guide: [Chat](chat.md).
 
@@ -248,8 +248,10 @@ Your chats next to your mail, in the same app. The full guide: [Chat](chat.md).
 
 - **Networks:** WhatsApp, Signal, Telegram, Slack, Google Messages (SMS and RCS), Messenger,
   Instagram, LinkedIn, Bluesky and X through [mautrix](https://docs.mau.fi/bridges/) bridges on
-  an internal Matrix homeserver (the stack's `chat` profile), and your own Matrix account on any
-  homeserver, with emoji verification and the recovery key for end-to-end encryption.
+  an internal Matrix homeserver (the Docker stack's `chat` profile only), and your own Matrix
+  account on any homeserver (every install, with `MATRIX_EXTERNAL=on`), with emoji verification
+  and the recovery key for end-to-end encryption. In the published images, off until the
+  administrator sets it up; see the [known limits](chat.md#known-limits).
 - **Signing in** from Settings → Chat: QR codes and pairing codes for the phone networks, phone
   number and code for Telegram, a request copied from the browser for Slack's token and cookie and
   the other website sign-ins. Settings lists the networks the server has not set up, with what
@@ -266,10 +268,11 @@ Your chats next to your mail, in the same app. The full guide: [Chat](chat.md).
 - **Your own messages show as yours** (double puppeting), with your name and picture on each
   network.
 - **History** from the networks when a chat is made (1,000 messages by default, adjustable per
-  bridge); WhatsApp sends about three months from the phone, Signal none.
+  bridge); WhatsApp sends about three months from the phone; Signal's history transfer is
+  untested.
 - Search and notifications: below and under [Search](#search).
 
-### Chat notifications (beta, `matrix` builds)
+### Chat notifications (beta)
 
 - Each chat notifies for **all messages**, **mentions and replies only** (for busy groups) or
   **not at all**: from its menu in the chat list (right-click, long press or the ⋮ button) or the
@@ -308,7 +311,7 @@ Your chats next to your mail, in the same app. The full guide: [Chat](chat.md).
   proxy when it is on); in *Only from contacts and allowed senders* the banner also offers *Always
   show images from this sender*. Mail whose images wait is not prefetched, so no server hears of
   it before you let it.
-- Chat search (beta, `matrix` builds): Rave holds the keys of your chat accounts on the
+- Chat search (beta): Rave holds the keys of your chat accounts on the
   server and decrypts messages there, so its chat search index (`DATA_DIR/<user>/tantivy-chat/`,
   next to the mail index) holds the plain text of encrypted chats and of files posted in them,
   as the mail index holds your mail. Whoever can read the data directory can read it. It is

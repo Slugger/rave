@@ -83,9 +83,11 @@ Rave can also hold your chats, next to the mail and in the same app:
 - **Your messages are yours:** what you write on your phone shows as you, with your own name and
   picture on each network.
 
-It needs a Rave image built with the `matrix` feature and, for the networks, the stack's `chat`
-profile. The [chat guide](docs/chat.md) covers turning it on, signing in to each network, what
-each one supports and what the server can see.
+Chat is in the published images and stays off until the administrator sets it up. The networks
+need the Docker stack's `chat` profile (an internal Matrix homeserver with the bridges); on every
+other install users can connect their own Matrix account when `MATRIX_EXTERNAL=on`. The
+[chat guide](docs/chat.md) covers turning it on, signing in to each network, what each one
+supports, what the server can see and the known limits.
 
 ## Quick start
 

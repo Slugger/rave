@@ -2,8 +2,8 @@
 
 Rave can show your chats next to your mail: WhatsApp, Signal, Slack, Telegram and other networks,
 and your own Matrix account, in one list with one search, one unread count and one set of
-notifications. It is in beta: the server side and the web app work and are used daily, but
-expect changes before it is part of a release.
+notifications. It is in beta: it is in the published images and is used daily, but expect
+changes, and read the [known limits](#known-limits) first.
 
 <p align="center">
   <img src="screenshots/chat-desktop.webp" alt="Rave's chat on the desktop in the dark theme: the chat list with People, Groups and network filters on the left, and an open group chat with reactions, a thread reply and the composer's formatting bar on the right" width="73%">
@@ -23,7 +23,8 @@ have two kinds of chat account:
   user's account on it when they turn chat on, and the user signs in to WhatsApp, Signal, Slack
   and the rest from Settings → Chat. The bridges turn each conversation into a Matrix room.
 - **Your own Matrix account** on matrix.org or another homeserver, connected in Settings → Chat →
-  Your Matrix account. This works without the `chat` profile; Rave only needs a way out to that
+  Your Matrix account. This works without the `chat` profile, on every kind of install, when the
+  administrator has turned it on (`MATRIX_EXTERNAL=on`); Rave only needs a way out to that
   homeserver.
 
 Rooms of both show in one chat list. Rave's server keeps the sessions and encryption keys, so the
@@ -129,27 +130,21 @@ come. Edited messages are found by their new text, deleted ones no longer.
 
 ## Turning chat on
 
-Chat needs two things: a Rave image built with chat, and, for WhatsApp, Signal and the other
-networks, the stack's `chat` profile. An administrator sets them up once; each user then turns
-chat on for themselves.
+Chat is in the published Rave images; until an administrator sets it up, users see none of it.
+There are two parts, and a server can have either or both:
 
-### A Rave image with chat
+- **The internal homeserver and bridges** (WhatsApp, Signal, Slack and the other networks): the
+  Docker stack's `chat` profile, below. Only the [Docker stack](../deploy/stack/README.md#chat-beta)
+  runs them; the other installs (LXC, CasaOS, Umbrel, Synology, Unraid, TrueNAS, the all-in-one
+  image) have no bridges.
+- **Users' own Matrix accounts**: `MATRIX_EXTERNAL=on` in the server's settings, on any install.
+  The templates for new installs set it; a server set up before chat came has it off until the
+  line is added (then restart Rave). See [Your own Matrix account](#your-own-matrix-account).
 
-Chat is in images built with the `matrix` Cargo feature. The published images do not include it
-yet; build one from the repository and point the stack at it:
+An administrator sets these up once; each user then turns chat on for themselves.
 
-```bash
-git clone https://github.com/henrikekblad/rave.git && cd rave
-docker build --build-arg CARGO_FEATURES=matrix -t rave-local:chat .
-```
-
-and in `deploy/stack/.env`:
-
-```bash
-RAVE_IMAGE=rave-local:chat
-```
-
-An image without the feature shows no chat anywhere; nothing else changes.
+If you built your own chat image earlier and set `RAVE_IMAGE=rave-local:chat` in `.env`, remove
+that line, so updates pull the published image again.
 
 ### The chat profile (internal homeserver and bridges)
 
@@ -273,7 +268,7 @@ If the account has no secure backup or cross-signing yet, set that up in another
 first. Invitations show above the chat list, to join or decline; the homeserver's name shows next
 to the account's chats. *Disconnect* signs the device out and deletes its keys on this server.
 
-Administrators: `MATRIX_EXTERNAL=off` turns this option off, `MATRIX_ALLOWED_PRIVATE_HOSTS` lets
+Administrators: this option is offered only with `MATRIX_EXTERNAL=on` (off when unset), `MATRIX_ALLOWED_PRIVATE_HOSTS` lets
 users reach a homeserver on your own network, and `MATRIX_PUBLIC_URL` sets the address the
 sign-in page sends the browser back to (see [Configuration](configuration.md)).
 
@@ -291,7 +286,8 @@ CHAT_BACKFILL_SLACK=5000
 followed by `docker compose up -d`. The setting applies to chats the bridge makes from then on. A
 chat that already exists cannot take older messages before its first one, so it only gets more
 history by being made again. WhatsApp's history comes from the phone, about three months of it;
-Signal has none. After a bridge has been down, up to 500 missed messages per chat are caught up.
+Signal's history transfer is untested. After a bridge has been down, up to 500 missed messages
+per chat are caught up.
 
 **Making a chat again with more history.** This needs a bridge administrator: Matrix IDs listed in
 `CHAT_BRIDGE_ADMINS` in `.env` (comma-separated; each user's ID is shown in Settings → Chat as
@@ -336,3 +332,32 @@ administrators are in the [stack guide](../deploy/stack/README.md#chat-beta).
   one user.
 - **Removing an account** in Settings → Chat signs the bridge out of that network. Unlink the
   device on the phone too if you want to be sure (WhatsApp, Signal: Linked devices).
+- **The bridges' double-puppeting token** (what lets your phone's messages show as yours) can act
+  as any user of the internal homeserver. That is how mautrix bridges work, but it means a
+  compromised bridge could read and write as every user's internal chat account.
+- **Bridge administrators** (`CHAT_BRIDGE_ADMINS`) can run the bridges' admin commands, which
+  affect other users' chats and sign-ins on that bridge, not only `delete-portal`.
+- **Backups.** `./rave-stack backup` copies the chat volumes with the rest (see the
+  [stack guide](../deploy/stack/README.md#backup-and-restore)). A per-user export holds the user's
+  chat store sealed with this server's key: it cannot be moved to another server with its chat.
+
+## Known limits
+
+- Only the Docker stack runs the internal homeserver and the bridges. Other installs can connect
+  only users' own Matrix accounts.
+- Own Matrix accounts need a homeserver with simplified sliding sync (matrix.org has it; Rave
+  says when a server does not). "Sign in with your server" needs Rave on https; over plain http
+  only a code or a password is offered.
+- At most 20 chat accounts run per server (`MATRIX_MAX_CLIENTS`); a user's internal account and
+  own Matrix account count as two.
+- No calls, presence (online, last seen) or typing indicators on any network.
+- The first message in a chat that was just created may come without a push notification.
+- If more than 5 chats (or over half of them) disappear from the server at once, Rave takes it as
+  a server error and removes none of them from the list.
+- Pictures and files are held whole in the server's memory while they are served.
+- History depends on the network: WhatsApp sends about three months from the phone; Signal's
+  history transfer is untested; the others bring up to `CHAT_BACKFILL_MESSAGES` per chat
+  ([History](#history)).
+- Discord is not included.
+- Going back to Rave 0.11.x after upgrading is not possible (the user databases have newer
+  migrations).
