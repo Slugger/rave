@@ -16,7 +16,7 @@ import {
   useBridgeLoginStatus,
   useStartBridgeLogin,
 } from "@/hooks/useChat";
-import { fieldLabel, fieldsFromPaste, fieldValueOk } from "@/lib/bridgeCookies";
+import { fieldLabel, fieldsFromPaste, fieldValueFor, fieldValueOk } from "@/lib/bridgeCookies";
 import { networkName } from "@/lib/chat";
 import { useTranslations } from "@/lib/i18n";
 import type { BridgeCookiesParams, BridgeInputAttachment, BridgeInputField, BridgeStep, ChatBridge } from "@/types/chat";
@@ -198,18 +198,19 @@ function CookiesStep({
   const [typed, setTyped] = useState<Record<string, string>>({});
   const [tried, setTried] = useState(false);
   const found = fieldsFromPaste(fields, paste);
-  const value = (id: string) => (typed[id] ?? "").trim() || found[id] || "";
+  const raw = (id: string) => (typed[id] ?? "").trim() || found[id] || "";
+  const value = (f: (typeof fields)[number]) => fieldValueFor(f, raw(f.id));
   const required = fields.filter((f) => f.required);
-  const ok = (f: (typeof fields)[number]) => !!value(f.id) && fieldValueOk(f, value(f.id));
+  const ok = (f: (typeof fields)[number]) => !!value(f) && fieldValueOk(f, value(f));
   // Inputs for what the paste lacks (required ones), once something is pasted.
-  const missing = paste.trim() ? required.filter((f) => !found[f.id] || !fieldValueOk(f, found[f.id])) : [];
+  const missing = paste.trim() ? required.filter((f) => !found[f.id] || !fieldValueOk(f, fieldValueFor(f, found[f.id]))) : [];
 
   const submit = (e: FormEvent) => {
     e.preventDefault();
     setTried(true);
     if (required.some((f) => !ok(f))) return;
     const out: Record<string, string> = {};
-    for (const f of fields) if (value(f.id)) out[f.id] = value(f.id);
+    for (const f of fields) if (value(f)) out[f.id] = value(f);
     onSubmit(out);
   };
 

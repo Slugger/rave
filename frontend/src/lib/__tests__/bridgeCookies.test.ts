@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { fieldLabel, fieldsFromPaste, parsePastedRequest, shellWords } from "../bridgeCookies";
+import { fieldLabel, fieldsFromPaste, fieldValueFor, parsePastedRequest, shellWords } from "../bridgeCookies";
 import type { BridgeCookieField } from "@/types/chat";
 
 const cookie = (name: string, required = true, domain = "example.com"): BridgeCookieField => ({
@@ -87,5 +87,16 @@ describe("parsePastedRequest", () => {
     expect(fieldLabel(SLACK[0])).toBe("token");
     expect(fieldLabel(SLACK[1])).toBe("d");
     expect(fieldLabel({ id: "x", sources: [{ type: "special", name: "s" }] })).toBe("x");
+  });
+});
+
+describe("fieldValueFor", () => {
+  const d = { id: "d", required: true, pattern: "^xoxd-[a-zA-Z0-9/+=]+$", sources: [] };
+  it("URL-decodes a value only when that makes it fit the pattern", () => {
+    expect(fieldValueFor(d, "xoxd-ab%2Fc%2Bd%3D")).toBe("xoxd-ab/c+d=");
+    expect(fieldValueFor(d, "xoxd-ab/c")).toBe("xoxd-ab/c");
+    expect(fieldValueFor(d, "nope%2F")).toBe("nope%2F");
+    expect(fieldValueFor(d, "xoxd-%E0%A4%A")).toBe("xoxd-%E0%A4%A");
+    expect(fieldValueFor({ id: "x", required: true, sources: [] }, "a%2Fb")).toBe("a%2Fb");
   });
 });

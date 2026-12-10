@@ -199,6 +199,22 @@ export function fieldValueOk(field: BridgeCookieField, value: string): boolean {
   }
 }
 
+/**
+ * The value to send for a field: as given when it fits the field's pattern,
+ * else URL-decoded when that fits (browsers show cookies such as Slack's `d`
+ * encoded, `xoxd-…%2F…`, while the bridge wants `xoxd-…/…`).
+ */
+export function fieldValueFor(field: BridgeCookieField, value: string): string {
+  if (!value || fieldValueOk(field, value)) return value;
+  try {
+    const decoded = decodeURIComponent(value);
+    if (decoded !== value && fieldValueOk(field, decoded)) return decoded;
+  } catch {
+    // Not valid percent-encoding: keep it as given.
+  }
+  return value;
+}
+
 /** The fields' values from a paste: id → value for each one found. */
 export function fieldsFromPaste(fields: BridgeCookieField[], input: string): Record<string, string> {
   const req = parsePastedRequest(input);
