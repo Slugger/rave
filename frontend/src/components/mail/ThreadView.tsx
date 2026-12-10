@@ -202,8 +202,9 @@ export function ThreadView({ thread, currentUid, currentFolder }: ThreadViewProp
         </span>
       </button>
 
-      {/* Message cards — scrollable with a max height */}
-      {threadExpanded && <div ref={scrollRef} className="flex max-h-60 flex-col gap-px overflow-y-auto bg-border">
+      {/* Message cards: scroll within 15rem, or a quarter of a short screen
+          (a phone) so the message body keeps most of it */}
+      {threadExpanded && <div ref={scrollRef} className="flex max-h-[min(15rem,25dvh)] flex-col gap-px overflow-y-auto bg-border">
         {tree.map(({ msg, depth }) => {
           const isCurrent = isCurrentMsg(msg);
           // The open message shows its card in full; the others are one line.
@@ -277,7 +278,7 @@ export function ThreadView({ thread, currentUid, currentFolder }: ThreadViewProp
                           <span className="ml-1.5 rounded bg-muted px-1 text-[10px] text-muted-foreground">{otherFolder}</span>
                         )}
                         {msg.from_name && (
-                          <span className="ml-1.5 text-xs text-muted-foreground">
+                          <span className="ml-1.5 hidden text-xs text-muted-foreground sm:inline">
                             &lt;{msg.from_address}&gt;
                           </span>
                         )}
@@ -295,11 +296,13 @@ export function ThreadView({ thread, currentUid, currentFolder }: ThreadViewProp
                       </div>
                     )}
 
-                    {/* Snippet preview */}
+                    {/* Snippet preview (not on a phone: the body is right below) */}
                     {msg.snippet && (
-                      <p className="line-clamp-2 text-sm leading-relaxed text-muted-foreground">
-                        {msg.snippet}
-                      </p>
+                      <div className="hidden sm:block">
+                        <p className="line-clamp-2 text-sm leading-relaxed text-muted-foreground">
+                          {msg.snippet}
+                        </p>
+                      </div>
                     )}
 
                     {msg.has_attachments && (
@@ -310,7 +313,7 @@ export function ThreadView({ thread, currentUid, currentFolder }: ThreadViewProp
                     )}
 
                     {isCurrent && (
-                      <div className="pt-0.5 text-[11px] font-medium text-primary">
+                      <div className="hidden pt-0.5 text-[11px] font-medium text-primary sm:block">
                         {t("currentlyViewing")}
                       </div>
                     )}
