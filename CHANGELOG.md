@@ -6,50 +6,28 @@ version may change configuration or behaviour. Details of each change are in
 
 ## [Unreleased]
 
-### Changed
-
-- Tagged messages show up to six tag names below the subject in comfortable lists and in search
-  results, with a count for additional tags. Compact lists keep tags beside
-  the subject and use coloured dots when space is tight.
-- **Sending signed or encrypted mail with large attachments takes less memory on the server:**
-  the attachments are in the body the browser signed or encrypted, so the server no longer reads
-  them from disk once more or builds the whole message again just for its headers (when sending,
-  and for the copy in Sent).
-
-### Fixed
-
-- **Signed mail from an older browser tab with umlauts or long lines:** the recipient saw the
-  text still encoded (`Gr=C3=BC=C3=9Fe`) instead of "Grüße". The text now goes out with its
-  encoding named, so mail programs show it as written.
-- **A queued encrypted or signed mail whose OpenPGP settings cannot be read** (for example after
-  an update in between) no longer goes out without encryption: it stays in the outbox as failed.
-
-## [0.11.0] – 2026-12-09
-
 ### Upgrading
 
-- One migration (V109) runs by itself at start and corrects cached messages dated in the future
-  on their next sync. No changed settings.
-- Send and the Outbox now take requests up to 128 MB (for signed or encrypted mail with
-  attachments). A reverse proxy in front may need a matching body limit; the shipped nginx
-  configuration allows 50 MB per request, which is enough for normal sends since files go up one
-  at a time.
+- **Chat (beta) is in the published image.** It stays off until an administrator sets it up: the
+  Docker stack's `chat` profile for the internal homeserver and bridges, and `MATRIX_EXTERNAL=on`
+  for users' own Matrix accounts ([docs/chat.md](docs/chat.md#turning-chat-on)). If you built your
+  own chat image (`RAVE_IMAGE=rave-local:chat`), remove that line so updates pull the published
+  image again.
+- **`MATRIX_EXTERNAL` is off when unset**, so an upgraded server does not start offering users
+  "Connect a Matrix account". To offer it, add `MATRIX_EXTERNAL=on` to the server's settings
+  (`.env`, or the app's environment variables) and restart Rave. The templates for new installs
+  set it on.
+- **No going back to 0.11.x.** Two migrations (V110, V111) run at start for every user, with or
+  without chat, and only add empty tables. After them, 0.11.x refuses the user databases, as with
+  earlier releases that added migrations. Back up before upgrading if you may want to go back.
+- **Backups include chat.** `./rave-stack backup` now also copies the chat volumes (`chat-config`,
+  `chat-secrets`, `matrix-data`, each `<bridge>-data`) and stops the homeserver and bridges while
+  it does; the stack README's restore steps put them back. The backup directory is readable by its
+  owner only.
 
 ### Added
 
-- **Forward as attachment** (the arrow next to Forward, and the phone's menu): a new message with
-  "Fwd:" and the subject, and the message attached unchanged as a `.eml` file, with its headers
-  and attachments. Sent as `message/rfc822` in 7bit or 8bit, so mail programs open it as a
-  message; one that cannot go so (lines over 998 characters, 8-bit text that is not UTF-8) goes as
-  a plain `.eml` file.
-- **An attached message opens in the attachment preview** like any other file: its From, To, Cc,
-  Date and Subject, its text or HTML (remote images held back) and its own files, each opening a
-  preview over it, read in the browser. The files of a decrypted message open there too (images,
-  PDF, text, an attached message), from this browser only (the Content-Security-Policy's
-  `connect-src` allows `blob:` for them); HTML and XML files only as downloads, as they would run
-  in Rave's origin, and an SVG from a `data:` URL.
-
-- **Chat (beta, `matrix` builds): WhatsApp, Signal, Slack, Telegram and more next to your
+- **Chat (beta): WhatsApp, Signal, Slack, Telegram and more next to your
   mail.** Rave becomes a Matrix client on the server: Settings → Chat → *Turn on chat* gives each
   user an account on the stack's internal homeserver (the optional `chat` compose profile:
   [Continuwuity](https://continuwuity.org), not federated, with [mautrix](https://docs.mau.fi/bridges/)
@@ -63,8 +41,8 @@ version may change configuration or behaviour. Details of each change are in
   Settings → Chat lists the networks the server has not set up under *More networks*, with what
   the administrator does. The chat list has People, Groups, one filter per network and Saved;
   what you write on your phone shows as your own message (double puppeting), with your name and
-  picture on that network. Needs an image built with `CARGO_FEATURES=matrix`; the
-  [chat guide](docs/chat.md) has the setup and what each network supports.
+  picture on that network. Chat is in the published images and off until an administrator sets it
+  up; the [chat guide](docs/chat.md) has the setup and what each network supports.
 - **Chat: pictures, videos and files.** Pictures, videos, audio and files in the timeline, loaded
   lazily and served through Rave (encrypted ones decrypted on the server); attach, paste or drop
   files to send them, refused with a clear message when the network does not take them. Files
@@ -89,8 +67,8 @@ version may change configuration or behaviour. Details of each change are in
   password. Its rooms join the chat list with the homeserver beside them; invitations can be
   accepted or declined; end-to-end encryption is opened with the recovery key or by comparing
   emoji with another of your devices. Disconnecting signs the device out and deletes its keys
-  here. `MATRIX_EXTERNAL=off` turns it off; `MATRIX_PUBLIC_URL` and `MATRIX_ALLOWED_PRIVATE_HOSTS`
-  in [configuration](docs/configuration.md).
+  here. Offered only with `MATRIX_EXTERNAL=on` (see Upgrading); `MATRIX_PUBLIC_URL` and
+  `MATRIX_ALLOWED_PRIVATE_HOSTS` in [configuration](docs/configuration.md).
 - **Chat: profile pictures.** People and chats show their picture from WhatsApp, Signal, Slack and
   Matrix (in the chat list, the chat's header, next to messages, in the @-mention list and when
   sharing to a chat), the coloured letter where there is none. A chat with one person shows
@@ -156,7 +134,7 @@ version may change configuration or behaviour. Details of each change are in
   them** in Rave instead of matrix.to: the one you have, else the bridge starts it (WhatsApp,
   Signal, Slack, ... through the network account the room belongs to), else, in a plain Matrix
   room, a new encrypted direct chat. Ctrl/Cmd-click on a mention still opens the link.
-- **AI agents (MCP) and chat (beta, `matrix` builds)**: two new scopes, *Read chats*
+- **AI agents (MCP) and chat (beta)**: two new scopes, *Read chats*
   (`chat.read`: list chats, read a chat or one thread, search all chats) and *Send chat messages*
   (`chat.send`: send a message as you, find or start a one-to-one chat). Both are off for new
   tokens and are offered only on servers with chat. A chat message goes at once (no delay or
@@ -191,7 +169,6 @@ version may change configuration or behaviour. Details of each change are in
 - **Share to chat:** with chat on, sharing to Rave (Android's share sheet, the app or the
   installed web app) asks "New mail" or "Send in chat…"; the chosen chat opens with the text and
   files in its composer, to check and send.
-
 - **Android app: the camera in file pickers.** Choosing a picture or video (also in mail
   attachments) offers the camera next to the files; the chat's "Camera" opens it directly.
 - **Unread count on the Mail icon** (the left rail on the desktop, the bottom bar on phones), as
@@ -212,8 +189,75 @@ version may change configuration or behaviour. Details of each change are in
 
 ### Changed
 
+- Tagged messages show up to six tag names below the subject in comfortable lists and in search
+  results, with a count for additional tags. Compact lists keep tags beside
+  the subject and use coloured dots when space is tight.
+- **Sending signed or encrypted mail with large attachments takes less memory on the server:**
+  the attachments are in the body the browser signed or encrypted, so the server no longer reads
+  them from disk once more or builds the whole message again just for its headers (when sending,
+  and for the copy in Sent).
 - The unread count in the tab title, on the favicon and on the app icon no longer counts the Drafts
   and Sent folders (by their special-use attribute).
+
+### Fixed
+
+- **Signed mail from an older browser tab with umlauts or long lines:** the recipient saw the
+  text still encoded (`Gr=C3=BC=C3=9Fe`) instead of "Grüße". The text now goes out with its
+  encoding named, so mail programs show it as written.
+- **A queued encrypted or signed mail whose OpenPGP settings cannot be read** (for example after
+  an update in between) no longer goes out without encryption: it stays in the outbox as failed.
+
+### Known limits (chat beta)
+
+- Only the Docker stack runs the internal homeserver and the bridges (`chat` profile). Other
+  installs (LXC, CasaOS, Umbrel, Synology, Unraid, TrueNAS, the all-in-one image) can connect
+  only users' own Matrix accounts, with `MATRIX_EXTERNAL=on`.
+- Own Matrix accounts need a homeserver with simplified sliding sync (matrix.org has it).
+- At most 20 chat accounts run per server (`MATRIX_MAX_CLIENTS`); a user's internal account and
+  own Matrix account count as two.
+- No calls, presence (online, last seen) or typing indicators on any network. A call shows as a
+  line.
+- The first message in a chat that was just created may come without a push notification.
+- If more than 5 chats (or over half of them) disappear from the server at once, Rave takes it as
+  a server error and removes none of them from the list.
+- Pictures and files are held whole in the server's memory while they are served (up to
+  `MATRIX_MEDIA_MAX_MB`, 200 MB by default, checked against the size the sender declares).
+- The bridges' double-puppeting token can act as any user of the internal homeserver, as is
+  normal for mautrix bridges: a compromised bridge could read and write as every user's internal
+  chat account.
+- History depends on the network: WhatsApp sends about three months from the phone; Signal's
+  history transfer is untested (a chat may start at the sign-in); Slack, Telegram and the others
+  bring up to `CHAT_BACKFILL_MESSAGES` (1,000 by default) per chat. An existing chat gets older
+  history only by being made again.
+- Discord is not included.
+
+## [0.11.0] – 2026-12-09
+
+### Upgrading
+
+- One migration (V109) runs by itself at start and corrects cached messages dated in the future
+  on their next sync. No changed settings.
+- Send and the Outbox now take requests up to 128 MB (for signed or encrypted mail with
+  attachments). A reverse proxy in front may need a matching body limit; the shipped nginx
+  configuration allows 50 MB per request, which is enough for normal sends since files go up one
+  at a time.
+
+### Added
+
+- **Forward as attachment** (the arrow next to Forward, and the phone's menu): a new message with
+  "Fwd:" and the subject, and the message attached unchanged as a `.eml` file, with its headers
+  and attachments. Sent as `message/rfc822` in 7bit or 8bit, so mail programs open it as a
+  message; one that cannot go so (lines over 998 characters, 8-bit text that is not UTF-8) goes as
+  a plain `.eml` file.
+- **An attached message opens in the attachment preview** like any other file: its From, To, Cc,
+  Date and Subject, its text or HTML (remote images held back) and its own files, each opening a
+  preview over it, read in the browser. The files of a decrypted message open there too (images,
+  PDF, text, an attached message), from this browser only (the Content-Security-Policy's
+  `connect-src` allows `blob:` for them); HTML and XML files only as downloads, as they would run
+  in Rave's origin, and an SVG from a `data:` URL.
+
+### Changed
+
 - The SQLite built into the server is 3.54.1 (was 3.49.1; rusqlite 0.41, refinery 0.10). Existing
   databases open as they are: no migrations, and the migration history is read unchanged.
 
