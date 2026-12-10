@@ -487,6 +487,7 @@ is a ready-made setup around it. Never set it on a server with real mail.
 | `DEMO_MAX_BODY_KB`        | `32`     | Largest request body. |
 | `DEMO_MAX_MESSAGE_KB`     | `64`     | Largest draft save or message sent (no more than `DEMO_MAX_BODY_KB` either). |
 | `DEMO_SENDS_PER_HOUR`     | `20`     | Messages sent (now or later, invitation answers) per client address (IPv6: per /56). |
+| `DEMO_CHAT_SENDS_PER_HOUR`| `60`     | Chat messages sent, edited or forwarded per client address. |
 | `DEMO_DRAFTS_PER_HOUR`    | `30`     | New drafts per client address (saving the same draft again is free). |
 | `DEMO_SEARCHES_PER_MINUTE`| `30`     | Searches per client address. |
 | `DEMO_WRITES_PER_MINUTE`  | `120`    | All other changes per client address. |
@@ -516,6 +517,18 @@ With the switch on:
   sign-in, the image proxy, the link proxy, push (Web Push and the Android relay), WKD lookups
   and unsubscribing are off or refused. `OFFICE_CONVERTER_URL` is ignored; office previews only
   come from the cache with `OFFICE_PREVIEW_CACHE_ONLY=true` (pre-converted by the seed).
+- **Chat (beta)**, with the `matrix` feature and `MATRIX_MODE=internal` against a homeserver of
+  the demo's own (no bridges, no federation; [deploy/demo](../deploy/demo/README.md#chat)):
+  reading, and in the rooms the demo login is in: text messages, replies, threads, edits,
+  forwards (`DEMO_CHAT_SENDS_PER_HOUR`), reactions (emoji or text up to 64 bytes), deleting
+  its own messages, read markers, marking unread, saved messages and per-room notification
+  levels. Refused with 403 `DEMO_MODE`: attachments and voice messages, custom-emoji (`mxc://`)
+  reactions, new chats (`POST /api/chat/direct`), joining and leaving rooms, turning chat off,
+  key recovery and verification, every `/api/chat/bridges` route, connecting an external
+  Matrix account (all of `/api/chat/connect/*` but `internal`), and chat pictures from any
+  homeserver but `MATRIX_SERVER_NAME`. Rave does not start in demo mode with
+  `MATRIX_EXTERNAL` on, `MATRIX_ALLOWED_PRIVATE_HOSTS` set or another `MATRIX_MODE`. Agents
+  (MCP, so also `chat.send`) are off.
 - **The account stays as it is**: password change, two-step verification and passkeys, app
   tokens, the sessions list (it would show other visitors), signing other sessions out,
   administration, rebuilding the search index, and adding, deleting or renaming identities
@@ -525,7 +538,7 @@ With the switch on:
   banner links to it.
 - **Closed by default**: only the changes on a fixed list (`WRITES` in `backend/src/demo.rs`:
   reading, flagging, moving, deleting, drafts, sending, search, folders, tags, contacts,
-  templates, filters, calendar, settings) are let through; any other non-GET route, including
+  templates, filters, calendar, settings, chat as above) are let through; any other non-GET route, including
   ones added later, is refused until it is listed.
 - **Framing**: the pages' `Content-Security-Policy` has `frame-ancestors 'self'` plus
   `DEMO_FRAME_ANCESTORS` instead of `'none'`.

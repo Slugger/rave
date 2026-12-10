@@ -6,6 +6,16 @@ version may change configuration or behaviour. Details of each change are in
 
 ## [Unreleased]
 
+### Added
+
+- **Chat in the public demo.** `DEMO_MODE` lets visitors read and write in the demo's seeded
+  chats (text, replies, threads, edits, forwards, reactions, read markers), counted against the
+  new `DEMO_CHAT_SENDS_PER_HOUR` (60), and refuses chat uploads, new chats and DMs, joining and
+  leaving rooms, turning chat off, bridges and external Matrix accounts with 403 `DEMO_MODE`.
+  Rave no longer starts in demo mode with `MATRIX_EXTERNAL` on. `deploy/demo` gets a
+  homeserver of its own (no bridges, not federated) that `demo.sh seed` fills with made-up chats
+  and `reset` puts back with the mailbox.
+
 ## [0.12.0] – 2026-12-10
 
 ### Upgrading
