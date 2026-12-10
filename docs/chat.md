@@ -1,0 +1,337 @@
+# Chat
+
+Rave can show your chats next to your mail: WhatsApp, Signal, Slack, Telegram and other networks,
+and your own Matrix account, in one list with one search, one unread count and one set of
+notifications. It is experimental: the server side and the web app work and are used daily, but
+expect changes before it is part of a release.
+
+<p align="center">
+  <img src="screenshots/chat-desktop.webp" alt="Rave's chat on the desktop in the dark theme: the chat list with People, Groups and network filters on the left, and an open group chat with reactions, a thread reply and the composer's formatting bar on the right" width="73%">
+  <img src="screenshots/chat-phone.webp" alt="The chat list on a phone in the dark theme: chats from several networks with their icons, unread counts and the latest message of each" width="22%">
+</p>
+
+<sub>Screenshots use made-up people and chats.</sub>
+
+## How it works
+
+Chat in Rave is a [Matrix](https://matrix.org) client that runs on your Rave server. Each user can
+have two kinds of chat account:
+
+- **The internal account.** The stack's optional `chat` profile runs a small Matrix homeserver
+  ([Continuwuity](https://continuwuity.org)) that only Rave and the bridges can reach, and
+  [mautrix](https://docs.mau.fi/bridges/) bridges for the networks you choose. Rave creates each
+  user's account on it when they turn chat on, and the user signs in to WhatsApp, Signal, Slack
+  and the rest from Settings → Chat. The bridges turn each conversation into a Matrix room.
+- **Your own Matrix account** on matrix.org or another homeserver, connected in Settings → Chat →
+  Your Matrix account. This works without the `chat` profile; Rave only needs a way out to that
+  homeserver.
+
+Rooms of both show in one chat list. Rave's server keeps the sessions and encryption keys, so the
+browser and the apps get finished messages, push notifications work with every window closed,
+and search covers encrypted chats too. The other side of that is in
+[Privacy and security](#privacy-and-security).
+
+## What you can do
+
+**The chat list**
+
+- Filters for **People**, **Groups**, each network your chats come from, and **Saved** messages;
+  a name filter, and a field to search the messages themselves (below).
+- Each chat shows its picture (from the network, else the person's), its network's icon, the
+  latest message and its unread count. Unnamed group chats are named after the people in them.
+- The **Chat icon** in the left rail (the bottom bar on a phone) counts the unread messages of
+  the chats that notify you. With unread chats a tap opens the one that has waited longest, and
+  further taps work through the rest. Its menu (right-click or long press) has **Mark all chats
+  as read**. The tab title and the app icon show mail and chat as one number.
+- The divider between the list and the open chat can be dragged; the width is remembered.
+
+**Reading**
+
+- Pictures, videos, audio and files in the timeline. A picture opens large: pinch or use the mouse
+  wheel to zoom, drag to pan, double tap or click to switch between fit and actual size. Files
+  download under their own name; photos that arrive without one (WhatsApp, Telegram) get a name
+  with an extension, the way WhatsApp's app names them.
+- Link previews that the bridges send (Slack unfurls, WhatsApp and Signal previews) show as cards.
+  Rave never fetches the links itself.
+- Cards from Slack apps (GitLab, Jira, ...) keep their table of fields and footer, without their
+  colour.
+- Messages from bots and webhooks show with the bot's own name and picture. Calls the networks
+  report show as call lines (missed ones in red), with "answer in the app on your phone": calls
+  are not bridged. Polls and contact cards show as cards (**Add to contacts** saves a contact
+  card in Rave's contacts); system notices (disappearing messages, changed security codes, pins)
+  as small centred lines.
+- **Message layout** (Settings → Chat): bubbles (your own messages on the right, as on a phone),
+  compact (everyone on the left under their name, as in Slack), or automatic: bubbles for
+  WhatsApp, Signal, SMS and Telegram, compact for Slack and Matrix.
+
+**Writing**
+
+- A Slack-like composer. **Aa** opens the formatting bar (bold, italic, strikethrough, code, code
+  block, link, lists, quote); `*bold*`, `_italic_`, `~strike~` and `` `code` `` work as you type,
+  and selecting text shows a small formatting bar over it. What a network cannot show (WhatsApp
+  has no links or quotes) is greyed out.
+- **+** for the camera, photos and videos, recording an audio or video clip, and uploading files;
+  drop or paste files into the chat too. Files wait in the composer until you send. Uploads are up
+  to 50 MB each, less where the network takes less.
+- **Voice messages** from the microphone button, sent as voice notes.
+- **@-mentions** of anyone in the chat, and emoji.
+- **Share to chat**: sharing to Rave from Android's share sheet, the app or the installed web app
+  asks *New mail* or *Send in chat…*; the chosen chat opens with the text and files in its
+  composer.
+
+**Acting on a message** (hover on a computer, long press on a phone)
+
+- **Reactions** as chips under the message; a click adds or takes back yours.
+- **Reply**, or **Reply in thread** in a panel beside the chat (a plain reply where the network has
+  no threads).
+- **Edit** your own message in place (↑ in the empty composer edits your last one) and **delete**
+  it for everyone, where the network allows it and within its time limits.
+- **Forward** to another chat or as a new mail.
+- **Save** it (the Saved filter lists saved messages), **mark the chat unread**, copy the text or a
+  link to the message.
+- **Remind me** in 20 minutes, 1 hour, 3 hours, tomorrow, next week or at a time you choose: a
+  task in [Tasks](tasks.md) with a reminder and a link back to the message. *Make task* makes
+  one without a reminder.
+- **View source** shows the message as the chat server has it.
+
+Keyboard shortcuts for these are in [Keyboard shortcuts](keyboard-shortcuts.md#chat).
+
+**Your own messages** appear as yours. When you write on your phone, the bridge posts the
+message as your Matrix account (double puppeting), not as a stranger with your phone number, and
+in a bridged chat Rave shows your name and picture on that network.
+
+## Search
+
+The search field over the chat list finds messages in every chat of all your chat accounts:
+muted and low-priority chats, encrypted chats, and the text of files posted in them (PDF, Office
+and other documents through Apache Tika, as for mail attachments; images only with
+[OCR](attachment-search.md)). A hit shows the chat, who wrote it, when, and the text around the
+match; a click opens the chat at that message. Mail search lists chat hits in their own *Chats*
+block above the mail. `from:`, `after:`, `before:` and `filename:` work as in mail search.
+
+Chat search has its own index next to the mail index. New messages are added as they arrive, and
+older history is read in the background, newest chats first; Settings → Chat shows how far it has
+come. Edited messages are found by their new text, deleted ones no longer.
+
+## Notifications
+
+- Settings → Chat → Notifications turns chat notifications on or off, per network, and per
+  account on a network (two WhatsApp numbers, two Slack workspaces). They go to the same devices
+  as mail notifications: the browser, the installed web app and the Android app.
+- Each chat notifies for **all messages**, **mentions and replies only** or **nothing**: from its
+  menu in the chat list (right-click, long press or ⋮) or the bell in its header. The level is
+  kept in your Matrix push rules, so other Matrix apps follow it.
+- **Mute for a while**: 1 hour, 8 hours, until tomorrow 08:00 or a week. The chat goes back by
+  itself, also across server restarts. Settings → Chat lists the muted chats with *Unmute*.
+- Muted chats keep their own unread number in the list, greyed, but leave the Chat icon's count.
+- No notification for your own messages (also those you send from your phone), edits, or the chat
+  you have open in front of you.
+
+## Turning chat on
+
+Chat needs two things: a Rave image built with chat, and, for WhatsApp, Signal and the other
+networks, the stack's `chat` profile. An administrator sets them up once; each user then turns
+chat on for themselves.
+
+### A Rave image with chat
+
+Chat is in images built with the `matrix` Cargo feature. The published images do not include it
+yet; build one from the repository and point the stack at it:
+
+```bash
+git clone https://github.com/henrikekblad/rave.git && cd rave
+docker build --build-arg CARGO_FEATURES=matrix -t rave-local:chat .
+```
+
+and in `deploy/stack/.env`:
+
+```bash
+RAVE_IMAGE=rave-local:chat
+```
+
+An image without the feature shows no chat anywhere; nothing else changes.
+
+### The chat profile (internal homeserver and bridges)
+
+In `deploy/stack/.env`:
+
+```bash
+COMPOSE_PROFILES=chat              # with the stack's Caddy: COMPOSE_PROFILES=caddy,chat
+MATRIX_MODE=internal
+```
+
+then `docker compose up -d`. This starts the homeserver and the WhatsApp and Signal bridges. For
+other networks, list every bridge you want in `CHAT_BRIDGES` and start each one's profile
+together with `chat`:
+
+```bash
+CHAT_BRIDGES=whatsapp,signal,telegram,slack
+COMPOSE_PROFILES=chat,${CHAT_BRIDGES}
+```
+
+The bridges: `whatsapp`, `signal`, `telegram`, `gmessages` (Google Messages: SMS and RCS through
+your Android phone), `slack`, `facebook` (Messenger), `instagram`, `linkedin`, `bluesky` and
+`twitter` (X). Discord is not included yet.
+
+**Telegram** only lets registered apps in. Sign in at [my.telegram.org](https://my.telegram.org),
+open *API development tools*, create an app (any name; the platform does not matter) and put its
+id and hash in `.env`:
+
+```bash
+TELEGRAM_API_ID=1234567
+TELEGRAM_API_HASH=0123456789abcdef0123456789abcdef
+```
+
+Without them the Telegram bridge is left out.
+
+**Adding a bridge later**: add it to `CHAT_BRIDGES` (and so to `COMPOSE_PROFILES`) and run
+`docker compose up -d`. That restarts Rave, which reads the list of bridges when it starts. The
+other bridges keep their tokens and their users' sign-ins. Users see the networks this server has
+not set up under Settings → Chat → *More networks*, with what the administrator has to do.
+
+The [stack guide](../deploy/stack/README.md#chat-experimental) has the details: the services, the
+volumes, memory use, media limits and how to turn chat off again.
+
+### Each user
+
+Settings → Chat → **Turn on chat**. Rave creates the user's account on the internal homeserver;
+the page then shows it ("Chat is on as …"). Turning chat off signs Rave out of chat; turning it
+on again brings back the same account and its chats.
+
+## Signing in to a network
+
+Settings → Chat → Networks lists the networks this server has bridges for, with **Add account**.
+You can add more than one account on a network. What the sign-in looks like depends on the
+network:
+
+| Network | How you sign in |
+|---|---|
+| WhatsApp | Scan a QR code with WhatsApp on your phone (Linked devices), or enter your phone number and type the pairing code Rave shows into the phone. |
+| Signal | Scan a QR code with Signal on your phone (Linked devices). |
+| Telegram | Your phone number, then the code Telegram sends. Telegram's QR sign-in is not offered: it fails for accounts kept in another Telegram data centre than the bridge's first. |
+| Google Messages | A QR code from Messages on your phone (Device pairing), or, when Messages is paired with a Google account, that Google account's sign-in (below), then confirm on the phone. |
+| Slack | *Auth token & cookie*: sign in to your workspace in a browser on a computer and paste a request copied from its developer tools (below). Slack's email sign-in usually stops at a captcha Rave cannot show, and the *Slack app* method signs in as a bot, not as you. |
+| Messenger, Instagram, LinkedIn, X | Sign in on the network's website and paste a request copied from the developer tools (below). Other methods the bridge offers are listed too. |
+| Bluesky | Your user name and password; the server field defaults to bsky.social. |
+
+**Sign-in with a copied request.** Some networks sign in only on their own website. Rave shows the
+steps: open the sign-in page in a private window and sign in, open the browser's developer tools
+(F12) on the Network tab, reload, right-click a request to the site Rave names and choose
+*Copy → Copy as cURL*, and paste it into Rave. Rave picks out the cookies the bridge needs; the
+values are shown, and missing ones can be typed in. In Chrome and Edge, first turn on *Allow to
+generate HAR with sensitive data* in the developer tools' settings, or the cookies are left out;
+Firefox includes them. Close the private window afterwards without signing out, which would end
+the bridge's session too. For Slack the request to `…slack.com/api/` carries both the token
+(`xoxc-…`) and the `d` cookie (`xoxd-…`); Rave also explains how to copy them by hand.
+
+After a sign-in your chats appear within a minute or two, newest first, each with its recent
+history (see [History](#history)).
+
+### What each network brings
+
+- **WhatsApp**: after the sign-in the phone sends its recent history (about three months); the 100
+  newest chats become chats in Rave at once, the others when a message arrives. WhatsApp does not
+  allow third-party clients: bans are rare but possible. Calls are not bridged (a call shows as a
+  line; answer it on the phone). People who set no name show as their number, or as your own
+  Rave contact with that number.
+- **Signal** gives a linked device no history: a chat starts at the sign-in. Calls are not
+  bridged.
+- **Telegram, Google Messages, LinkedIn, X**: the 100 most recent conversations become chats at
+  once, each with its history.
+- **Slack** brings every conversation the account is in, channels, group messages and direct
+  messages, with threads.
+- **Messenger, Instagram, LinkedIn, X** do not allow third-party apps; accounts that use one are
+  rarely blocked, but it can happen. Rave says so before the sign-in.
+- **Your own Matrix account**: everything Matrix has, including end-to-end encryption (below).
+
+Not in Rave on any network: presence (online, last seen), typing indicators and calls. No
+bridge carries presence.
+
+## Your own Matrix account
+
+Settings → Chat → **Your Matrix account** → *Connect a Matrix account*: enter your Matrix ID
+(`@alice:matrix.org`) or your server's name. Rave looks the server up and offers what it supports:
+
+- **Sign in with your server**: its own sign-in page opens, and sends you back to Rave. This needs
+  Rave on https (the server sends the browser back to `<Rave>/api/chat/connect/oauth/callback`).
+- **Sign in with a code**: Rave shows a code to approve on any device where you are signed in.
+- **Password**, where the server still allows it. Rave uses it once and does not keep it.
+
+The homeserver must support simplified sliding sync (matrix.org does; Rave tells you when a
+server does not).
+
+Rave becomes one of your Matrix devices. To read encrypted messages:
+
+- **Verify** it from another of your Matrix apps (such as Element) by comparing emoji, started
+  from either side, or
+- **enter your recovery key** (or passphrase): Rave can then read your older encrypted messages
+  and signs itself as your device. It keeps the keys it gets from the backup, not the recovery
+  key.
+
+If the account has no secure backup or cross-signing yet, set that up in another Matrix app
+first. Invitations show above the chat list, to join or decline; the homeserver's name shows next
+to the account's chats. *Disconnect* signs the device out and deletes its keys on this server.
+
+Administrators: `MATRIX_EXTERNAL=off` turns this option off, `MATRIX_ALLOWED_PRIVATE_HOSTS` lets
+users reach a homeserver on your own network, and `MATRIX_PUBLIC_URL` sets the address the
+sign-in page sends the browser back to (see [Configuration](configuration.md)).
+
+## History
+
+When a bridge makes a chat, it fills it with that conversation's latest messages: up to 1,000 by
+default, and a tenth of that (at least 50) for each thread. The administrator sets this in
+`.env`, for all bridges or for one:
+
+```bash
+CHAT_BACKFILL_MESSAGES=1000
+CHAT_BACKFILL_SLACK=5000
+```
+
+followed by `docker compose up -d`. The setting applies to chats the bridge makes from then on. A
+chat that already exists cannot take older messages before its first one, so it only gets more
+history by being made again. WhatsApp's history comes from the phone, about three months of it;
+Signal has none. After a bridge has been down, up to 500 missed messages per chat are caught up.
+
+**Making a chat again with more history.** This needs a bridge administrator: Matrix IDs listed in
+`CHAT_BRIDGE_ADMINS` in `.env` (comma-separated; each user's ID is shown in Settings → Chat as
+"Chat is on as …"), then `docker compose up -d`. In the chat, a bridge administrator sends the
+bridge's command, for Slack:
+
+```text
+!slack delete-portal
+```
+
+(`!wa` for WhatsApp; each bridge's prefix is `command_prefix` in its `config.yaml`). The bridge
+deletes the chat for everyone on this server who is in it, and Rave removes it from the list and
+from the chat search. The bridge makes it again, with the current backfill setting, when the
+conversation is next synced or has a new message (untested for every network). Nothing changes
+on the network itself. Use it with care in chats other users of this server share.
+
+## Pictures and files
+
+Pictures and files go through Rave: it fetches them from the homeserver with your own sign-in,
+decrypts those of encrypted chats, and keeps the ones you open in a cache on the server so they
+open faster next time. Settings → Chat → **Keep media** (30 days, 90 days, 1 year or always)
+says how long a file nobody opened stays in that cache; the chat itself keeps it. Limits for
+administrators are in the [stack guide](../deploy/stack/README.md#chat-experimental).
+
+## Privacy and security
+
+- **The bridges hold your network sessions on this server.** A WhatsApp or Signal bridge is a
+  linked device of your phone; a Slack, Messenger or LinkedIn bridge keeps the session cookies
+  you pasted, which give full access to the account. Whoever runs this server could use them, the
+  same way they can read your mail here.
+- **Messages are readable on the server.** Bridged chats are stored unencrypted on the internal
+  homeserver, which is not federated and has no way out to the internet; the bridges decrypt the
+  networks' messages anyway. For your own Matrix account, Rave is one of your devices and holds
+  its keys, sealed in your data directory. Settings → Chat says this before you connect.
+- **Search index.** The chat search index is kept on the server like the mail index, so it holds
+  the text of encrypted chats too. It is deleted when you disconnect a chat account (the whole
+  index once none is left) and with the user.
+- **Shared names.** On the internal homeserver everyone on the server sees the same names for the
+  same WhatsApp or Signal person. By default those are the names people set themselves; Rave
+  then shows each user their own Rave contact for a number. `CHAT_CONTACT_NAMES=true` uses the
+  names saved in the phone's contacts instead: only for a server where each contact belongs to
+  one user.
+- **Removing an account** in Settings → Chat signs the bridge out of that network. Unlink the
+  device on the phone too if you want to be sure (WhatsApp, Signal: Linked devices).

@@ -20,68 +20,134 @@ version may change configuration or behaviour. Details of each change are in
   `connect-src` allows `blob:` for them); HTML and XML files only as downloads, as they would run
   in Rave's origin, and an SVG from a `data:` URL.
 
-- **Chat (experimental, `matrix` builds): search your chats.** A search field over the chat list
-  finds messages in every chat of all your chat accounts (WhatsApp, Signal, Slack and the other
-  bridges, your own Matrix account), muted and low-priority ones and encrypted chats included,
-  and the text of files posted in them (PDF, Office, ...: with Tika, as mail attachments; images
-  only with `TIKA_OCR`). A hit shows the chat, who wrote it, when, and the text around the match;
-  a click opens the chat at that message. Mail search lists chat hits in their own "Chats" block
-  above the mail results. `from:`, `after:`/`before:` and `filename:` work as in mail search.
-  Older history is read in the background, newest chats first; Settings → Chat shows how far it
-  has come. Edited messages are found by their new text, deleted ones no longer. Rave keeps this
-  index on the server, like the mail index, so it holds the text of encrypted chats too; it is
-  deleted when you disconnect the account.
-- **Chat (experimental, `matrix` builds): connect your own Matrix account** on another homeserver
-  next to the internal one, in Settings → Chat → Your Matrix account: with the server's own
-  sign-in page (OAuth, back to `/api/chat/connect/oauth/callback`), a code shown in Rave and
-  entered on another device, or a password. Its rooms join the chat list with the homeserver
-  beside them; invitations can be accepted or declined; end-to-end encryption is opened with the
-  recovery key or by comparing emoji with another of your devices. Disconnecting signs the
-  device out and deletes its keys here. `MATRIX_EXTERNAL=off` turns it off;
-  `MATRIX_PUBLIC_URL` and `MATRIX_ALLOWED_PRIVATE_HOSTS` in
-  [configuration](docs/configuration.md).
-- **Chat (experimental): pictures.** People and chats show their picture from WhatsApp, Signal,
-  Slack and Matrix (in the chat list, the chat's header, next to messages, in the @-mention list
-  and when sharing to a chat), the coloured letter where there is none. A chat with one person
-  shows theirs. The pictures come through Rave (`/api/chat/avatar`) as small square thumbnails,
-  only PNG, JPEG, WebP or GIF, cached in the browser.
-- **Chat (experimental): reactions, edits, deletions and more on a message, like Slack.**
-  Reactions show under the message as chips with the emoji and how many (yours outlined in the
-  accent colour, who reacted on hover); a click adds or takes back yours, the round button after
-  them adds another. On a computer a toolbar appears over the message on hover: add a reaction,
-  answer in a thread (a plain answer where the network has no threads), forward (to another chat
-  or as a new mail), make a task in Tasks that links back to the message, and ⋮ with: edit (in
-  the message's place, with the formatting bar; Up arrow in the empty composer edits your last
-  message, Esc cancels, Enter saves), mark the chat unread, save the message (a "Saved" filter in
-  the chat list lists them), remind me (in 20 minutes, 1 hour, 3 hours, tomorrow, next week or a
-  time of your own: a task with a reminder), get notified about new replies in a thread (where
-  the chat server can), copy a link to the message (it opens the chat there; a matrix.to link too
-  for your own Matrix account), copy the text, and delete your message for everyone (asks
-  first). A long press on a phone opens the same as a sheet, with quick reactions. Shortcuts
-  while a message is under the pointer: E, U, L, Ctrl+Shift+S, Ctrl+C, Del. Edited messages say
-  "(edited)", and an edit of the last message changes the chat list's preview. What a network
-  takes is respected: WhatsApp keeps one reaction per person (a new one replaces yours), networks
-  without edits or deletions do not offer them, and time limits for edits and deletions apply.
-  Reactions and deletions by others show at once in an open chat.
-- **Chat (experimental): link previews** that the bridges send (Slack unfurls, WhatsApp and
-  Signal previews) show as cards under the message, with the picture (a GIF moves); Rave never
-  fetches the links itself. The "400x216px image" text Slack's bridge adds for a picture-only
-  unfurl is left out (that picture is not in the message, so there is none to show).
-- **Chat (experimental): unnamed group chats** (Slack group messages, for one) are named after
-  the people in them ("Anna, Bo, Carl +2") instead of Matrix IDs.
-- **Chat (experimental): the divider between the chat list and the open chat can be dragged** (or
-  moved with the arrow keys), as in mail; the width is remembered.
-- **Chat (experimental): a new composer.** On a phone a "+" and one line until you type; then a
-  toolbar: **+** (camera, choose photo or video, record an audio or video clip, upload a file),
-  **Aa** (bold, italic, strikethrough, code, code block, link, lists, quote; `*bold*`, `_italic_`,
-  `~strike~` and `` `code` `` work as you type), emoji, and **@** to mention someone in the chat.
-  Formatting a network does not support (WhatsApp has no links or quotes) is greyed out. Files wait
-  in the composer until you send. **Voice messages** from the microphone (sent as voice notes),
-  **replies** (hover a message or long-press it, then Reply: the answered message shows above
-  yours) and **threads** (Reply in thread: a panel beside the chat, with "Also send to" the chat).
+- **Chat (experimental, `matrix` builds): WhatsApp, Signal, Slack, Telegram and more next to your
+  mail.** Rave becomes a Matrix client on the server: Settings → Chat → *Turn on chat* gives each
+  user an account on the stack's internal homeserver (the optional `chat` compose profile:
+  [Continuwuity](https://continuwuity.org), not federated, with [mautrix](https://docs.mau.fi/bridges/)
+  bridges), and *Add account* signs in to a network through its bridge: a QR code or pairing code
+  (WhatsApp, Signal, Google Messages), phone number and code (Telegram; its QR sign-in fails for
+  some accounts and is not offered), or a request copied from the browser's developer tools for
+  website sign-ins (Slack's token and cookie, Messenger, Instagram, LinkedIn, X, a Google account).
+  `CHAT_BRIDGES` picks the bridges (`whatsapp,signal` by default; also `telegram`, `gmessages`,
+  `slack`, `facebook`, `instagram`, `linkedin`, `bluesky`, `twitter`), each started with its own
+  profile; Telegram needs `TELEGRAM_API_ID` and `TELEGRAM_API_HASH` from my.telegram.org.
+  Settings → Chat lists the networks the server has not set up under *More networks*, with what
+  the administrator does. The chat list has People, Groups, one filter per network and Saved;
+  what you write on your phone shows as your own message (double puppeting), with your name and
+  picture on that network. Needs an image built with `CARGO_FEATURES=matrix`; the
+  [chat guide](docs/chat.md) has the setup and what each network supports.
+- **Chat: pictures, videos and files.** Pictures, videos, audio and files in the timeline, loaded
+  lazily and served through Rave (encrypted ones decrypted on the server); attach, paste or drop
+  files to send them, refused with a clear message when the network does not take them. Files
+  download under their own name, and photos sent without one (WhatsApp, Telegram) get one, with an
+  extension. A picture opens large: pinch or the mouse wheel to zoom, drag to pan, double tap or
+  click for fit or actual size. Settings → Chat → *Keep media* (30 or 90 days, 1 year, always)
+  says how long opened files stay in the server's cache. Links show in blue and web addresses in
+  plain-text messages become links. Settings → Chat → *Message layout*: bubbles, compact, or
+  automatic per network.
+- **Chat: history and notifications.** A chat a bridge makes gets up to 1,000 of its latest
+  messages (`CHAT_BACKFILL_MESSAGES`, per bridge `CHAT_BACKFILL_<BRIDGE>`; threads a tenth);
+  WhatsApp sends about three months from the phone, Signal none. `CHAT_BRIDGE_ADMINS` names the
+  Matrix IDs that may use the bridges' admin commands, such as `delete-portal` to make a chat
+  again with more history; a chat the bridge deleted leaves the list and the chat search. Push
+  notifications for chat messages go to the same devices as mail's, with a short preview, and can
+  be turned off overall or per network (Settings → Chat → Notifications); never for your own
+  messages, edits or the chat open in front of you. `CHAT_CONTACT_NAMES=true` lets the bridges use
+  the phone's contact names (only where contacts are not shared between users).
+- **Chat: connect your own Matrix account** on another homeserver next to the internal one, in
+  Settings → Chat → Your Matrix account: with the server's own sign-in page (OAuth, back to
+  `/api/chat/connect/oauth/callback`), a code shown in Rave and entered on another device, or a
+  password. Its rooms join the chat list with the homeserver beside them; invitations can be
+  accepted or declined; end-to-end encryption is opened with the recovery key or by comparing
+  emoji with another of your devices. Disconnecting signs the device out and deletes its keys
+  here. `MATRIX_EXTERNAL=off` turns it off; `MATRIX_PUBLIC_URL` and `MATRIX_ALLOWED_PRIVATE_HOSTS`
+  in [configuration](docs/configuration.md).
+- **Chat: profile pictures.** People and chats show their picture from WhatsApp, Signal, Slack and
+  Matrix (in the chat list, the chat's header, next to messages, in the @-mention list and when
+  sharing to a chat), the coloured letter where there is none. A chat with one person shows
+  theirs. The pictures come through Rave (`/api/chat/avatar`) as small square thumbnails, only
+  PNG, JPEG, WebP or GIF, cached in the browser.
+- **Chat: unread count on the Chat icon** (rail and phone's bottom bar): the unread messages of
+  chats that notify (not muted in Matrix, not low priority, not on a network whose notifications
+  are off in Settings → Chat). The tab title, favicon and app icon show mail and chat as one
+  number, and so do push payloads' `unread`. The icon's menu has **Mark all chats as read** (`POST
+  /api/chat/read-all`: a read receipt up to the newest message of every chat with unread messages,
+  all accounts). With unread chats a tap opens the one waiting longest, and repeated taps work
+  through them, as on the Mail icon.
+- **Chat: search your chats.** A search field over the chat list finds messages in every chat of
+  all your chat accounts (WhatsApp, Signal, Slack and the other bridges, your own Matrix account),
+  muted and low-priority ones and encrypted chats included, and the text of files posted in them
+  (PDF, Office, ...: with Tika, as mail attachments; images only with `TIKA_OCR`). A hit shows the
+  chat, who wrote it, when, and the text around the match; a click opens the chat at that message.
+  Mail search lists chat hits in their own "Chats" block above the mail results. `from:`,
+  `after:`/`before:` and `filename:` work as in mail search. Older history is read in the
+  background, newest chats first; Settings → Chat shows how far it has come. Edited messages are
+  found by their new text, deleted ones no longer. Rave keeps this index on the server, like the
+  mail index, so it holds the text of encrypted chats too; it is deleted when you disconnect the
+  account.
+- **Chat: notifications per chat.** A chat's menu (right-click, long press or ⋮ in the chat list,
+  the bell in its header) sets it to all messages, mentions and replies only (for busy groups) or
+  off, kept in your Matrix push rules so other Matrix apps follow it; or mutes it for 1 hour, 8
+  hours, until tomorrow 08:00 or a week, after which it goes back by itself, also across restarts.
+  Chats that are off or muted send no push and leave the Chat icon's count; their own count stays
+  in the list, greyed, with a crossed-out bell. Settings → Chat can also turn off one of several
+  accounts on a network (two WhatsApp numbers, two Slack workspaces) and lists the muted chats
+  with an Unmute button.
+- **Chat: a new composer.** On a phone a "+" and one line until you type; then a toolbar: **+**
+  (camera, choose photo or video, record an audio or video clip, upload a file), **Aa** (bold,
+  italic, strikethrough, code, code block, link, lists, quote; `*bold*`, `_italic_`, `~strike~`
+  and `` `code` `` work as you type; the bar stays open or closed as you left it, and while it is
+  closed selected text gets a small formatting bar over it, Esc hides it), emoji (one scrolling
+  list by group, recently used first), and **@** to mention anyone in the chat, also in large
+  channels and people a bridge added without a name (matching ignores case, accents and look-alike
+  letters, and checks the Matrix ID). Formatting a network does not support (WhatsApp has no links
+  or quotes) is greyed out. Files wait in the composer until you send. **Voice messages** from the
+  microphone (sent as voice notes), **replies** (hover a message or long-press it, then Reply: the
+  answered message shows above yours) and **threads** (Reply in thread: a panel beside the chat,
+  with "Also send to" the chat).
+- **Chat: reactions, edits, deletions and more on a message, like Slack.** Reactions show under
+  the message as chips with the emoji and how many (yours outlined in the accent colour, who
+  reacted on hover); a click adds or takes back yours, the round button after them adds another.
+  On a computer a toolbar appears over the message on hover: add a reaction, answer in a thread (a
+  plain answer where the network has no threads), forward (to another chat or as a new mail), make
+  a task in Tasks that links back to the message, and ⋮ with: edit (in the message's place, with
+  the formatting bar; Up arrow in the empty composer edits your last message, Esc cancels, Enter
+  saves), mark the chat unread, save the message (a "Saved" filter in the chat list lists them),
+  remind me (in 20 minutes, 1 hour, 3 hours, tomorrow, next week or a time of your own: a task
+  with a reminder), get notified about new replies in a thread (where the chat server can), copy a
+  link to the message (it opens the chat there; a matrix.to link too for your own Matrix account),
+  copy the text, and delete your message for everyone (asks first). A long press on a phone opens
+  the same as a sheet, with quick reactions. Shortcuts while a message is under the pointer: E, U,
+  L, Ctrl+Shift+S, Ctrl+C, Del. Edited messages say "(edited)", and an edit of the last message
+  changes the chat list's preview. What a network takes is respected: WhatsApp keeps one reaction
+  per person (a new one replaces yours), networks without edits or deletions do not offer them,
+  and time limits for edits and deletions apply. Reactions and deletions by others show at once in
+  an open chat.
+- **Chat: link previews** that the bridges send (Slack unfurls, WhatsApp and Signal previews) show
+  as cards under the message, with the picture (a GIF moves); Rave never fetches the links itself.
+  The "400x216px image" text Slack's bridge adds for a picture-only unfurl is left out (that
+  picture is not in the message, so there is none to show).
+- **Chat: bridges' special messages show as what they are.** A Slack bot or webhook shows with its
+  own name and picture (and each bot gets its own run of messages), without the "Name:" the bridge
+  puts before the text. Calls the bridges only describe in text (Signal's "Call ended", Telegram's
+  "Call missed") show as call lines, missed or rejected ones with a red icon. Notices of
+  disappearing-message timers, message history, scheduled calls, pins, payments and changed safety
+  numbers or security codes are small centred lines with an icon; a message in a chat with
+  disappearing messages has a small hourglass. WhatsApp's "waiting for this message" shows as such
+  (and as the message once it arrives, without "(edited)"); unsupported and view-once messages say
+  to open them in the app; forwarded WhatsApp messages get a "Forwarded" label. Polls show as a
+  card with the question and options (vote in the app), contact cards with the name, numbers and
+  addresses and **Add to contacts**. **View source** in a message's ⋮ menu shows the message as
+  the chat server has it (decrypted, attachment keys left out), with a copy button (`GET
+  /api/chat/rooms/{id}/events/{event}/source`).
+- **Chat: unnamed group chats** (Slack group messages, for one) are named after the people in them
+  ("Anna, Bo, Carl +2") instead of Matrix IDs.
+- **Chat: the divider between the chat list and the open chat can be dragged** (or moved with the
+  arrow keys), as in mail; the width is remembered.
 - **Share to chat:** with chat on, sharing to Rave (Android's share sheet, the app or the
   installed web app) asks "New mail" or "Send in chat…"; the chosen chat opens with the text and
   files in its composer, to check and send.
+
 - **Android app: the camera in file pickers.** Choosing a picture or video (also in mail
   attachments) offers the camera next to the files; the chat's "Camera" opens it directly.
 - **Unread count on the Mail icon** (the left rail on the desktop, the bottom bar on phones), as
@@ -94,33 +160,11 @@ version may change configuration or behaviour. Details of each change are in
 - **Meeting dot on the Calendar icon** (rail and phone's bottom bar): filled while a meeting is in
   progress, a ring when one starts within 15 minutes; the tooltip says which ("Now: Standup (until
   14:30)", "+1" for more). Its menu opens the meeting or joins its meeting link.
-- **Chat (experimental, `matrix` builds): notifications per chat.** A chat's menu (right-click,
-  long press or ⋮ in the chat list, the bell in its header) sets it to all messages, mentions and
-  replies only (for busy groups) or off, kept in your Matrix push rules so other Matrix apps
-  follow it; or mutes it for 1 hour, 8 hours, until tomorrow 08:00 or a week, after which it goes
-  back by itself, also across restarts. Chats that are off or muted send no push and leave the
-  Chat icon's count; their own count stays in the list, greyed, with a crossed-out bell. Settings
-  → Chat can also turn off one of several accounts on a network (two WhatsApp numbers, two Slack
-  workspaces) and lists the muted chats with an Unmute button.
-- **Chat (experimental, `matrix` builds): unread count on the Chat icon** (rail and phone's bottom
-  bar): the unread messages of chats that notify (not muted in Matrix, not low priority, not on a
-  network whose notifications are off in Settings → Chat). The tab title, favicon and app icon show
-  mail and chat as one number, and so do push payloads' `unread`. The icon's menu has **Mark all
-  chats as read** (`POST /api/chat/read-all`: a read receipt up to the newest message of every
-  chat with unread messages, all accounts).
-- **Chat (experimental): bridges' special messages show as what they are.** A Slack bot or
-  webhook shows with its own name and picture (and each bot gets its own run of messages), without
-  the "Name:" the bridge puts before the text. Calls the bridges only describe in text (Signal's
-  "Call ended", Telegram's "Call missed") show as call lines, missed or rejected ones with a red
-  icon. Notices of disappearing-message timers, message history, scheduled calls, pins, payments
-  and changed safety numbers or security codes are small centred lines with an icon; a message in a
-  chat with disappearing messages has a small hourglass. WhatsApp's "waiting for this message"
-  shows as such (and as the message once it arrives, without "(edited)"); unsupported and
-  view-once messages say to open them in the app; forwarded WhatsApp messages get a "Forwarded"
-  label. Polls show as a card with the question and options (vote in the app), contact cards with
-  the name, numbers and addresses and **Add to contacts**. **View source** in a message's ⋮ menu
-  shows the message as the chat server has it (decrypted, attachment keys left out), with a copy
-  button (`GET /api/chat/rooms/{id}/events/{event}/source`).
+- **A picture in a mail opens large:** a click on a picture in the message's text opens it in the
+  picture viewer, and the viewer (also for picture attachments) zooms: pinch or the mouse wheel,
+  drag to pan, double tap or click for fit or actual size.
+- **A ☰ on every tab on phones** (and wherever the left rail is hidden): Chat, Calendar, Contacts
+  and Tasks get the same menu at the top left as Mail, with the tab's own entries and Settings.
 
 ### Changed
 
@@ -130,15 +174,6 @@ version may change configuration or behaviour. Details of each change are in
   databases open as they are: no migrations, and the migration history is read unchanged.
 
 ### Fixed
-
-- **Chat (experimental): @-mentions find everyone in the room**, also people a bridge added
-  without a name in the room (named from their profile now) and in large channels (the server
-  searches them); matching ignores case, accents and look-alike letters, and also checks the
-  Matrix ID.
-- **Chat (experimental): the formatting bar** is always shown on a computer (Slack-style); phones
-  keep the "Aa" button. Selecting text shows a small formatting bar over it (Esc hides it).
-  **The emoji picker** shows every emoji in one scrolling list by group
-  (recently used first, a tab jumps to a group) and stays inside the window.
 
 - **Cleanup at the source works off a large archive in hours:** it moves at most 2,000 messages a
   run and ran once a day, so a big Gmail archive took weeks. After a run that stopped at 2,000,
