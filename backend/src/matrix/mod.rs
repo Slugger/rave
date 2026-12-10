@@ -244,7 +244,6 @@ pub struct UserClient {
     timelines: Mutex<HashMap<OwnedRoomId, Arc<Timeline>>>,
     tasks: Vec<tokio::task::JoinHandle<()>>,
     started: Instant,
-    pub stats: Arc<std::sync::Mutex<SyncStats>>,
     /// Bridge state, own senders and summaries of the rooms.
     pub meta: Arc<RoomMeta>,
     /// Look the user's own bridge ghosts up again now.
@@ -973,7 +972,6 @@ impl MatrixManager {
                 timelines: Mutex::new(HashMap::new()),
                 tasks,
                 started,
-                stats,
                 meta,
                 refresh_own,
                 viewing,
@@ -1056,24 +1054,6 @@ impl MatrixManager {
         let external = self.get_account(user, Account::External).await.is_some();
         index::forget(user, Account::Main, external).await;
         Ok(())
-    }
-
-    /// Bytes on disk under the user's `matrix/` and `matrix-ext/`.
-    pub fn store_bytes(&self, user: &str) -> u64 {
-        fn walk(p: &Path) -> u64 {
-            std::fs::read_dir(p)
-                .map(|d| {
-                    d.filter_map(|e| e.ok())
-                        .map(|e| match e.metadata() {
-                            Ok(m) if m.is_dir() => walk(&e.path()),
-                            Ok(m) => m.len(),
-                            Err(_) => 0,
-                        })
-                        .sum()
-                })
-                .unwrap_or(0)
-        }
-        walk(&self.matrix_dir(user)) + walk(&self.account_dir(user, Account::External))
     }
 }
 

@@ -877,20 +877,6 @@ pub async fn viewing(Extension(session): Extension<SessionState>, Json(b): Json<
     Ok(Json(json!({ "status": "ok" })).into_response())
 }
 
-/// `GET /api/chat/debug`: the spike's numbers for this user.
-pub async fn debug(Extension(session): Extension<SessionState>) -> Result<Response, AppError> {
-    let m = manager()?;
-    let c = client(&session.user_hash).await?;
-    let stats = c.stats.lock().unwrap().clone();
-    Ok(Json(json!({
-        "running_clients": m.running().await,
-        "joined_rooms": c.client.joined_rooms().len(),
-        "store_bytes": m.store_bytes(&session.user_hash),
-        "stats": stats,
-    }))
-    .into_response())
-}
-
 /// Internal mode with the user's chat on: the bridges and the user's Matrix id.
 async fn bridge_ctx(user: &str) -> Result<(&'static std::sync::Arc<BridgeLogins>, String), AppError> {
     let m = manager()?;
