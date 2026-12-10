@@ -16,7 +16,12 @@ version may change configuration or behaviour. Details of each change are in
 - **`MATRIX_EXTERNAL` is off when unset**, so an upgraded server does not start offering users
   "Connect a Matrix account". To offer it, add `MATRIX_EXTERNAL=on` to the server's settings
   (`.env`, or the app's environment variables) and restart Rave. The templates for new installs
-  set it on.
+  set it on. On CasaOS and Umbrel the app's compose file is replaced on update, so
+  those installs get it on with the update. Accounts already connected stay until the user
+  disconnects them. With no chat on offer, Rave shows no Chat tab, no Settings → Chat and no chat
+  scopes for AI-agent tokens.
+- **Quieter Matrix logs:** the Matrix SDK logs warnings only and its HTTP client nothing by
+  default; name the crates in `RUST_LOG` to see more (e.g. `matrix_sdk::http_client=error`).
 - **No going back to 0.11.x.** Two migrations (V110, V111) run at start for every user, with or
   without chat, and only add empty tables. After them, 0.11.x refuses the user databases, as with
   earlier releases that added migrations. Back up before upgrading if you may want to go back.
