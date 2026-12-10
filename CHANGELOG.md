@@ -20,6 +20,17 @@ version may change configuration or behaviour. Details of each change are in
   `connect-src` allows `blob:` for them); HTML and XML files only as downloads, as they would run
   in Rave's origin, and an SVG from a `data:` URL.
 
+- **Chat (experimental, `matrix` builds): search your chats.** A search field over the chat list
+  finds messages in every chat of all your chat accounts (WhatsApp, Signal, Slack and the other
+  bridges, your own Matrix account), muted and low-priority ones and encrypted chats included,
+  and the text of files posted in them (PDF, Office, ...: with Tika, as mail attachments; images
+  only with `TIKA_OCR`). A hit shows the chat, who wrote it, when, and the text around the match;
+  a click opens the chat at that message. Mail search lists chat hits in their own "Chats" block
+  above the mail results. `from:`, `after:`/`before:` and `filename:` work as in mail search.
+  Older history is read in the background, newest chats first; Settings → Chat shows how far it
+  has come. Edited messages are found by their new text, deleted ones no longer. Rave keeps this
+  index on the server, like the mail index, so it holds the text of encrypted chats too; it is
+  deleted when you disconnect the account.
 - **Chat (experimental, `matrix` builds): connect your own Matrix account** on another homeserver
   next to the internal one, in Settings → Chat → Your Matrix account: with the server's own
   sign-in page (OAuth, back to `/api/chat/connect/oauth/callback`), a code shown in Rave and
