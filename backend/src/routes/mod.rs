@@ -1106,9 +1106,7 @@ pub fn create_router(svc: AppServices) -> Router {
         .merge(protected_data)
         .merge(mfa_reauth)
         .merge(mfa_changes)
-        .merge(mfa_ceremonies)
-        // Outermost: bring back persisted sessions before any route looks them up.
-        .layer(middleware::from_fn(crate::auth::middleware::restore_sessions));
+        .merge(mfa_ceremonies);
 
     #[cfg(feature = "stickers")]
     let api_router = api_router.merge(sticker_routes);
@@ -1171,6 +1169,12 @@ pub fn create_router(svc: AppServices) -> Router {
     // cookie find and check the sign-in.
     #[cfg(feature = "matrix")]
     let api_router = api_router.route("/chat/connect/oauth/callback", get(chat::connect_oauth_callback));
+
+    // Outermost, after every merge (stickers and chat too): bring back
+    // persisted sessions before any route looks them up. Merged after this
+    // layer, the chat routes answered "session expired" to the first request
+    // after a restart, and the web app then signed the account out.
+    let api_router = api_router.layer(middleware::from_fn(crate::auth::middleware::restore_sessions));
 
     let index_path = Path::new(&config.static_dir).join("index.html");
     let static_service = ServeDir::new(&config.static_dir).fallback(ServeFile::new(index_path));

@@ -6459,6 +6459,25 @@
         assert_eq!(json["sessions"].as_array().unwrap().len(), 1);
     }
 
+    /// After a restart the first request may be the chat state (the nav asks
+    /// for it on every page load): it must bring the session back like any
+    /// other route, or the web app signs the account out.
+    #[cfg(feature = "matrix")]
+    #[tokio::test]
+    async fn the_chat_routes_bring_back_a_session_after_a_restart() {
+        let data_dir = TempDir::new().unwrap();
+        let data = data_dir.path().to_str().unwrap();
+        let persist_dir = data_dir.path().join("sessions");
+        let before = persisting_store(&persist_dir);
+        let laptop = sign_in(&before, data, "alice@example.com", "Firefox").await;
+
+        let store = persisting_store(&persist_dir);
+        let app = session_app(data, store);
+        let auth = (laptop.0.as_str(), laptop.1.as_str(), laptop.2.as_str());
+        let (status, body) = call_with(app, "GET", "/api/chat/state", auth, &[]).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+    }
+
     #[tokio::test]
     async fn sessions_from_before_the_table_get_a_row_when_their_browser_opens_the_app() {
         let data_dir = TempDir::new().unwrap();
