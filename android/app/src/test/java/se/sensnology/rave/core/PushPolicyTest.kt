@@ -76,4 +76,11 @@ class PushPolicyTest {
         assertFalse(SignOut.isSignOut("POST", "https://mail.example.com/api/auth/logout/x", o))
         assertFalse(SignOut.isSignOut("POST", "https://mail.example.com/api/push/native", o))
     }
+
+    @Test
+    fun offersNotificationsOnceAfterSignIn() {
+        assertTrue(PushPolicy.offerAfterSignIn(pushEnabled = false, offered = false))
+        assertFalse(PushPolicy.offerAfterSignIn(pushEnabled = false, offered = true))
+        assertFalse(PushPolicy.offerAfterSignIn(pushEnabled = true, offered = false))
+    }
 }

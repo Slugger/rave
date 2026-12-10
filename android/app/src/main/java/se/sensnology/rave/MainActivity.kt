@@ -971,13 +971,36 @@ class MainActivity : ComponentActivity() {
                 if (!msg.handled) fallbackBack()
             }
             is PageMessage.DownloadChunk -> downloads.onChunk(msg)
-            is PageMessage.Unread -> Notifier.applyUnread(applicationContext, msg.count)
+            is PageMessage.Unread -> {
+                Notifier.applyUnread(applicationContext, msg.count)
+                maybeOfferPush()
+            }
             is PageMessage.BridgeLoginStart -> startBridgeLogin(msg.request)
             is PageMessage.Print -> {
                 val o = origin ?: return
                 printer.print(o, msg.title, msg.html) { e -> toast(getString(R.string.print_failed, e.message ?: "?")) }
             }
         }
+    }
+
+    /**
+     * After the first sign-in on this device (the page reports unread counts only when signed in):
+     * ask once whether to turn on notifications, instead of leaving it to Settings → Notifications.
+     * Not asked when push cannot work here (no relay, no Play services) or is already on.
+     */
+    private fun maybeOfferPush() {
+        if (!PushPolicy.offerAfterSignIn(prefs.pushEnabled, prefs.pushOffered)) {
+            if (prefs.pushEnabled) prefs.pushOffered = true
+            return
+        }
+        if (isFinishing || pushInFlight || PushRegistrar.unavailable(this, prefs.relayUrl) != null) return
+        prefs.pushOffered = true
+        AlertDialog.Builder(this)
+            .setTitle(R.string.push_offer_title)
+            .setMessage(R.string.push_offer_message)
+            .setPositiveButton(R.string.push_offer_yes) { _, _ -> enablePush() }
+            .setNegativeButton(R.string.push_offer_later, null)
+            .show()
     }
 
     /**

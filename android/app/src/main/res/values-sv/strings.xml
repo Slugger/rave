@@ -88,4 +88,8 @@
     <string name="bridge_login_hint">Logga in som vanligt, sedan tar Rave över.</string>
     <string name="bridge_login_progress">Hittat %1$d av %2$d</string>
     <string name="bridge_login_done">Klar</string>
+    <string name="push_offer_title">Vill du få aviseringar?</string>
+    <string name="push_offer_message">Rave kan meddela dig på den här telefonen när ny e-post eller nya chattmeddelanden kommer. Du kan ändra det senare under Inställningar → Aviseringar.</string>
+    <string name="push_offer_yes">Slå på</string>
+    <string name="push_offer_later">Inte nu</string>
 </resources>

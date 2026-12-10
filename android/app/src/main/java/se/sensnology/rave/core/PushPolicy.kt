@@ -32,6 +32,12 @@ object PushPolicy {
             else -> Plan.NONE
         }
 
+    /**
+     * Whether to ask, once, about notifications: the page reported an unread count (so someone is
+     * signed in), push is off on this device and the question was not asked before.
+     */
+    fun offerAfterSignIn(pushEnabled: Boolean, offered: Boolean): Boolean = !pushEnabled && !offered
+
     /** Never registered, registered [REFRESH_MS] ago or more, or the clock went back. */
     fun isDue(lastRegisteredAt: Long, now: Long): Boolean =
         lastRegisteredAt <= 0 || now < lastRegisteredAt || now - lastRegisteredAt >= REFRESH_MS

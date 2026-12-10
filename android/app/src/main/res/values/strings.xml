@@ -91,4 +91,8 @@
     <string name="bridge_login_hint">Sign in as usual; Rave takes it from there.</string>
     <string name="bridge_login_progress">Found %1$d of %2$d</string>
     <string name="bridge_login_done">Done</string>
+    <string name="push_offer_title">Get notifications?</string>
+    <string name="push_offer_message">Rave can tell you on this phone when new mail or chat messages arrive. You can change this later in Settings → Notifications.</string>
+    <string name="push_offer_yes">Turn on</string>
+    <string name="push_offer_later">Not now</string>
 </resources>

@@ -88,4 +88,8 @@
     <string name="bridge_login_hint">Logg inn som vanlig, så tar Rave seg av resten.</string>
     <string name="bridge_login_progress">Funnet %1$d av %2$d</string>
     <string name="bridge_login_done">Ferdig</string>
+    <string name="push_offer_title">Vil du få varsler?</string>
+    <string name="push_offer_message">Rave kan gi deg beskjed på denne telefonen når det kommer ny e-post eller nye chatmeldinger. Du kan endre det senere under Innstillinger → Varsler.</string>
+    <string name="push_offer_yes">Slå på</string>
+    <string name="push_offer_later">Ikke nå</string>
 </resources>

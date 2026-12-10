@@ -88,4 +88,8 @@
     <string name="bridge_login_hint">Melde dich wie gewohnt an, den Rest erledigt Rave.</string>
     <string name="bridge_login_progress">%1$d von %2$d gefunden</string>
     <string name="bridge_login_done">Fertig</string>
+    <string name="push_offer_title">Benachrichtigungen erhalten?</string>
+    <string name="push_offer_message">Rave kann dich auf diesem Telefon benachrichtigen, wenn neue E-Mails oder Chatnachrichten eintreffen. Du kannst das später unter Einstellungen → Benachrichtigungen ändern.</string>
+    <string name="push_offer_yes">Einschalten</string>
+    <string name="push_offer_later">Nicht jetzt</string>
 </resources>

@@ -88,4 +88,8 @@
     <string name="bridge_login_hint">Kirjaudu tavalliseen tapaan, Rave hoitaa loput.</string>
     <string name="bridge_login_progress">Löytyi %1$d/%2$d</string>
     <string name="bridge_login_done">Valmis</string>
+    <string name="push_offer_title">Haluatko ilmoituksia?</string>
+    <string name="push_offer_message">Rave voi ilmoittaa tällä puhelimella, kun uutta sähköpostia tai chat-viestejä saapuu. Voit muuttaa tätä myöhemmin kohdassa Asetukset → Ilmoitukset.</string>
+    <string name="push_offer_yes">Ota käyttöön</string>
+    <string name="push_offer_later">Ei nyt</string>
 </resources>

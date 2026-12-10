@@ -88,4 +88,8 @@
     <string name="bridge_login_hint">Log in zoals altijd, Rave doet de rest.</string>
     <string name="bridge_login_progress">%1$d van %2$d gevonden</string>
     <string name="bridge_login_done">Klaar</string>
+    <string name="push_offer_title">Meldingen ontvangen?</string>
+    <string name="push_offer_message">Rave kan je op deze telefoon laten weten wanneer er nieuwe e-mail of chatberichten binnenkomen. Je kunt dit later wijzigen via Instellingen → Meldingen.</string>
+    <string name="push_offer_yes">Inschakelen</string>
+    <string name="push_offer_later">Niet nu</string>
 </resources>

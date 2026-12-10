@@ -84,6 +84,11 @@ class Prefs(context: Context) {
         get() = sp.getBoolean(KEY_BADGE_TIP, false)
         set(value) = sp.edit().putBoolean(KEY_BADGE_TIP, value).apply()
 
+    /** The one-time question about notifications after the first sign-in was shown (or not needed). */
+    var pushOffered: Boolean
+        get() = sp.getBoolean(KEY_PUSH_OFFERED, false)
+        set(value) = sp.edit().putBoolean(KEY_PUSH_OFFERED, value).apply()
+
     /** The push receiver keys, wrapped by a Keystore key (see PushKeys). */
     fun getRaw(key: String): String? = sp.getString(key, null)
     fun putRaw(key: String, value: String?) {
@@ -111,5 +116,6 @@ class Prefs(context: Context) {
         private const val KEY_SIGNIN_STATE = "signin_state"
         private const val KEY_SIGNIN_AT = "signin_started_at"
         private const val KEY_BADGE_TIP = "badge_tip_shown"
+        private const val KEY_PUSH_OFFERED = "push_offered"
     }
 }

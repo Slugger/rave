@@ -89,4 +89,8 @@
     <string name="bridge_login_hint">Inicia sesión como siempre; Rave se encarga del resto.</string>
     <string name="bridge_login_progress">Encontrados %1$d de %2$d</string>
     <string name="bridge_login_done">Listo</string>
+    <string name="push_offer_title">¿Recibir notificaciones?</string>
+    <string name="push_offer_message">Rave puede avisarte en este teléfono cuando lleguen correos o mensajes de chat nuevos. Puedes cambiarlo más tarde en Ajustes → Notificaciones.</string>
+    <string name="push_offer_yes">Activar</string>
+    <string name="push_offer_later">Ahora no</string>
 </resources>
