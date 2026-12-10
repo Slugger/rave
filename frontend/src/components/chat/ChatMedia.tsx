@@ -7,6 +7,7 @@ import { Download, ExternalLink, File, Film, Image as ImageIcon, Music, X } from
 import { chatDownloadName, chatMediaUrl, fitBox, isInlineImage } from "@/lib/chatMedia";
 import { networkName } from "@/lib/chat";
 import { CHAT_ROOMS_KEY } from "@/hooks/useChat";
+import { ZoomableImage } from "@/components/shared/ZoomableImage";
 import { formatFileSize } from "@/lib/i18n/format";
 import { useTranslations } from "@/lib/i18n";
 import type { ChatLinkPreview, ChatMedia as Media, ChatMessage, ChatRoomsResponse } from "@/types/chat";
@@ -92,14 +93,8 @@ function Lightbox({ src, download, name, onClose }: { src: string; download: str
               </button>
             </Dialog.Close>
           </div>
-          <div
-            className="flex min-h-0 flex-1 items-center justify-center p-4"
-            onClick={(e) => {
-              if (e.target === e.currentTarget) onClose();
-            }}
-          >
-            {/* eslint-disable-next-line @next/next/no-img-element -- served by the API, not a static asset */}
-            <img src={src} alt={name} className="max-h-full max-w-full object-contain" />
+          <div className="min-h-0 flex-1 p-4">
+            <ZoomableImage src={src} alt={name} onBackgroundClick={onClose} />
           </div>
         </Dialog.Content>
       </Dialog.Portal>

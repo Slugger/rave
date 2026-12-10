@@ -1,5 +1,6 @@
 "use client";
 
+import { ZoomableImage } from "@/components/shared/ZoomableImage";
 import { useState, useEffect, useCallback, useMemo, useRef, lazy, Suspense } from "react";
 import { isTypingTarget } from "@/lib/shortcuts/engine";
 import { Dialog } from "radix-ui";
@@ -353,12 +354,7 @@ export function AttachmentPreviewer({
             )}
           >
             {att.content_type.startsWith("image/") ? (
-              // eslint-disable-next-line @next/next/no-img-element -- blob URL preview, not optimizable
-              <img
-                src={url}
-                alt={att.filename ?? t("attachment")}
-                className="max-h-full max-w-full object-contain"
-              />
+              <ZoomableImage src={url} alt={att.filename ?? t("attachment")} />
             ) : asOffice ? (
               <Suspense fallback={<p className="text-sm text-muted-foreground">{t("converting")}</p>}>
                 <PdfPreview
