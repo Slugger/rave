@@ -8915,6 +8915,27 @@ exit 0
                 ("POST", "/api/search/rebuild"),
                 ("POST", "/api/status/reclaim"),
                 ("POST", "/api/some/route/added/later"),
+                // Chat: uploads, new chats, joining and leaving, turning it off
+                ("POST", "/api/chat/rooms/!r:chat.internal/attachments"),
+                ("POST", "/api/chat/direct"),
+                ("POST", "/api/chat/rooms/!r:chat.internal/join"),
+                ("POST", "/api/chat/rooms/!r:chat.internal/leave"),
+                ("DELETE", "/api/chat/connect"),
+                ("POST", "/api/chat/crypto/recover"),
+                // Chat: an external Matrix account, bridges, other homeservers, agents
+                ("POST", "/api/chat/connect/password"),
+                ("POST", "/api/chat/connect/discover"),
+                ("POST", "/api/chat/connect/oauth/start"),
+                ("GET", "/api/chat/connect/oauth/callback?state=x"),
+                ("POST", "/api/chat/connect/device-code"),
+                ("GET", "/api/chat/connect/device-code"),
+                ("DELETE", "/api/chat/connect/external"),
+                ("GET", "/api/chat/bridges"),
+                ("POST", "/api/chat/bridges/whatsapp/login"),
+                ("POST", "/api/chat/bridges/whatsapp/login/l1/input"),
+                ("DELETE", "/api/chat/bridges/whatsapp/logins/u1"),
+                ("GET", "/api/chat/avatar?mxc=mxc%3A%2F%2Fmatrix.example.org%2Fabc"),
+                ("POST", "/api/mcp"),
             ];
             for (method, uri) in refused {
                 let (status, body, _) = send(&app, method, uri, b"{}".to_vec()).await;
@@ -8931,6 +8952,23 @@ exit 0
                 ("GET", "/api/auth/session"),
             ] {
                 let (status, body, _) = send(&app, method, uri, b"{}".to_vec()).await;
+                assert_eq!(status, StatusCode::UNAUTHORIZED, "{method} {uri}: {body}");
+            }
+            // A custom-emoji reaction is a picture: refused; an emoji is not.
+            let (status, body, _) = send(&app, "POST", "/api/chat/rooms/!r/events/$e/reactions", br#"{"key":"mxc://matrix.example.org/x"}"#.to_vec()).await;
+            assert_eq!((status, code(&body)), (StatusCode::FORBIDDEN, "DEMO_MODE"));
+            // Chat in the joined rooms reaches the routes (with the matrix
+            // feature; without it there are none, but the demo does not refuse).
+            for (method, uri, body) in [
+                ("POST", "/api/chat/rooms/!r/messages", r#"{"body":"hi"}"#),
+                ("PUT", "/api/chat/rooms/!r/events/$e", r#"{"body":"hi"}"#),
+                ("POST", "/api/chat/rooms/!r/events/$e/reactions", r#"{"key":"👍"}"#),
+                ("POST", "/api/chat/rooms/!r/read", r#"{"event_id":"$e"}"#),
+                ("GET", "/api/chat/rooms", ""),
+            ] {
+                let (status, body, _) = send(&app, method, uri, body.as_bytes().to_vec()).await;
+                assert_ne!(code(&body), "DEMO_MODE", "{method} {uri}: {status} {body}");
+                #[cfg(feature = "matrix")]
                 assert_eq!(status, StatusCode::UNAUTHORIZED, "{method} {uri}: {body}");
             }
         }

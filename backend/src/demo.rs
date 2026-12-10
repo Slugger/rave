@@ -21,6 +21,15 @@
 //!   dropped for everyone else, so no mail ever leaves. What it delivers is
 //!   plain text from the demo identity, marked as a visitor's.
 //! - `/privacy.html` is the demo's own privacy text ([`PRIVACY_PAGE`]).
+//! - Chat (feature `matrix`, against the demo's own internal homeserver):
+//!   reading, and in the joined (seeded) rooms text messages, replies,
+//!   threads, edits, reactions, read markers and per-room notification
+//!   settings, counted as [`Class::Chat`]. Refused: uploads (pictures, voice,
+//!   files, custom-emoji reactions), joining, leaving and new chats with
+//!   anyone (`chat/direct`), turning chat off, every bridge route, an
+//!   external Matrix account (and `MATRIX_EXTERNAL` stops the start, see
+//!   [`chat_env_problem`]), key recovery and verification, and pictures
+//!   from any other homeserver.
 
 use std::collections::{HashMap, VecDeque};
 use std::net::IpAddr;
@@ -51,6 +60,8 @@ enum Class {
     /// A draft saved (only new drafts count; the body is capped).
     Draft,
     Search,
+    /// A chat message: sent, edited or forwarded.
+    Chat,
 }
 
 /// The changes the demo allows: method, path below `/api` with `*` for one
@@ -145,6 +156,23 @@ const WRITES: &[(Method, &str, Class)] = &[
     (Method::POST, "filters/apply", Class::Write),
     (Method::POST, "filters/junk-sender", Class::Write),
     (Method::POST, "account/export-notice/dismiss", Class::Write),
+    // Chat (see the module comment). Turning chat on for the demo login on
+    // the demo's own homeserver: the seed does it once; later it is a no-op.
+    (Method::POST, "chat/connect/internal", Class::Write),
+    (Method::POST, "chat/rooms/*/messages", Class::Chat),
+    (Method::PUT, "chat/rooms/*/events/*", Class::Chat),
+    (Method::DELETE, "chat/rooms/*/events/*", Class::Write),
+    (Method::POST, "chat/rooms/*/events/*/forward", Class::Chat),
+    (Method::POST, "chat/rooms/*/events/*/reactions", Class::Write),
+    (Method::DELETE, "chat/rooms/*/events/*/reactions", Class::Write),
+    (Method::POST, "chat/rooms/*/events/*/follow", Class::Write),
+    (Method::POST, "chat/rooms/*/read", Class::Write),
+    (Method::POST, "chat/rooms/*/unread", Class::Write),
+    (Method::PUT, "chat/rooms/*/notify", Class::Write),
+    (Method::POST, "chat/read-all", Class::Write),
+    (Method::POST, "chat/viewing", Class::Write),
+    (Method::PUT, "chat/saved", Class::Write),
+    (Method::DELETE, "chat/saved", Class::Write),
 ];
 
 /// Reads the demo refuses (path prefixes below `/api`): the shared account's
@@ -170,6 +198,10 @@ const READS_REFUSED: &[&str] = &[
     "avatars",
     "link",
     "identities/smtp",
+    // Chat: the bridges (network sign-ins), and connecting an external
+    // Matrix account (device-code status, the OAuth callback).
+    "chat/bridges",
+    "chat/connect",
 ];
 
 /// Longest text value in a change (JSON string), in bytes, except
@@ -180,6 +212,8 @@ const MAX_BODY_FIELD: usize = 8 * 1024;
 /// JSON keys whose values are bodies (see [`MAX_BODY_FIELD`]).
 const BODY_FIELDS: &[&str] = &[
     "body", "body_html", "bodyHtml", "html", "text", "signature_html", "signatureHtml", "description", "notes", "attendees",
+    // A chat message's HTML (its `body` is the plain text).
+    "formatted",
 ];
 
 /// Most rows visitors can make, all together, per table: (method, path
@@ -207,6 +241,9 @@ pub struct DemoState {
     limiter: Limiter,
     /// The demo login's data directory name (its database).
     user_hash: String,
+    /// The demo homeserver's name (`MATRIX_SERVER_NAME`): chat pictures come
+    /// from it only.
+    chat_server: Option<String>,
 }
 
 impl DemoState {
@@ -220,7 +257,8 @@ impl DemoState {
             .then(|| HeaderValue::from_str(&format!("frame-ancestors 'self' {}", list.join(" "))).ok())
             .flatten();
         let user_hash = config.user_hash(config.demo.user.as_deref().unwrap_or_default());
-        Some(Arc::new(Self { config: config.demo.clone(), frame_ancestors, limiter: Limiter::default(), user_hash }))
+        let chat_server = std::env::var("MATRIX_SERVER_NAME").ok().map(|s| s.trim().to_ascii_lowercase()).filter(|s| !s.is_empty());
+        Some(Arc::new(Self { config: config.demo.clone(), frame_ancestors, limiter: Limiter::default(), user_hash, chat_server }))
     }
 
     /// The CSP directive for the pages: `'self'` and DEMO_FRAME_ANCESTORS.
@@ -306,6 +344,66 @@ fn oversized_field(value: &serde_json::Value) -> Option<String> {
     walk(value, "")
 }
 
+/// Longest reaction key in the demo, in bytes: an emoji sequence or a short
+/// text, never a custom emoji (an `mxc://` picture).
+const MAX_REACTION_KEY: usize = 64;
+
+/// Checks on a chat change's body. `Some(response)`: refused. Reactions are
+/// emoji or short text only: a custom emoji is a picture (`mxc://`), which
+/// may live on another homeserver and would be an upload by other means.
+fn chat_change_refused(method: &Method, path: &[&str], body: Option<&serde_json::Value>) -> Option<Response> {
+    if *method == Method::POST && matches("chat/rooms/*/events/*/reactions", path) {
+        let key = body.and_then(|b| b.get("key")).and_then(|k| k.as_str()).unwrap_or_default();
+        if key.trim_start().to_ascii_lowercase().starts_with("mxc:") {
+            return Some(refused());
+        }
+        if key.len() > MAX_REACTION_KEY {
+            return Some(refuse(StatusCode::PAYLOAD_TOO_LARGE, DEMO_LIMIT, "Too long for the demo"));
+        }
+    }
+    None
+}
+
+/// Whether a read of a chat picture is refused: `GET chat/avatar?mxc=` only
+/// for pictures on the demo's own homeserver (`server`), so nothing makes
+/// the homeserver (or Rave) fetch from another one. Without a homeserver
+/// name every picture is refused.
+fn chat_avatar_refused(path: &[&str], query: Option<&str>, server: Option<&str>) -> bool {
+    if path != ["chat", "avatar"] {
+        return false;
+    }
+    let Some(server) = server else { return true };
+    let mxc = query
+        .into_iter()
+        .flat_map(|q| url::form_urlencoded::parse(q.as_bytes()))
+        .filter(|(k, _)| k == "mxc")
+        .map(|(_, v)| v.into_owned())
+        .collect::<Vec<_>>();
+    let [mxc] = &mxc[..] else { return true };
+    let host = mxc.strip_prefix("mxc://").and_then(|rest| rest.split_once('/')).map(|(host, _)| host.to_ascii_lowercase());
+    host.as_deref() != Some(server)
+}
+
+/// Chat settings that DEMO_MODE cannot run with: an external Matrix account
+/// (`MATRIX_EXTERNAL`) signs in to other homeservers, and
+/// `MATRIX_ALLOWED_PRIVATE_HOSTS` opens addresses for it. `env` looks up a
+/// variable. `Some(message)`: the server must not start.
+pub fn chat_env_problem(env: impl Fn(&str) -> Option<String>) -> Option<String> {
+    let set = |k: &str| env(k).map(|v| v.trim().to_ascii_lowercase()).filter(|v| !v.is_empty());
+    if set("MATRIX_EXTERNAL").is_some_and(|v| matches!(v.as_str(), "on" | "true" | "yes" | "1")) {
+        return Some("DEMO_MODE cannot run with MATRIX_EXTERNAL on (external Matrix accounts reach other servers)".into());
+    }
+    if set("MATRIX_ALLOWED_PRIVATE_HOSTS").is_some() {
+        return Some("DEMO_MODE cannot run with MATRIX_ALLOWED_PRIVATE_HOSTS".into());
+    }
+    if let Some(mode) = set("MATRIX_MODE")
+        && mode != "internal"
+    {
+        return Some(format!("DEMO_MODE runs chat only with MATRIX_MODE=internal, not `{mode}`"));
+    }
+    None
+}
+
 /// The row cap for a change that adds a row: (table, cap).
 fn row_cap(method: &Method, path: &[&str]) -> Option<(&'static str, i64)> {
     ROW_CAPS.iter().find(|(m, p, _, _)| m == method && matches(p, path)).map(|(_, _, t, c)| (*t, *c))
@@ -387,7 +485,7 @@ pub async fn guard(state: Arc<DemoState>, req: Request, next: Next) -> Response 
     if api {
         let path = &segments[1..];
         if read {
-            if read_refused(path) {
+            if read_refused(path) || chat_avatar_refused(path, req.uri().query(), state.chat_server.as_deref()) {
                 return refused();
             }
         } else {
@@ -411,11 +509,15 @@ pub async fn guard(state: Arc<DemoState>, req: Request, next: Next) -> Response 
 
             // Text fields of ordinary changes are short (bodies a little longer).
             let json: Option<serde_json::Value> = serde_json::from_slice(&bytes).ok();
-            if class == Class::Write
+            if matches!(class, Class::Write | Class::Chat)
                 && let Some(key) = json.as_ref().and_then(oversized_field)
             {
                 tracing::debug!(%key, "Demo: field too long");
                 return refuse(StatusCode::PAYLOAD_TOO_LARGE, DEMO_LIMIT, "Too long for the demo");
+            }
+
+            if let Some(resp) = chat_change_refused(&parts.method, path, json.as_ref()) {
+                return resp;
             }
 
             let draft = (class == Class::Draft && path.len() == 2).then(|| path[1].to_string());
@@ -568,6 +670,7 @@ impl Limiter {
             Class::Send => (cfg.sends_per_hour, Duration::from_secs(3600)),
             Class::Draft => (cfg.drafts_per_hour, Duration::from_secs(3600)),
             Class::Search => (cfg.searches_per_minute, Duration::from_secs(60)),
+            Class::Chat => (cfg.chat_sends_per_hour, Duration::from_secs(3600)),
         };
         let limit = limit as usize;
         let global = limit.saturating_mul(cfg.global_factor.max(1) as usize);
@@ -927,6 +1030,113 @@ mod tests {
         // Google Contacts would reach Google: the switch is refused, its summary too.
         assert_eq!(write_class(&Method::PUT, &seg("contacts/google/1")), None);
         assert_eq!(write_class(&Method::DELETE, &seg("contacts/google/1/summary")), None);
+    }
+
+    #[test]
+    fn chat_in_the_seeded_rooms_only() {
+        // Reading and writing in joined rooms.
+        assert_eq!(write_class(&Method::POST, &seg("chat/rooms/!r:chat.internal/messages")), Some(Class::Chat));
+        assert_eq!(write_class(&Method::PUT, &seg("chat/rooms/!r:chat.internal/events/$e")), Some(Class::Chat), "an edit");
+        assert_eq!(write_class(&Method::POST, &seg("chat/rooms/!r/events/$e/forward")), Some(Class::Chat));
+        assert_eq!(write_class(&Method::DELETE, &seg("chat/rooms/!r/events/$e")), Some(Class::Write));
+        for (m, p) in [
+            (Method::POST, "chat/rooms/!r/events/$e/reactions"),
+            (Method::DELETE, "chat/rooms/!r/events/$e/reactions"),
+            (Method::POST, "chat/rooms/!r/events/$e/follow"),
+            (Method::POST, "chat/rooms/!r/read"),
+            (Method::POST, "chat/rooms/!r/unread"),
+            (Method::PUT, "chat/rooms/!r/notify"),
+            (Method::POST, "chat/read-all"),
+            (Method::POST, "chat/viewing"),
+            (Method::PUT, "chat/saved"),
+            (Method::DELETE, "chat/saved"),
+            (Method::POST, "chat/connect/internal"),
+        ] {
+            assert_eq!(write_class(&m, &seg(p)), Some(Class::Write), "{m} {p}");
+        }
+        for p in ["chat/state", "chat/rooms", "chat/rooms/!r/timeline", "chat/rooms/!r/members", "chat/rooms/!r/media/$e", "chat/search", "chat/saved", "chat/crypto/state"] {
+            assert!(!read_refused(&seg(p)), "{p}");
+        }
+        // Uploads, new rooms and DMs, joining and leaving, turning chat off.
+        for (m, p) in [
+            (Method::POST, "chat/rooms/!r/attachments"),
+            (Method::POST, "chat/direct"),
+            (Method::POST, "chat/rooms/!r/join"),
+            (Method::POST, "chat/rooms/!r/leave"),
+            (Method::DELETE, "chat/connect"),
+            (Method::POST, "chat/crypto/recover"),
+            (Method::POST, "chat/crypto/verify"),
+            // An external Matrix account.
+            (Method::POST, "chat/connect/password"),
+            (Method::POST, "chat/connect/discover"),
+            (Method::POST, "chat/connect/oauth/start"),
+            (Method::POST, "chat/connect/device-code"),
+            (Method::DELETE, "chat/connect/device-code"),
+            (Method::DELETE, "chat/connect/external"),
+            // Bridges.
+            (Method::POST, "chat/bridges/whatsapp/login"),
+            (Method::POST, "chat/bridges/whatsapp/login/l1/input"),
+            (Method::DELETE, "chat/bridges/whatsapp/login/l1"),
+            (Method::DELETE, "chat/bridges/whatsapp/logins/u1"),
+            // Agents (MCP is off in the demo; its chat.send with it).
+            (Method::POST, "mcp"),
+        ] {
+            assert_eq!(write_class(&m, &seg(p)), None, "{m} {p}");
+        }
+        for p in ["chat/bridges", "chat/bridges/whatsapp/login", "chat/connect/device-code", "chat/connect/oauth/callback"] {
+            assert!(read_refused(&seg(p)), "{p}");
+        }
+    }
+
+    #[test]
+    fn chat_pictures_only_from_the_demo_homeserver() {
+        let server = Some("chat.internal");
+        let path = seg("chat/avatar");
+        assert!(!chat_avatar_refused(&path, Some("account=main&mxc=mxc%3A%2F%2Fchat.internal%2Fabc&size=48"), server));
+        assert!(!chat_avatar_refused(&path, Some("mxc=mxc://Chat.Internal/abc"), server));
+        assert!(chat_avatar_refused(&path, Some("mxc=mxc%3A%2F%2Fmatrix.example.org%2Fabc"), server));
+        assert!(chat_avatar_refused(&path, Some("mxc=mxc://chat.internal.example.org/abc"), server));
+        assert!(chat_avatar_refused(&path, Some("mxc=mxc://chat.internal/a&mxc=mxc://matrix.example.org/b"), server), "one picture");
+        assert!(chat_avatar_refused(&path, None, server));
+        assert!(chat_avatar_refused(&path, Some("mxc=mxc://chat.internal/abc"), None), "no homeserver: none");
+        assert!(!chat_avatar_refused(&seg("chat/rooms"), None, None), "other reads are not pictures");
+    }
+
+    #[test]
+    fn chat_reactions_are_short_and_never_pictures() {
+        let path = seg("chat/rooms/!r/events/$e/reactions");
+        let react = |key: &str| chat_change_refused(&Method::POST, &path, Some(&serde_json::json!({ "key": key }))).map(|r| r.status());
+        assert_eq!(react("👍"), None);
+        assert_eq!(react("on it"), None);
+        assert_eq!(react("mxc://chat.internal/emoji"), Some(StatusCode::FORBIDDEN));
+        assert_eq!(react(" MXC://matrix.example.org/x"), Some(StatusCode::FORBIDDEN));
+        assert_eq!(react(&"x".repeat(65)), Some(StatusCode::PAYLOAD_TOO_LARGE));
+        assert_eq!(chat_change_refused(&Method::POST, &seg("chat/rooms/!r/messages"), Some(&serde_json::json!({ "body": "mxc://x/y" }))).map(|r| r.status()), None);
+    }
+
+    #[test]
+    fn chat_settings_that_reach_outside_stop_the_start() {
+        let env = |pairs: &'static [(&'static str, &'static str)]| move |k: &str| pairs.iter().find(|(n, _)| *n == k).map(|(_, v)| v.to_string());
+        assert_eq!(chat_env_problem(env(&[])), None);
+        assert_eq!(chat_env_problem(env(&[("MATRIX_MODE", "internal"), ("MATRIX_EXTERNAL", "off")])), None);
+        assert!(chat_env_problem(env(&[("MATRIX_MODE", "internal"), ("MATRIX_EXTERNAL", "on")])).is_some());
+        assert!(chat_env_problem(env(&[("MATRIX_EXTERNAL", " True ")])).is_some());
+        assert!(chat_env_problem(env(&[("MATRIX_ALLOWED_PRIVATE_HOSTS", "10.0.0.0/8")])).is_some());
+        assert!(chat_env_problem(env(&[("MATRIX_MODE", "external")])).is_some());
+    }
+
+    #[test]
+    fn chat_messages_have_their_own_count() {
+        let mut c = cfg();
+        c.chat_sends_per_hour = 2;
+        let l = Limiter::default();
+        let t = Instant::now();
+        let a: IpAddr = "203.0.113.9".parse().unwrap();
+        assert!(l.check(&c, a, Class::Chat, None, t).is_ok());
+        assert!(l.check(&c, a, Class::Chat, None, t).is_ok());
+        assert!(l.check(&c, a, Class::Chat, None, t).is_err());
+        assert!(l.check(&c, a, Class::Send, None, t).is_ok(), "mail is counted apart");
+        assert!(l.check(&c, a, Class::Chat, None, t + Duration::from_secs(3601)).is_ok());
     }
 
     #[test]
