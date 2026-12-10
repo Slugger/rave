@@ -6,14 +6,22 @@
 import type { BridgeCookiesParams, BridgeLoginFlow } from "@/types/chat";
 
 /** Networks you link like a computer to your phone (the rest: sign in to an account). */
+/** The networks the stack has a bridge for (deploy/stack: CHAT_BRIDGES), in the order Settings lists them. */
+export const STACK_NETWORKS = ["whatsapp", "signal", "telegram", "gmessages", "slack", "facebook", "instagram", "linkedin", "bluesky", "twitter"];
+
 export const PHONE_NETWORKS = new Set(["whatsapp", "signal", "telegram", "gmessages"]);
 
 /** Networks that forbid third-party clients and have locked accounts for it (WhatsApp has its own text). */
 export const UNOFFICIAL_NETWORKS = new Set(["facebook", "instagram", "twitter", "linkedin"]);
 
-/** Methods not offered: Telegram's bot token (a bot, not you) and raw session import. */
+/**
+ * Methods not offered: Telegram's bot token (a bot, not you), raw session
+ * import, and its QR code, which fails for accounts on another data centre
+ * than the bridge's first ("migration to 4 needed", mautrix-telegram
+ * v0.2611.0); phone number and code works.
+ */
 const HIDDEN_FLOWS: Record<string, string[]> = {
-  telegram: ["bot", "manual"],
+  telegram: ["bot", "manual", "qr"],
 };
 
 /**

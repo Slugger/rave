@@ -22,6 +22,7 @@ import { networkName, roomTitle, type ChatLayoutPref, type ChatMediaRetention } 
 import { useTranslations } from "@/lib/i18n";
 import type { BridgeLogin, ChatBridge } from "@/types/chat";
 import { NetworkIcon } from "@/components/chat/NetworkIcon";
+import { STACK_NETWORKS } from "@/components/settings/bridgeNetworks";
 import { RoomAvatar } from "@/components/chat/RoomList";
 import { useSnoozedUntilLabel } from "@/components/chat/RoomNotifyMenu";
 import { useSetRoomNotify } from "@/hooks/useChatNotify";
@@ -125,8 +126,39 @@ function Networks() {
       )}
       {bridges.isError && <p className="p-4 text-sm text-destructive">{t("loadFailed")}</p>}
       {bridges.data?.bridges.map((b) => <BridgeCard key={b.id} bridge={b} onAdd={() => setAdding(b.id)} />)}
+      {bridges.data && <MoreNetworks have={bridges.data.bridges.map((b) => b.id)} />}
       {addingBridge && <BridgeLoginDialog bridge={addingBridge} onClose={() => setAdding(null)} />}
     </SettingsSection>
+  );
+}
+
+/**
+ * The networks Rave can bridge that this server has not set up, so users see
+ * they exist: each with what the server's admin does to add it.
+ */
+function MoreNetworks({ have }: { have: string[] }) {
+  const t = useTranslations("settings.chat");
+  const missing = STACK_NETWORKS.filter((n) => !have.includes(n));
+  if (missing.length === 0) return null;
+  return (
+    <details className="group p-4" data-testid="chat-more-networks">
+      <summary className="cursor-pointer text-sm font-medium">{t("moreNetworks", { count: missing.length })}</summary>
+      <p className="mt-2 text-xs text-muted-foreground">{t("moreNetworksDescription")}</p>
+      <ul className="mt-2 space-y-2">
+        {missing.map((n) => (
+          <li key={n} className="flex items-start gap-3" data-testid="chat-more-network" data-network={n}>
+            <NetworkIcon network={n} className="size-6 shrink-0" />
+            <div className="min-w-0 text-sm">
+              <div className="font-medium">{networkName(n)}</div>
+              <div className="text-xs text-muted-foreground">
+                {t("moreNetworksHow", { id: n })}
+                {n === "telegram" && <> {t("moreNetworksTelegram")}</>}
+              </div>
+            </div>
+          </li>
+        ))}
+      </ul>
+    </details>
   );
 }
 

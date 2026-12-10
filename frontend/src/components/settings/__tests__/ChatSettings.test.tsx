@@ -136,6 +136,18 @@ describe("ChatSettings networks", () => {
     expect(within(bridges[1]).getByText("No account connected")).toBeTruthy();
   });
 
+  it("lists the networks this server has not set up, with what the admin does (Telegram's app keys too)", async () => {
+    setup();
+    await screen.findAllByTestId("chat-bridge");
+    const more = screen.getByTestId("chat-more-networks");
+    const ids = within(more).getAllByTestId("chat-more-network").map((li) => li.getAttribute("data-network"));
+    expect(ids).not.toContain("whatsapp");
+    expect(ids).toContain("telegram");
+    const telegram = within(more).getAllByTestId("chat-more-network").find((li) => li.getAttribute("data-network") === "telegram")!;
+    expect(telegram.textContent).toContain("Add telegram to CHAT_BRIDGES");
+    expect(telegram.textContent).toContain("my.telegram.org/apps");
+  });
+
   it("removes an account after confirming", async () => {
     const { fetchMock } = setup();
     vi.spyOn(window, "confirm").mockReturnValueOnce(true);
