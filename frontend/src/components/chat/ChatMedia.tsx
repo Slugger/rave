@@ -2,12 +2,11 @@
 
 import { useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
-import { Dialog } from "radix-ui";
-import { Download, ExternalLink, File, Film, Image as ImageIcon, Music, X } from "lucide-react";
+import { Download, ExternalLink, File, Film, Image as ImageIcon, Music } from "lucide-react";
 import { chatDownloadName, chatMediaUrl, fitBox, isInlineImage } from "@/lib/chatMedia";
 import { networkName } from "@/lib/chat";
 import { CHAT_ROOMS_KEY } from "@/hooks/useChat";
-import { ZoomableImage } from "@/components/shared/ZoomableImage";
+import { ImageViewer } from "@/components/shared/ImageViewer";
 import { formatFileSize } from "@/lib/i18n/format";
 import { useTranslations } from "@/lib/i18n";
 import type { ChatLinkPreview, ChatMedia as Media, ChatMessage, ChatRoomsResponse } from "@/types/chat";
@@ -67,40 +66,6 @@ export function LinkPreviewCard({ room, eventId, preview }: { room: string; even
   );
 }
 
-/** A picture opened over the chat, with a download and a close button. */
-function Lightbox({ src, download, name, onClose }: { src: string; download: string; name: string; onClose: () => void }) {
-  const tc = useTranslations("common");
-  return (
-    <Dialog.Root open onOpenChange={(open) => !open && onClose()}>
-      <Dialog.Portal>
-        <Dialog.Overlay className="fixed inset-0 z-50 bg-black/80" />
-        <Dialog.Content
-          className="fixed inset-0 z-50 flex flex-col focus:outline-none"
-          data-testid="chat-lightbox"
-          aria-describedby={undefined}
-          onClick={(e) => {
-            if (e.target === e.currentTarget) onClose();
-          }}
-        >
-          <div className="flex items-center gap-2 px-4 py-3 text-white">
-            <Dialog.Title className="min-w-0 flex-1 truncate text-sm font-medium">{name}</Dialog.Title>
-            <a href={download} download={name} className="rounded-md p-1.5 hover:bg-white/15" title={tc("download")} aria-label={tc("download")}>
-              <Download className="size-5" />
-            </a>
-            <Dialog.Close asChild>
-              <button className="rounded-md p-1.5 hover:bg-white/15" title={tc("close")} aria-label={tc("close")}>
-                <X className="size-5" />
-              </button>
-            </Dialog.Close>
-          </div>
-          <div className="min-h-0 flex-1 p-4">
-            <ZoomableImage src={src} alt={name} onBackgroundClick={onClose} />
-          </div>
-        </Dialog.Content>
-      </Dialog.Portal>
-    </Dialog.Root>
-  );
-}
 
 /** A file to download: its kind, name and size. */
 function FileCard({ media, name, href }: { media: Media; name: string; href: string }) {
@@ -168,7 +133,7 @@ export function ChatMediaView({ room, m }: { room: string; m: ChatMessage }) {
             className={box ? "size-full object-cover" : "max-h-80 max-w-full"}
           />
         </button>
-        {open && <Lightbox src={url} download={download} name={name} onClose={() => setOpen(false)} />}
+        {open && <ImageViewer src={url} download={download} name={name} onClose={() => setOpen(false)} />}
       </>
     );
   }

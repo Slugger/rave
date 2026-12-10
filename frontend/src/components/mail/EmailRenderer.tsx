@@ -1,5 +1,6 @@
 "use client";
 
+import { ImageViewer } from "@/components/shared/ImageViewer";
 import { useEmailDim } from "@/lib/emailDim";
 import { useRef, useCallback, useEffect, useState, useMemo } from "react";
 import { useTranslations } from "@/lib/i18n";
@@ -87,6 +88,9 @@ export function pageBackground(css: string): string | null {
 }
 
 /** Marks a link whose text is one long word (a URL), which may break anywhere. */
+/** Pictures smaller than this (icons, tracking pixels) do not open large. */
+const MIN_OPEN_PICTURE = 48;
+
 export const LONG_LINK_ATTR = "data-rave-long-link";
 
 /** A link text with no space to wrap at that could be wider than a narrow pane. */
@@ -171,6 +175,8 @@ export function EmailRenderer({
   const zoomRef = useRef<MailZoomController | null>(null);
   // The mail's zoom, once its iframe loaded (null for plain text and before).
   const [zoom, setZoom] = useState<MailZoomView | null>(null);
+  // A picture in the mail's text opened large (click it).
+  const [picture, setPicture] = useState<{ src: string; name: string } | null>(null);
   const [coarsePointer] = useState(
     () => typeof window !== "undefined" && !!window.matchMedia?.("(pointer: coarse)")?.matches,
   );
@@ -202,6 +208,33 @@ export function EmailRenderer({
           if (!subscriptionsRef.current || !isWebcalHref(href)) return;
           ev.preventDefault();
           useSubscriptionDialog.getState().openNew(href!.trim());
+        });
+
+        // A click on a picture (not a link, not an icon or a tracking pixel)
+        // opens it large and zoomable. The first tap of a double tap does
+        // not: that zooms the mail (mailZoomFrame).
+        let pending: ReturnType<typeof setTimeout> | null = null;
+        body.addEventListener("click", (ev) => {
+          const img = ev.target as HTMLImageElement | null;
+          if (pending) {
+            clearTimeout(pending);
+            pending = null;
+          }
+          if (!img || img.tagName !== "IMG" || img.closest("a") || ev.detail > 1) return;
+          if (img.naturalWidth < MIN_OPEN_PICTURE || img.naturalHeight < MIN_OPEN_PICTURE) return;
+          const src = img.currentSrc || img.src;
+          if (!src) return;
+          const last = src.split(/[?#]/)[0].split("/").pop() ?? "";
+          let name = img.alt?.trim() || last;
+          try {
+            name = img.alt?.trim() || decodeURIComponent(last);
+          } catch {
+            // A broken %-escape: the name as it is.
+          }
+          pending = setTimeout(() => {
+            pending = null;
+            setPicture({ src, name });
+          }, 300);
         });
 
         // The iframe's height (at least the pane's, so the mail's background
@@ -706,6 +739,7 @@ export function EmailRenderer({
             onLoad={handleIframeLoad}
           />
         </div>
+        {picture && <ImageViewer src={picture.src} name={picture.name} onClose={() => setPicture(null)} />}
       </div>
     );
   }
