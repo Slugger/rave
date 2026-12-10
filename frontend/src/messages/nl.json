@@ -1411,6 +1411,11 @@
         "label": "Chatmeldingen",
         "description": "Meldingen voor nieuwe chatberichten, per netwerk",
         "keywords": "chat, meldingen, push, whatsapp, signal, matrix, dempen"
+      },
+      "chatSearch": {
+        "label": "Zoekindex voor chat",
+        "description": "Hoe ver je chatgeschiedenis is geïndexeerd om te zoeken",
+        "keywords": "chat, zoeken, index, geschiedenis, berichten, vinden, versleuteld, privacy"
       }
     },
     "mailbox": {
@@ -2003,7 +2008,11 @@
       "cookiesSecurity": "Met deze waarden word je aangemeld als jezelf. Ze gaan naar de {network}-brug op deze server, die ze bewaart om verbonden te blijven; wie deze server beheert, zou ze kunnen gebruiken.",
       "flowNoteSlackEmail": "Slack vraagt hier meestal om een captcha, die je in Rave niet kunt oplossen. Gebruik in plaats daarvan ‘Auth token & cookie’.",
       "flowNoteSlackApp": "Meldt aan als bot van een Slack-app die je zelf maakt, niet als jou: alleen kanalen waarvoor de bot is uitgenodigd komen door, en wat je schrijft wordt als de bot verstuurd. Gebruik voor je eigen account ‘Auth token & cookie’.",
-      "captchaNotSupported": "{network} vraagt om een captcha, die je in Rave niet kunt oplossen. Kies een andere manier om aan te melden, bijvoorbeeld met token en cookie."
+      "captchaNotSupported": "{network} vraagt om een captcha, die je in Rave niet kunt oplossen. Kies een andere manier om aan te melden, bijvoorbeeld met token en cookie.",
+      "searchIndex": "Zoekindex",
+      "searchIndexing": "Chatgeschiedenis wordt geïndexeerd… {percent}",
+      "searchDone": "De hele chatgeschiedenis is doorzoekbaar ({count, plural, one {# bericht} other {# berichten}})",
+      "searchPrivacy": "Rave houdt op deze server een zoekindex van je chats bij, ook van versleutelde chats, net als de index van je e-mail. Die wordt verwijderd wanneer je de verbinding verbreekt."
     },
     "chatMatrix": {
       "title": "Je Matrix-account",
@@ -3552,6 +3561,17 @@
     "filterPlaceholder": "Filteren op naam",
     "noRooms": "Nog geen chats",
     "noMatches": "Geen chats gevonden",
+    "searchPlaceholder": "Zoeken in chats en berichten",
+    "clearSearch": "Zoekopdracht wissen",
+    "searchChats": "Chats",
+    "searchMessages": "Berichten",
+    "searchCount": "{count, plural, one {# bericht} other {# berichten}}",
+    "searchNoResults": "Geen berichten gevonden",
+    "searchFailed": "Kon niet zoeken in de chats",
+    "searchMailOnly": "Deze zoekopdracht gebruikt filters die alleen voor e-mail gelden (zoals in: of has:), dus vindt hij geen chatberichten",
+    "searchLoadMore": "Meer laden",
+    "searchIndexing": "Oudere berichten worden nog geïndexeerd… {percent}",
+    "searchShowAll": "{count, plural, one {Tonen in chat} other {Alle # tonen in chat}}",
     "loadFailed": "Kon de chat niet laden",
     "unreadable": "Dit bericht kon niet worden ontsleuteld",
     "unsupported": "Dit soort bericht toont Rave nog niet",

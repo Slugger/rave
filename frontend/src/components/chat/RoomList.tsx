@@ -1,7 +1,9 @@
 "use client";
 
 import { useMemo, useState } from "react";
-import { Bookmark, Loader2, Search } from "lucide-react";
+import { Bookmark, Loader2, Search, X } from "lucide-react";
+import { useDebouncedValue } from "@/hooks/useDebouncedValue";
+import { chatSearchReady } from "@/lib/chatSearch";
 import { filterRooms, networkName, roomNetworks, roomTitle, type ChatFilter } from "@/lib/chat";
 import { formatListDate } from "@/lib/i18n/format";
 import { useTranslations } from "@/lib/i18n";
@@ -9,6 +11,7 @@ import { cn } from "@/lib/utils";
 import { UnreadBadge } from "@/components/mail/UnreadBadge";
 import type { ChatRoom } from "@/types/chat";
 import { ChatAvatar } from "./ChatAvatar";
+import { ChatSearchIndexing, ChatSearchResults } from "./ChatSearchResults";
 import { NetworkIcon } from "./NetworkIcon";
 import { useShownLabel } from "./useShownLabel";
 import { SavedList } from "./SavedList";
@@ -108,7 +111,9 @@ function RoomRow({ room, active, onOpen }: { room: ChatRoom; active: boolean; on
 /**
  * The chats: fixed filters (People, Groups, then one per network the chats
  * come from; one at a time, a second click shows all again), a name filter,
- * and the rooms, newest first.
+ * and the rooms, newest first. With `messageSearch` the field also searches
+ * the messages (two letters or more): the chats whose name matches, then the
+ * messages that do.
  */
 export function RoomList({
   rooms,
@@ -116,18 +121,30 @@ export function RoomList({
   error,
   activeId,
   onOpen,
+  messageSearch = false,
+  query: shownQuery,
+  onQueryChange,
 }: {
   rooms: ChatRoom[];
   loading: boolean;
   error: boolean;
   activeId: string | null;
   onOpen: (id: string) => void;
+  /** The field also searches messages (needs the chat search API). */
+  messageSearch?: boolean;
+  /** What is typed in the field, when kept outside (else here). */
+  query?: string;
+  onQueryChange?: (query: string) => void;
 }) {
   const t = useTranslations("chat");
   const [filter, setFilter] = useState<ChatFilter | null>(null);
   // The saved messages instead of the chats.
   const [saved, setSaved] = useState(false);
-  const [query, setQuery] = useState("");
+  const [ownQuery, setOwnQuery] = useState("");
+  const query = shownQuery ?? ownQuery;
+  const setQuery = onQueryChange ?? setOwnQuery;
+  const searchQuery = useDebouncedValue(query.trim(), 300);
+  const searching = messageSearch && !saved && chatSearchReady(searchQuery);
   const networks = useMemo(() => roomNetworks(rooms), [rooms]);
   const shown = useMemo(() => filterRooms(rooms, filter, query), [rooms, filter, query]);
   const toggle = (f: ChatFilter) => {
@@ -173,15 +190,51 @@ export function RoomList({
             type="search"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder={t("filterPlaceholder")}
-            aria-label={t("filterPlaceholder")}
-            className="w-full rounded-md border border-border bg-background py-1.5 pl-8 pr-3 text-sm focus:outline-none focus:ring-2 focus:ring-primary/50"
+            onKeyDown={(e) => {
+              if (e.key === "Escape" && query) {
+                e.preventDefault();
+                e.stopPropagation();
+                setQuery("");
+              }
+            }}
+            placeholder={messageSearch ? t("searchPlaceholder") : t("filterPlaceholder")}
+            aria-label={messageSearch ? t("searchPlaceholder") : t("filterPlaceholder")}
+            className={cn(
+              "w-full rounded-md border border-border bg-background py-1.5 pl-8 text-sm focus:outline-none focus:ring-2 focus:ring-primary/50",
+              messageSearch ? "pr-8 [&::-webkit-search-cancel-button]:hidden" : "pr-3",
+            )}
           />
+          {messageSearch && query && (
+            <button
+              type="button"
+              onClick={() => setQuery("")}
+              aria-label={t("clearSearch")}
+              title={t("clearSearch")}
+              className="absolute right-1.5 top-1/2 -translate-y-1/2 rounded p-1 text-muted-foreground hover:bg-accent hover:text-foreground"
+            >
+              <X className="size-3.5" />
+            </button>
+          )}
         </div>
+        {messageSearch && <ChatSearchIndexing />}
       </div>
       <div className="min-h-0 flex-1 overflow-y-auto">
         {saved ? (
           <SavedList />
+        ) : searching ? (
+          <>
+            {shown.length > 0 && (
+              <section aria-label={t("searchChats")}>
+                <div className="px-3 pb-1 pt-3 text-xs font-semibold uppercase tracking-wide text-muted-foreground">{t("searchChats")}</div>
+                <ul className="divide-y divide-border" data-testid="chat-room-list">
+                  {shown.map((r) => (
+                    <RoomRow key={r.id} room={r} active={r.id === activeId} onOpen={() => onOpen(r.id)} />
+                  ))}
+                </ul>
+              </section>
+            )}
+            <ChatSearchResults query={searchQuery} network={filter?.startsWith("net:") ? filter.slice(4) : undefined} />
+          </>
         ) : loading ? (
           <div className="flex justify-center p-6">
             <Loader2 className="size-5 animate-spin text-muted-foreground" />

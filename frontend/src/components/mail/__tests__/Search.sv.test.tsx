@@ -26,6 +26,8 @@ const { mockUiState, mockUseSearch } = vi.hoisted(() => ({
   mockUseSearch: vi.fn(),
 }));
 
+// The chat block over the results has its own tests (ChatSearch.test.tsx).
+vi.mock("@/components/chat/ChatSearchSection", () => ({ ChatSearchSection: () => null }));
 vi.mock("@/stores/useUiStore", () => ({
   useUiStore: (selector: (state: typeof mockUiState) => unknown) => selector(mockUiState),
 }));

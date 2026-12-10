@@ -1411,6 +1411,11 @@
         "label": "Chatnotifikationer",
         "description": "Notifikationer om nye chatbeskeder, pr. netværk",
         "keywords": "chat, notifikationer, push, whatsapp, signal, matrix, lydløs"
+      },
+      "chatSearch": {
+        "label": "Søgeindeks for chat",
+        "description": "Hvor langt din chathistorik er indekseret til søgning",
+        "keywords": "chat, søg, indeks, historik, beskeder, find, krypteret, privatliv"
       }
     },
     "mailbox": {
@@ -2003,7 +2008,11 @@
       "cookiesSecurity": "Disse værdier logger ind som dig. De sendes til {network}-broen på denne server, som gemmer dem for at holde forbindelsen; den, der driver serveren, kan bruge dem.",
       "flowNoteSlackEmail": "Slack beder som regel om en captcha her, og den kan ikke løses i Rave. Brug “Auth token & cookie” i stedet.",
       "flowNoteSlackApp": "Logger ind som en bot fra en Slack-app, du opretter, ikke som dig: kun kanaler, boten er inviteret til, kommer med, og det, du skriver, sendes som boten. Til din egen konto skal du bruge “Auth token & cookie”.",
-      "captchaNotSupported": "{network} beder om en captcha, og den kan ikke løses i Rave. Vælg en anden måde at logge ind på, fx med token og cookie."
+      "captchaNotSupported": "{network} beder om en captcha, og den kan ikke løses i Rave. Vælg en anden måde at logge ind på, fx med token og cookie.",
+      "searchIndex": "Søgeindeks",
+      "searchIndexing": "Indekserer chathistorikken… {percent}",
+      "searchDone": "Hele chathistorikken er søgbar ({count, plural, one {# besked} other {# beskeder}})",
+      "searchPrivacy": "Rave har et søgeindeks over dine chats på denne server, også over krypterede chats, ligesom indekset over din mail. Det slettes, når du afbryder forbindelsen."
     },
     "chatMatrix": {
       "title": "Din Matrix-konto",
@@ -3552,6 +3561,17 @@
     "filterPlaceholder": "Filtrér efter navn",
     "noRooms": "Ingen chats endnu",
     "noMatches": "Ingen chats passer",
+    "searchPlaceholder": "Søg i chats og beskeder",
+    "clearSearch": "Ryd søgning",
+    "searchChats": "Chats",
+    "searchMessages": "Beskeder",
+    "searchCount": "{count, plural, one {# besked} other {# beskeder}}",
+    "searchNoResults": "Ingen beskeder fundet",
+    "searchFailed": "Kunne ikke søge i chattene",
+    "searchMailOnly": "Søgningen bruger filtre, der kun gælder mail (som in: eller has:), så den finder ingen chatbeskeder",
+    "searchLoadMore": "Vis flere",
+    "searchIndexing": "Indekserer stadig ældre beskeder… {percent}",
+    "searchShowAll": "{count, plural, one {Vis i chat} other {Vis alle # i chat}}",
     "loadFailed": "Kunne ikke indlæse chatten",
     "unreadable": "Beskeden kunne ikke dekrypteres",
     "unsupported": "Denne type besked vises ikke i Rave endnu",

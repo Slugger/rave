@@ -1411,6 +1411,11 @@
         "label": "Chattaviseringar",
         "description": "Aviseringar om nya chattmeddelanden, per nätverk",
         "keywords": "chatt, aviseringar, notiser, push, whatsapp, signal, matrix, tysta"
+      },
+      "chatSearch": {
+        "label": "Sökindex för chatt",
+        "description": "Hur långt din chatthistorik är indexerad för sökning",
+        "keywords": "chatt, sök, index, historik, meddelanden, hitta, krypterad, integritet"
       }
     },
     "mailbox": {
@@ -2003,7 +2008,11 @@
       "cookiesSecurity": "De här värdena loggar in som du. De går till {network}-bryggan på den här servern, som sparar dem för att hålla anslutningen; den som driver servern skulle kunna använda dem.",
       "flowNoteSlackEmail": "Slack brukar be om en captcha här, och den går inte att lösa i Rave. Använd ”Auth token & cookie” i stället.",
       "flowNoteSlackApp": "Loggar in som en bot från en Slack-app du skapar, inte som du: bara kanaler boten är inbjuden till kommer med, och det du skriver skickas som boten. För ditt eget konto, använd ”Auth token & cookie”.",
-      "captchaNotSupported": "{network} ber om en captcha, och den går inte att lösa i Rave. Välj ett annat sätt att logga in, till exempel med token och cookie."
+      "captchaNotSupported": "{network} ber om en captcha, och den går inte att lösa i Rave. Välj ett annat sätt att logga in, till exempel med token och cookie.",
+      "searchIndex": "Sökindex",
+      "searchIndexing": "Indexerar chatthistoriken… {percent}",
+      "searchDone": "All chatthistorik går att söka i ({count, plural, one {# meddelande} other {# meddelanden}})",
+      "searchPrivacy": "Rave har ett sökindex över dina chattar på den här servern, även över krypterade chattar, precis som indexet över din e-post. Det tas bort när du kopplar från."
     },
     "chatMatrix": {
       "title": "Ditt Matrix-konto",
@@ -3552,6 +3561,17 @@
     "filterPlaceholder": "Filtrera på namn",
     "noRooms": "Inga chattar än",
     "noMatches": "Inga chattar matchar",
+    "searchPlaceholder": "Sök chattar och meddelanden",
+    "clearSearch": "Rensa sökningen",
+    "searchChats": "Chattar",
+    "searchMessages": "Meddelanden",
+    "searchCount": "{count, plural, one {# meddelande} other {# meddelanden}}",
+    "searchNoResults": "Inga meddelanden hittades",
+    "searchFailed": "Det gick inte att söka i chattarna",
+    "searchMailOnly": "Sökningen använder filter som bara gäller e-post (som in: eller has:), så den hittar inga chattmeddelanden",
+    "searchLoadMore": "Visa fler",
+    "searchIndexing": "Indexerar fortfarande äldre meddelanden… {percent}",
+    "searchShowAll": "{count, plural, one {Visa i chatten} other {Visa alla # i chatten}}",
     "loadFailed": "Kunde inte läsa in chatten",
     "unreadable": "Meddelandet kunde inte dekrypteras",
     "unsupported": "Den här sortens meddelande visas inte i Rave än",

@@ -1411,6 +1411,11 @@
         "label": "Chat-ilmoitukset",
         "description": "Ilmoitukset uusista chat-viesteistä verkoittain",
         "keywords": "chat, ilmoitukset, push, whatsapp, signal, matrix, mykistys"
+      },
+      "chatSearch": {
+        "label": "Chatin hakuhakemisto",
+        "description": "Kuinka pitkälle chat-historiasi on indeksoitu hakua varten",
+        "keywords": "chat, haku, hakemisto, indeksi, historia, viestit, etsi, salattu, yksityisyys"
       }
     },
     "mailbox": {
@@ -2003,7 +2008,11 @@
       "cookiesSecurity": "Nämä arvot kirjautuvat sinuna. Ne menevät tämän palvelimen {network}-sillalle, joka säilyttää ne pysyäkseen yhteydessä; palvelimen ylläpitäjä voisi käyttää niitä.",
       "flowNoteSlackEmail": "Slack pyytää tässä yleensä captchaa, jota ei voi ratkaista Ravessa. Käytä sen sijaan vaihtoehtoa ”Auth token & cookie”.",
       "flowNoteSlackApp": "Kirjautuu luomasi Slack-sovelluksen bottina, ei sinuna: mukaan tulevat vain kanavat, joille botti on kutsuttu, ja kirjoittamasi viestit lähtevät botin nimissä. Käytä omalle tilillesi vaihtoehtoa ”Auth token & cookie”.",
-      "captchaNotSupported": "{network} pyytää captchaa, jota ei voi ratkaista Ravessa. Valitse toinen kirjautumistapa, esimerkiksi token ja eväste."
+      "captchaNotSupported": "{network} pyytää captchaa, jota ei voi ratkaista Ravessa. Valitse toinen kirjautumistapa, esimerkiksi token ja eväste.",
+      "searchIndex": "Hakuhakemisto",
+      "searchIndexing": "Chat-historiaa indeksoidaan… {percent}",
+      "searchDone": "Koko chat-historia on haettavissa ({count, plural, one {# viesti} other {# viestiä}})",
+      "searchPrivacy": "Rave säilyttää keskusteluistasi hakuhakemistoa tällä palvelimella, myös salatuista keskusteluista, kuten sähköpostisi hakemistoa. Se poistetaan, kun katkaiset yhteyden."
     },
     "chatMatrix": {
       "title": "Matrix-tilisi",
@@ -3552,6 +3561,17 @@
     "filterPlaceholder": "Suodata nimellä",
     "noRooms": "Ei vielä keskusteluja",
     "noMatches": "Ei osumia",
+    "searchPlaceholder": "Hae keskusteluista ja viesteistä",
+    "clearSearch": "Tyhjennä haku",
+    "searchChats": "Keskustelut",
+    "searchMessages": "Viestit",
+    "searchCount": "{count, plural, one {# viesti} other {# viestiä}}",
+    "searchNoResults": "Viestejä ei löytynyt",
+    "searchFailed": "Keskusteluista hakeminen epäonnistui",
+    "searchMailOnly": "Haku käyttää vain sähköpostia koskevia suodattimia (kuten in: tai has:), joten se ei löydä chat-viestejä",
+    "searchLoadMore": "Näytä lisää",
+    "searchIndexing": "Vanhempia viestejä indeksoidaan vielä… {percent}",
+    "searchShowAll": "{count, plural, one {Näytä chatissa} other {Näytä kaikki # chatissa}}",
     "loadFailed": "Keskustelua ei voitu ladata",
     "unreadable": "Viestin salausta ei voitu purkaa",
     "unsupported": "Tämän tyyppisiä viestejä ei vielä näytetä Ravessa",

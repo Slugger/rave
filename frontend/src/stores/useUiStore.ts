@@ -135,6 +135,8 @@ export interface UiState {
   chatRoomId: string | null;
   /** A message of the open room to show (a link to it, a saved message), until the room has shown it. */
   chatFocusEventId: string | null;
+  /** Chat view: what is typed in the chat list's search field (also filled by "Show all in chat" in mail search). */
+  chatSearchQuery: string;
   /** The "Make task" dialog for this message (null: closed). */
   makeTaskFor: MakeTaskTarget | null;
   /** Active tab of the settings view (mirrored in the URL); "" is the list of
@@ -203,6 +205,7 @@ export interface UiState {
   setTaskSelection: (listId: number | null, taskId: string | null) => void;
   setChatRoom: (roomId: string | null) => void;
   setChatFocus: (eventId: string | null) => void;
+  setChatSearchQuery: (query: string) => void;
   setMakeTaskFor: (target: MakeTaskTarget | null) => void;
   toggleBulkSelect: (uid: MessageSelectionKey) => void;
   selectAllMessages: (uids: MessageSelectionKey[]) => void;
@@ -363,6 +366,8 @@ export const useUiStore: UseBoundStore<StoreApi<UiState>> = create<UiState>((set
   setChatRoom: (roomId) => set({ chatRoomId: roomId }),
   chatFocusEventId: null,
   setChatFocus: (eventId) => set({ chatFocusEventId: eventId }),
+  chatSearchQuery: "",
+  setChatSearchQuery: (query) => set({ chatSearchQuery: query }),
   setMakeTaskFor: (target) => set({ makeTaskFor: target }),
   toggleBulkSelect: (uid) =>
     set((state) => {

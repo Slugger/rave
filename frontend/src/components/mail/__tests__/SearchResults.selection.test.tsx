@@ -8,6 +8,8 @@ import { refreshLayout } from "@/lib/layout";
 // header (the phone's top bar), and the actions run per source folder. That
 // the results reload afterwards: hooks/__tests__/searchRefresh.test.tsx.
 
+// The chat block over the results has its own tests (ChatSearch.test.tsx).
+vi.mock("@/components/chat/ChatSearchSection", () => ({ ChatSearchSection: () => null }));
 vi.mock("framer-motion", async () => {
   const React = await import("react");
   return {

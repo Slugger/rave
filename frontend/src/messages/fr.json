@@ -1411,6 +1411,11 @@
         "label": "Notifications de chat",
         "description": "Notifications des nouveaux messages de chat, par réseau",
         "keywords": "chat, notifications, push, whatsapp, signal, matrix, sourdine"
+      },
+      "chatSearch": {
+        "label": "Index de recherche des conversations",
+        "description": "Où en est l'indexation de votre historique de conversations",
+        "keywords": "discussion, chat, recherche, index, historique, messages, trouver, chiffré, confidentialité"
       }
     },
     "mailbox": {
@@ -2003,7 +2008,11 @@
       "cookiesSecurity": "Ces valeurs vous connectent en votre nom. Elles vont au pont {network} de ce serveur, qui les garde pour rester connecté ; la personne qui gère ce serveur pourrait les utiliser.",
       "flowNoteSlackEmail": "Slack demande généralement un captcha à cette étape, impossible à résoudre dans Rave. Utilisez plutôt « Auth token & cookie ».",
       "flowNoteSlackApp": "Se connecte comme bot d'une application Slack que vous créez, pas en votre nom : seuls les canaux où le bot est invité arrivent, et ce que vous écrivez est envoyé par le bot. Pour votre propre compte, utilisez « Auth token & cookie ».",
-      "captchaNotSupported": "{network} demande un captcha, impossible à résoudre dans Rave. Choisissez une autre méthode de connexion, par exemple avec un jeton et un cookie."
+      "captchaNotSupported": "{network} demande un captcha, impossible à résoudre dans Rave. Choisissez une autre méthode de connexion, par exemple avec un jeton et un cookie.",
+      "searchIndex": "Index de recherche",
+      "searchIndexing": "Indexation de l'historique des conversations… {percent}",
+      "searchDone": "Tout l'historique des conversations est consultable ({count, plural, one {# message} other {# messages}})",
+      "searchPrivacy": "Rave conserve sur ce serveur un index de recherche de vos conversations, y compris des conversations chiffrées, comme l'index de vos e-mails. Il est supprimé lorsque vous vous déconnectez."
     },
     "chatMatrix": {
       "title": "Votre compte Matrix",
@@ -3552,6 +3561,17 @@
     "filterPlaceholder": "Filtrer par nom",
     "noRooms": "Aucune conversation pour l'instant",
     "noMatches": "Aucune conversation ne correspond",
+    "searchPlaceholder": "Rechercher dans les conversations et les messages",
+    "clearSearch": "Effacer la recherche",
+    "searchChats": "Conversations",
+    "searchMessages": "Messages",
+    "searchCount": "{count, plural, one {# message} other {# messages}}",
+    "searchNoResults": "Aucun message trouvé",
+    "searchFailed": "Impossible de rechercher dans les conversations",
+    "searchMailOnly": "Cette recherche utilise des filtres propres aux e-mails (comme in: ou has:) : elle ne trouve aucun message de conversation",
+    "searchLoadMore": "Afficher plus",
+    "searchIndexing": "Indexation des anciens messages en cours… {percent}",
+    "searchShowAll": "{count, plural, one {Afficher dans les conversations} other {Afficher les # dans les conversations}}",
     "loadFailed": "Impossible de charger la conversation",
     "unreadable": "Ce message n'a pas pu être déchiffré",
     "unsupported": "Ce type de message n'est pas encore affiché dans Rave",
