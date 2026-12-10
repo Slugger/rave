@@ -226,6 +226,19 @@ describe("Settings → Chat → Your Matrix account", () => {
     expect(window.location.search).toBe("");
     expect(window.location.hash).toBe("#/settings/chat");
   });
+
+  it("keeps an account connected before the server turned own accounts off, so it can be disconnected", async () => {
+    stubChatServer({
+      "GET /chat/state": () =>
+        json(200, { ...CONNECTED, mode: "external", connected: false, user_id: null, external_available: false }),
+      "GET /settings/display": () => json(200, { chat_layout: "auto" }),
+      "GET /chat/crypto/state?account=external": () => json(200, UNVERIFIED),
+      "GET /chat/crypto/verify?account=external": () => json(200, { phase: "none" }),
+    });
+    renderSettings();
+    expect(await screen.findByRole("button", { name: "Disconnect" })).toBeTruthy();
+    expect(screen.queryByTestId("matrix-connect")).toBeNull();
+  });
 });
 
 describe("Invites", () => {

@@ -1980,3 +1980,27 @@ async fn chat_sends_are_rate_limited_per_token() {
     let (err, text) = tool(&e, "chat_list_rooms", json!({})).await;
     assert!(err && text.contains("not set up"), "reading is not limited by it: {text}");
 }
+
+#[cfg(feature = "matrix")]
+#[tokio::test]
+async fn chat_scopes_are_refused_where_chat_is_not_set_up() {
+    let store = test_store();
+    let (browser_id, account_id, session_token) = setup_test_account(&store, LOGIN);
+    let data = TempDir::new().unwrap();
+    provision_user_db(data.path().to_str().unwrap(), &crate::auth::user_data::hash_email(LOGIN));
+    let config = (*test_config_with_imap("/tmp", data.path().to_str().unwrap())).clone();
+    let app = create_router(AppServices {
+        config: Arc::new(config),
+        store,
+        db_pool_manager: test_db_pool_manager(data.path().to_str().unwrap()),
+        ..test_services("/tmp")
+    });
+    let headers = auth_headers(&browser_id, &account_id, &session_token);
+    // No Matrix manager here: chat is not offered.
+    for scopes in [json!(["chat.read"]), json!(["mail.read", "chat.send"])] {
+        let (status, v) = create_token(&app, &headers, json!({ "name": "Agent", "scopes": scopes })).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{v}");
+    }
+    let (status, v) = create_token(&app, &headers, json!({ "name": "Agent", "scopes": ["mail.read"] })).await;
+    assert_eq!(status, StatusCode::CREATED, "{v}");
+}

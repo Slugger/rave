@@ -81,7 +81,15 @@ pub async fn create_token(
             if req.scope.is_some() {
                 return Err(AppError::BadRequest("Give either scope or scopes".into()));
             }
-            app_tokens::mcp_scope_list(&scopes).map_err(AppError::BadRequest)?
+            let list = app_tokens::mcp_scope_list(&scopes).map_err(AppError::BadRequest)?;
+            // Chat scopes only where the user is offered chat.
+            #[cfg(feature = "matrix")]
+            if list.split(' ').any(|s| s.starts_with("chat."))
+                && !crate::routes::chat::chat_available(&session.user_hash).await
+            {
+                return Err(AppError::BadRequest("Chat is not set up on this server".into()));
+            }
+            list
         }
         None => {
             let scope = req.scope.unwrap_or_else(|| app_tokens::SCOPE_UNREAD.to_string());

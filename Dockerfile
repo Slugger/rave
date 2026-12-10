@@ -35,8 +35,9 @@ FROM rust:1-bookworm AS backend-build
 
 WORKDIR /app/backend
 
-# Optional Cargo features, e.g. --build-arg CARGO_FEATURES=matrix.
-ARG CARGO_FEATURES=""
+# Cargo features: chat (matrix) is in the published image and the release
+# tarballs. --build-arg CARGO_FEATURES= builds without it.
+ARG CARGO_FEATURES="matrix"
 
 # Copy manifests first for dependency caching
 COPY backend/Cargo.toml backend/Cargo.lock ./

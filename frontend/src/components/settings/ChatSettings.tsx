@@ -395,7 +395,7 @@ export function ChatSettings() {
         </SettingsSection>
       )}
       {state.connected && state.bridges_available && <Networks />}
-      {state.external_available !== false && <MatrixAccountSection account={state.external ?? null} />}
+      {(state.external_available !== false || state.external) && <MatrixAccountSection account={state.external ?? null} />}
       {chatIsOn(state) && <LayoutSetting />}
       {chatIsOn(state) && <NotifySetting bridgesAvailable={state.connected && state.bridges_available} />}
       {chatIsOn(state) && <ChatSearchIndexSetting />}

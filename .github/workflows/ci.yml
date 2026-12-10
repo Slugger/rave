@@ -50,6 +50,35 @@ jobs:
           git diff --exit-code -- ../frontend/src/types/generated || \
             (echo "::error::frontend/src/types/generated is stale - run 'cargo test --features ts-export' in backend/ and commit the result" && exit 1)
 
+  # The chat code (cargo feature `matrix`, built into the published image)
+  # in a job of its own: the Matrix SDK roughly doubles the compile time.
+  backend-matrix:
+    name: Backend (Rust, chat)
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    defaults:
+      run:
+        working-directory: backend/
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install Rust stable toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+
+      - name: Cache Cargo dependencies
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: backend/
+          key: matrix
+
+      - name: Lint (clippy, chat)
+        run: cargo clippy --features matrix -- -D warnings
+
+      - name: Test (chat)
+        run: cargo test --features matrix
+
   deploy-scripts:
     name: Deploy scripts (LXC, stack)
     runs-on: ubuntu-latest
@@ -112,7 +141,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     # The release tarballs are packaged by the per-architecture `docker` jobs.
-    needs: [backend, frontend, docker]
+    needs: [backend, backend-matrix, frontend, docker]
     # Only for version tags; pushes to main publish the Docker image (latest, sha-…).
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
     permissions:
@@ -177,8 +206,10 @@ jobs:
     # `docker-manifest` job joins them under the tags.
     name: Docker Build (${{ matrix.platform }})
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 45
-    needs: [backend, frontend]
+    # A cold build (new dependencies) took 22 min on amd64 without chat; the
+    # Matrix SDK adds about as much again, more on the slower arm64 runner.
+    timeout-minutes: 90
+    needs: [backend, backend-matrix, frontend]
     strategy:
       fail-fast: false
       matrix:
@@ -217,6 +248,8 @@ jobs:
         with:
           images: ghcr.io/${{ github.repository }}
 
+      # The image's binary has chat (Dockerfile: CARGO_FEATURES=matrix by
+      # default), and so have the release tarballs taken from this build.
       - name: Build (and push by digest)
         id: build
         uses: docker/build-push-action@v6

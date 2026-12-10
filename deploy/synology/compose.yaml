@@ -75,6 +75,9 @@ services:
       # Passkeys behind HTTPS (optional): your host name and its https URL.
       WEBAUTHN_RP_ID: ""
       WEBAUTHN_RP_ORIGIN: ""
+      # Chat (beta): users may connect their own Matrix account (Settings →
+      # Chat). "off": no one can.
+      MATRIX_EXTERNAL: "on"
     networks:
       - rave-internal
       - rave-edge

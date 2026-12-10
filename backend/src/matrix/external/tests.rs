@@ -299,3 +299,13 @@ fn the_guard_refuses_private_and_plain_http() {
     assert!(all.check(&u("http://169.254.169.254/")).is_err());
     assert!(Net::allowing("not a host!").is_err());
 }
+
+#[test]
+fn external_accounts_are_off_unless_turned_on() {
+    for v in [None, Some(""), Some("off"), Some("false"), Some("0"), Some("no"), Some("maybe")] {
+        assert!(!external_enabled(v), "{v:?}");
+    }
+    for v in ["on", "true", "yes", "1", "ON", "True"] {
+        assert!(external_enabled(Some(v)), "{v}");
+    }
+}

@@ -77,7 +77,8 @@ stickers = []
 # crate. Off by default: zero footprint in the release binary. Enabled only
 # when regenerating frontend/src/types/generated/ (`cargo test --features ts-export`).
 ts-export = ["dep:ts-rs"]
-# Matrix chat in Rave (spike, branch `matrix`): off by default.
+# Matrix chat (beta). Off in a plain cargo build; the Dockerfile, and so the
+# published image and release tarballs, build with it.
 matrix = ["dep:matrix-sdk", "dep:matrix-sdk-ui", "dep:mime"]
 
 [dev-dependencies]
