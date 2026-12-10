@@ -337,6 +337,7 @@ impl Indexer {
             Parsed::Message(m) => {
                 let (room_name, network) = names.room(&self.meta, room).await;
                 let sender_name = if m.is_edit { String::new() } else { names.sender(&self.meta, room, &m.sender).await };
+                self.meta.learn_own(&m.sender).await;
                 let doc = ChatDoc {
                     account: self.acct().to_string(),
                     room: room_id,

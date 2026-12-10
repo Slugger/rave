@@ -337,6 +337,9 @@ pub struct RoomMeta {
     /// id): messages they send from the phone come from these, and their
     /// name and picture stand for the user in that bridge's rooms.
     own_ghosts: Mutex<HashMap<String, String>>,
+    /// More ghosts that are the user (see [`Self::learn_own`]): ghost →
+    /// bridge id. Kept when the own ghosts are looked up again.
+    own_aliases: Mutex<HashMap<String, String>>,
     /// The user's network logins by their ghost: ghost → login key
     /// (`whatsapp:46700000000`, see [`super::mute`]).
     own_logins: Mutex<HashMap<String, String>>,
@@ -369,6 +372,7 @@ impl RoomMeta {
             bots,
             bridged: Mutex::new(HashMap::new()),
             own_ghosts: Mutex::new(HashMap::new()),
+            own_aliases: Mutex::new(HashMap::new()),
             own_logins: Mutex::new(HashMap::new()),
             profiles: Mutex::new(HashMap::new()),
             names,
@@ -538,7 +542,44 @@ impl RoomMeta {
 
     /// Whether a sender is the user: their Matrix ID or one of their ghosts.
     pub fn is_own(&self, sender: &str) -> bool {
-        self.client.user_id().is_some_and(|u| u.as_str() == sender) || self.own_ghosts.lock().unwrap().contains_key(sender)
+        self.client.user_id().is_some_and(|u| u.as_str() == sender)
+            || self.own_ghosts.lock().unwrap().contains_key(sender)
+            || self.own_aliases.lock().unwrap().contains_key(sender)
+    }
+
+    /// WhatsApp names a user both by phone number and by a LID (`lid-…`),
+    /// and whoami gives only the number: the user's messages the bridge
+    /// sends without double puppeting (history fetched at login) come from
+    /// the LID ghost. A LID ghost of the same bridge with the user's own
+    /// ghost's name and picture (the picture's `mxc://` is per WhatsApp
+    /// photo) is the user too. Profiles are cached, so this is cheap to
+    /// call for every sender.
+    pub async fn learn_own(&self, sender: &str) {
+        let Some((local, server)) = sender.strip_prefix('@').and_then(|s| s.split_once(':')) else { return };
+        let Some((prefix, rest)) = local.split_once('_') else { return };
+        if !rest.starts_with("lid-") || self.is_own(sender) {
+            return;
+        }
+        let mine: Vec<(String, String)> = self
+            .own_ghosts
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|(g, _)| g.starts_with(&format!("@{prefix}_")) && g.ends_with(&format!(":{server}")))
+            .map(|(g, b)| (g.clone(), b.clone()))
+            .collect();
+        if mine.is_empty() {
+            return;
+        }
+        let Ok(id) = UserId::parse(sender) else { return };
+        let Some(theirs) = self.profile(&id).await.filter(|p| p.name.is_some() && p.avatar.is_some()) else { return };
+        for (ghost, bridge) in mine {
+            let Ok(gid) = UserId::parse(ghost.as_str()) else { continue };
+            if self.profile(&gid).await.is_some_and(|p| p.name == theirs.name && p.avatar == theirs.avatar) {
+                self.own_aliases.lock().unwrap().insert(sender.to_string(), bridge);
+                return;
+            }
+        }
     }
 
     /// The user's own ghost on a bridged room's network, whose name and
@@ -794,6 +835,7 @@ impl RoomMeta {
             None => self.sender_name(room, &sender).await,
         };
         v["sender_name"] = json!(name);
+        self.learn_own(&sender).await;
         v["own"] = json!(self.is_own(&sender));
         v["type"] = etype;
         v["sender"] = json!(sender);

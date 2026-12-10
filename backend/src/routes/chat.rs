@@ -694,6 +694,7 @@ pub async fn timeline(
         let shown = if bridged { special::bridged_notice(shown) } else { shown };
         let kind = utd_kind.unwrap_or_else(|| shown.kind.to_string());
         let sender = ev.sender().as_str();
+        c.meta.learn_own(sender).await;
         let sender_name = match (names.get(sender), ev.sender_profile()) {
             (Some(n), _) => n.clone(),
             // The user: their name on the room's network (RoomMeta::sender_name).
