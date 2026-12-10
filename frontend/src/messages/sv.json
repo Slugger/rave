@@ -1791,9 +1791,14 @@
         "contactsWrite": "Ändra kontakter",
         "contactsWriteHint": "Skapa, ändra och ta bort kontakter, även i dina synkade adressböcker (inte skrivskyddade)",
         "settingsRead": "Läsa inställningar",
-        "settingsReadHint": "Se ditt frånvarosvar, dina filter och taggar; ändrar dem aldrig"
+        "settingsReadHint": "Se ditt frånvarosvar, dina filter och taggar; ändrar dem aldrig",
+        "chatRead": "Läsa chattar",
+        "chatReadHint": "Lista dina chattar, läsa och söka i deras meddelanden (WhatsApp, Signal, Slack och de andra chattarna i Rave)",
+        "chatSend": "Skicka chattmeddelanden",
+        "chatSendHint": "Skicka meddelanden som du på WhatsApp, Slack och dina andra chattar, direkt och utan ångra"
       },
       "sendWarning": "En agent som får skicka kan skicka post i ditt namn utan att du läst den först, och post den läser kan försöka lura den. Kryssa bara i detta för en agent du litar på; att själv granska utkasten är säkrare.",
+      "chatSendWarning": "En agent som får skicka chattmeddelanden skriver som du till familj, vänner och kollegor på WhatsApp, Slack och de andra näten. Meddelandena går iväg direkt och kan inte hämtas tillbaka. Kryssa bara i detta för en agent du litar på.",
       "noScope": "Kryssa i minst en behörighet.",
       "createdFor": "Token för {name}:",
       "tokenLabel": "Token",

@@ -31,6 +31,13 @@ version may change configuration or behaviour. Details of each change are in
   has come. Edited messages are found by their new text, deleted ones no longer. Rave keeps this
   index on the server, like the mail index, so it holds the text of encrypted chats too; it is
   deleted when you disconnect the account.
+- **AI agents (MCP) and chat (experimental, `matrix` builds)**: two new scopes, *Read chats*
+  (`chat.read`: list chats, read a chat or one thread, search all chats) and *Send chat messages*
+  (`chat.send`: send a message as you, find or start a one-to-one chat). Both are off for new
+  tokens and are offered only on servers with chat. A chat message goes at once (no delay or
+  undo), so sending needs the chat's exact id, is capped at 4000 characters and 10 messages a
+  minute and 100 a day per token, is refused in chats of your own external Matrix account, and is
+  logged without its text. See [docs/mcp.md](docs/mcp.md#chat).
 - **Chat (experimental, `matrix` builds): connect your own Matrix account** on another homeserver
   next to the internal one, in Settings → Chat → Your Matrix account: with the server's own
   sign-in page (OAuth, back to `/api/chat/connect/oauth/callback`), a code shown in Rave and

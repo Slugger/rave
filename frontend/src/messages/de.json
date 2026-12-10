@@ -1791,9 +1791,14 @@
         "contactsWrite": "Kontakte ändern",
         "contactsWriteHint": "Kontakte erstellen, ändern und löschen, auch in synchronisierten Adressbüchern (nicht in schreibgeschützten)",
         "settingsRead": "Einstellungen lesen",
-        "settingsReadHint": "Abwesenheitsnotiz, Filter und Tags ansehen; ändert sie nie"
+        "settingsReadHint": "Abwesenheitsnotiz, Filter und Tags ansehen; ändert sie nie",
+        "chatRead": "Chats lesen",
+        "chatReadHint": "Deine Chats auflisten, ihre Nachrichten lesen und durchsuchen (WhatsApp, Signal, Slack und die anderen Chats in Rave)",
+        "chatSend": "Chatnachrichten senden",
+        "chatSendHint": "Nachrichten in deinem Namen auf WhatsApp, Slack und in deinen anderen Chats senden, sofort und ohne Rückgängig"
       },
       "sendWarning": "Ein Agent, der senden darf, kann in deinem Namen E-Mails senden, ohne dass du sie vorher liest, und E-Mails, die er liest, können versuchen, ihn zu täuschen. Kreuze das nur für einen Agenten an, dem du vertraust; die Entwürfe selbst zu prüfen ist sicherer.",
+      "chatSendWarning": "Ein Agent, der Chatnachrichten senden darf, schreibt in deinem Namen an Familie, Freunde und Kollegen auf WhatsApp, Slack und den anderen Netzwerken. Nachrichten gehen sofort raus und lassen sich nicht zurückholen. Kreuze das nur für einen Agenten an, dem du vertraust.",
       "noScope": "Kreuze mindestens eine Berechtigung an.",
       "createdFor": "Token für {name}:",
       "tokenLabel": "Token",

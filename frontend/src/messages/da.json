@@ -1791,9 +1791,14 @@
         "contactsWrite": "Ændre kontakter",
         "contactsWriteHint": "Oprette, ændre og slette kontakter, også i dine synkroniserede adressebøger (ikke skrivebeskyttede)",
         "settingsRead": "Læse indstillinger",
-        "settingsReadHint": "Se dit fraværssvar, dine filtre og etiketter; ændrer dem aldrig"
+        "settingsReadHint": "Se dit fraværssvar, dine filtre og etiketter; ændrer dem aldrig",
+        "chatRead": "Læse chats",
+        "chatReadHint": "Vise dine chats, læse og søge i deres beskeder (WhatsApp, Signal, Slack og de andre chats i Rave)",
+        "chatSend": "Sende chatbeskeder",
+        "chatSendHint": "Sende beskeder som dig på WhatsApp, Slack og dine andre chats, straks og uden fortryd"
       },
       "sendWarning": "En agent, der må sende, kan sende post i dit navn, uden at du har læst den først, og post, den læser, kan forsøge at narre den. Sæt kun flueben for en agent, du stoler på; det er mere sikkert selv at gennemse kladderne.",
+      "chatSendWarning": "En agent, der må sende chatbeskeder, skriver som dig til familie, venner og kolleger på WhatsApp, Slack og de andre netværk. Beskederne sendes straks og kan ikke kaldes tilbage. Sæt kun kryds for en agent, du stoler på.",
       "noScope": "Sæt flueben ved mindst én tilladelse.",
       "createdFor": "Token til {name}:",
       "tokenLabel": "Token",

@@ -1791,9 +1791,14 @@
         "contactsWrite": "Modifier les contacts",
         "contactsWriteHint": "Créer, modifier et supprimer des contacts, aussi dans vos carnets d’adresses synchronisés (pas ceux en lecture seule)",
         "settingsRead": "Lire les réglages",
-        "settingsReadHint": "Voir votre réponse d’absence, vos filtres et vos étiquettes ; ne les modifie jamais"
+        "settingsReadHint": "Voir votre réponse d’absence, vos filtres et vos étiquettes ; ne les modifie jamais",
+        "chatRead": "Lire les conversations",
+        "chatReadHint": "Lister vos conversations, lire et rechercher leurs messages (WhatsApp, Signal, Slack et les autres conversations de Rave)",
+        "chatSend": "Envoyer des messages de chat",
+        "chatSendHint": "Envoyer des messages en votre nom sur WhatsApp, Slack et vos autres conversations, immédiatement et sans annulation"
       },
       "sendWarning": "Un agent autorisé à envoyer peut envoyer des e-mails en votre nom sans que vous les lisiez d’abord, et les e-mails qu’il lit peuvent tenter de le tromper. Ne cochez ceci que pour un agent de confiance ; relire vous-même ses brouillons est plus sûr.",
+      "chatSendWarning": "Un agent autorisé à envoyer des messages de chat écrit en votre nom à votre famille, vos amis et vos collègues sur WhatsApp, Slack et les autres réseaux. Les messages partent immédiatement et ne peuvent pas être rappelés. Ne cochez cette case que pour un agent de confiance.",
       "noScope": "Cochez au moins une autorisation.",
       "createdFor": "Jeton pour {name} :",
       "tokenLabel": "Jeton",

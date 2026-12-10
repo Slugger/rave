@@ -65,11 +65,25 @@ pub struct McpLimits {
     pub sends_per_hour: usize,
     /// Requests of one token being handled at the same time.
     pub concurrent: usize,
+    /// Chat messages sent (and direct chats opened) per minute.
+    #[cfg(feature = "matrix")]
+    pub chat_sends_per_minute: usize,
+    /// The same per day.
+    #[cfg(feature = "matrix")]
+    pub chat_sends_per_day: usize,
 }
 
 impl Default for McpLimits {
     fn default() -> Self {
-        Self { calls_per_minute: 60, sends_per_hour: 10, concurrent: 4 }
+        Self {
+            calls_per_minute: 60,
+            sends_per_hour: 10,
+            concurrent: 4,
+            #[cfg(feature = "matrix")]
+            chat_sends_per_minute: 10,
+            #[cfg(feature = "matrix")]
+            chat_sends_per_day: 100,
+        }
     }
 }
 
@@ -77,6 +91,9 @@ impl Default for McpLimits {
 const CALL_WINDOW: Duration = Duration::from_secs(60);
 /// The window of the send limit.
 const SEND_WINDOW: Duration = Duration::from_secs(3600);
+/// The window of the daily chat send limit.
+#[cfg(feature = "matrix")]
+const DAY_WINDOW: Duration = Duration::from_secs(24 * 3600);
 
 /// Shared by the MCP routes (an `Extension`, in `AppServices`).
 pub struct McpState {
@@ -160,6 +177,20 @@ impl McpState {
             .map_err(|wait| format!("Send limit for this token reached; try again in {} s.", wait.as_secs().max(1)))
     }
 
+    /// Count a chat message sent by `token` (`chat_send_message`,
+    /// `chat_open_direct`) against both the minute and the day limit; a
+    /// refused send counts against neither.
+    #[cfg(feature = "matrix")]
+    pub(crate) fn take_chat_send(&self, token: &str) -> Result<(), String> {
+        let limits = [
+            ("chat_minute", self.limits.chat_sends_per_minute, CALL_WINDOW),
+            ("chat_day", self.limits.chat_sends_per_day, DAY_WINDOW),
+        ];
+        self.take_all(token, &limits).map_err(|wait| {
+            format!("Chat send limit for this token reached; try again in {} s.", wait.as_secs().max(1))
+        })
+    }
+
     #[cfg(test)]
     pub fn with_limits(mut self, limits: McpLimits) -> Self {
         self.limits = limits;
@@ -169,20 +200,35 @@ impl McpState {
     /// Count a use of `bucket` by a token: Err(wait) when `max` uses fall
     /// within `window` already (sliding window).
     fn take(&self, token: &str, bucket: &'static str, max: usize, window: Duration) -> Result<(), Duration> {
+        self.take_all(token, &[(bucket, max, window)])
+    }
+
+    /// Count a use against several buckets at once: Err(longest wait) when
+    /// any of them is full, and then none is counted.
+    fn take_all(&self, token: &str, limits: &[(&'static str, usize, Duration)]) -> Result<(), Duration> {
         let now = Instant::now();
         let mut map = self.windows.lock().unwrap();
         if map.len() > 10_000 {
-            map.retain(|_, q| q.back().is_some_and(|t| now.duration_since(*t) < Duration::from_secs(3600)));
+            let longest = limits.iter().map(|l| l.2).max().unwrap_or_default().max(Duration::from_secs(3600));
+            map.retain(|_, q| q.back().is_some_and(|t| now.duration_since(*t) < longest));
         }
-        let q = map.entry((token.to_string(), bucket)).or_default();
-        while q.front().is_some_and(|t| now.duration_since(*t) >= window) {
-            q.pop_front();
+        let mut wait = None;
+        for &(bucket, max, window) in limits {
+            let q = map.entry((token.to_string(), bucket)).or_default();
+            while q.front().is_some_and(|t| now.duration_since(*t) >= window) {
+                q.pop_front();
+            }
+            if q.len() >= max {
+                let w = q.front().map_or(window, |oldest| window.saturating_sub(now.duration_since(*oldest)));
+                wait = Some(wait.map_or(w, |x: Duration| x.max(w)));
+            }
         }
-        if q.len() >= max {
-            let oldest = *q.front().expect("max > 0 uses in the window");
-            return Err(window.saturating_sub(now.duration_since(oldest)));
+        if let Some(w) = wait {
+            return Err(w);
         }
-        q.push_back(now);
+        for &(bucket, _, _) in limits {
+            map.entry((token.to_string(), bucket)).or_default().push_back(now);
+        }
         Ok(())
     }
 }
@@ -341,7 +387,7 @@ pub async fn post(
                     "protocolVersion": version,
                     "capabilities": { "tools": { "listChanged": false } },
                     "serverInfo": { "name": "rave", "title": "Rave webmail", "version": env!("CARGO_PKG_VERSION") },
-                    "instructions": tools::INSTRUCTIONS,
+                    "instructions": tools::instructions(),
                 }),
             )
         }
@@ -640,6 +686,10 @@ async fn run_checked(services: &AppServices, token: &VerifiedToken, def: &'stati
     if def.name == "send_draft" {
         state.take_send(&token.id)?;
     }
+    #[cfg(feature = "matrix")]
+    if tools::is_chat_send(def.name) {
+        state.take_chat_send(&token.id)?;
+    }
     let config = &services.config;
     let login = match kept_login((state.creds)(&token.user_hash), (config.imap_host.as_deref(), config.imap_port, config.tls_enabled)) {
         KeptLogin::Usable(c) => Some(c),
@@ -700,6 +750,40 @@ mod unit_tests {
         assert!(s.take("v", "call", 1, Duration::from_millis(1)).is_ok());
         std::thread::sleep(Duration::from_millis(5));
         assert!(s.take("v", "call", 1, Duration::from_millis(1)).is_ok(), "the window passed");
+    }
+
+    #[test]
+    fn a_full_bucket_counts_none_of_the_others() {
+        let s = McpState::new(Arc::new(|_: &str| None));
+        let both = [("a", 5, Duration::from_secs(60)), ("b", 1, Duration::from_secs(60))];
+        assert!(s.take_all("t", &both).is_ok());
+        assert!(s.take_all("t", &both).is_err(), "b is full");
+        for _ in 0..4 {
+            assert!(s.take("t", "a", 5, Duration::from_secs(60)).is_ok(), "the refused call did not count against a");
+        }
+        assert!(s.take("t", "a", 5, Duration::from_secs(60)).is_err());
+    }
+
+    #[cfg(feature = "matrix")]
+    #[test]
+    fn chat_sends_are_limited_per_minute_and_per_day() {
+        let limits = McpLimits { chat_sends_per_minute: 2, chat_sends_per_day: 3, ..McpLimits::default() };
+        let s = McpState::new(Arc::new(|_: &str| None)).with_limits(limits);
+        assert!(s.take_chat_send("t").is_ok());
+        assert!(s.take_chat_send("t").is_ok());
+        assert!(s.take_chat_send("t").unwrap_err().contains("Chat send limit"), "two a minute");
+        assert!(s.take_chat_send("u").is_ok(), "per token");
+        // The day's limit: one more fits once the minute has passed.
+        let mut map = s.windows.lock().unwrap();
+        map.get_mut(&("t".to_string(), "chat_minute")).unwrap().clear();
+        drop(map);
+        assert!(s.take_chat_send("t").is_ok());
+        let mut map = s.windows.lock().unwrap();
+        map.get_mut(&("t".to_string(), "chat_minute")).unwrap().clear();
+        drop(map);
+        assert!(s.take_chat_send("t").is_err(), "three a day");
+        let d = McpLimits::default();
+        assert_eq!((d.chat_sends_per_minute, d.chat_sends_per_day), (10, 100));
     }
 
     #[test]
