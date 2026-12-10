@@ -129,7 +129,7 @@ export function translate<NS extends NamespaceKeys<Messages, NestedKeyOf<Message
   });
 }
 
-/** BCP 47 tag that dates and numbers are formatted with (see lib/dateLocale.ts). */
+/** BCP 47 formatting tag. Numbers use the browser format for the shown language. */
 export function formatTag(dateFormat: "browser" | "iso"): string {
   return dateFormat === "iso" ? LANGUAGES[state.locale].isoTag : formatTagFor(state.locale);
 }

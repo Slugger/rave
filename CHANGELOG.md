@@ -206,6 +206,8 @@ version may change configuration or behaviour. Details of each change are in
   encoding named, so mail programs show it as written.
 - **A queued encrypted or signed mail whose OpenPGP settings cannot be read** (for example after
   an update in between) no longer goes out without encryption: it stays in the outbox as failed.
+- Mailbox usage and other numbers keep the language’s decimal separator when ISO dates and
+  24-hour times are enabled.
 
 ### Known limits (chat beta)
 

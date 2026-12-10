@@ -50,9 +50,10 @@ toast.success(translate("mailList")("movedToTrash"));
 ("Today"/"Yesterday"/"Tomorrow"/date), `formatNumber`, `formatFileSize`; for the calendar
 `formatCalendarDate(date, style)` ("December 2026", "fre 4 dec."), `formatDateRange` ("4–6 dec."),
 `formatWeekday`, `formatClock`, `formatList` ("måndag och onsdag") and `capitalizeFirst` (Swedish
-month and weekday names are lower case; a heading starts with a capital). For anything else, pass
-`appLocale()` (`@/lib/dateLocale`) to `toLocaleDateString`/`Intl.*`, never `undefined`. It follows
+month and weekday names are lower case; a heading starts with a capital). For other date and time formatting, pass
+`appLocale()` (`@/lib/dateLocale`) to `toLocaleDateString` or `Intl.DateTimeFormat`. It follows
 the language and the date format setting (ISO keeps the language's month names: `en-SE`, `sv-SE`).
+Numbers and file sizes use the formatting locale for the displayed language regardless of the date setting.
 
 **Server errors** — a failed request (`lib/api.ts`) throws an `ApiRequestError` whose `message`
 is already in the language shown: the server's error body has a stable `code` (and sometimes a

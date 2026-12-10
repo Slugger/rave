@@ -3,6 +3,8 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { createElement } from "react";
 import { describe, expect, it, vi } from "vitest";
 
+import { getDateFormat, setDateFormat } from "@/lib/dateLocale";
+import { formatTime } from "@/lib/i18n/format";
 import type { Folder, FolderId } from "@/types/folder";
 import { renderWithIntl, setTestLocale } from "@/test/intl";
 
@@ -59,4 +61,18 @@ describe("FolderTree in Swedish", () => {
     expect(formatFolderName("INBOX")).toBe("Inkorg");
     expect(formatFolderName("Projekt")).toBe("Projekt");
   });
+});
+
+it("uses a decimal point for English (US) mailbox sizes with ISO dates", () => {
+  const previousFormat = getDateFormat();
+  const languages = vi.spyOn(navigator, "languages", "get").mockReturnValue(["en-US"]);
+  try {
+    setDateFormat("iso");
+    renderWithIntl(tree(), { locale: "en" });
+    expect(screen.getByText("3.0 MB of 1.0 GB used")).toBeTruthy();
+    expect(formatTime(new Date(2026, 11, 3, 14, 0))).toBe("14:00");
+  } finally {
+    setDateFormat(previousFormat);
+    languages.mockRestore();
+  }
 });
