@@ -1,15 +1,21 @@
 "use client";
 
-import { useEffect } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { MessageCircle } from "lucide-react";
 import { chatIsOn, useChatRooms, useChatState } from "@/hooks/useChat";
 import { useIsMobile } from "@/hooks/useIsMobile";
 import { useTranslations } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
 import { useUiStore } from "@/stores/useUiStore";
+import { ResizeHandle } from "@/components/shared/ResizeHandle";
 import { Invites } from "./Invites";
 import { RoomList } from "./RoomList";
 import { RoomView } from "./RoomView";
+
+/** The chat list's width limits, and the least left for the open chat. */
+const MIN_LIST_WIDTH = 240;
+const MAX_LIST_WIDTH = 640;
+const MIN_ROOM_WIDTH = 360;
 
 /**
  * The chat view: the chats beside the open one. On a phone one at a time,
@@ -29,6 +35,25 @@ export function ChatPanel() {
     if (unavailable) setViewMode("mail");
   }, [unavailable, setViewMode]);
   const { data, isLoading, isError } = useChatRooms(connected);
+  // The list's width (wider layouts): dragged or moved with the arrow keys, as mail's list.
+  const listWidth = useUiStore((s) => s.chatListWidth);
+  const setListWidth = useUiStore((s) => s.setChatListWidth);
+  const panel = useRef<HTMLDivElement>(null);
+  const [panelWidth, setPanelWidth] = useState<number | null>(null);
+  useEffect(() => {
+    const el = panel.current;
+    if (!el || typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver((entries) => setPanelWidth(entries[0]?.contentRect.width ?? null));
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, []);
+  const maxListWidth = Math.max(MIN_LIST_WIDTH, Math.min(MAX_LIST_WIDTH, (panelWidth ?? Infinity) - MIN_ROOM_WIDTH));
+  const shownWidth = Math.max(MIN_LIST_WIDTH, Math.min(listWidth, maxListWidth));
+  const getListWidth = useCallback(() => shownWidth, [shownWidth]);
+  const resizeList = useCallback(
+    (w: number) => setListWidth(Math.round(Math.max(MIN_LIST_WIDTH, Math.min(maxListWidth, w)))),
+    [maxListWidth, setListWidth],
+  );
   const rooms = data?.rooms ?? [];
   const room = rooms.find((r) => r.id === roomId) ?? null;
 
@@ -38,13 +63,18 @@ export function ChatPanel() {
   const showRoom = !isMobile || !!room;
 
   return (
-    <div className="flex h-full min-w-0 flex-1" data-testid="chat-panel">
+    <div ref={panel} className="flex h-full min-w-0 flex-1" data-testid="chat-panel">
       {showList && (
-        <div className={cn("flex min-h-0 flex-col border-r border-border", isMobile ? "w-full" : "w-[320px] shrink-0")}>
+        <div
+          className={cn("flex min-h-0 flex-col border-r border-border", isMobile ? "w-full" : "shrink-0")}
+          style={isMobile ? undefined : { width: shownWidth }}
+          data-testid="chat-list-pane"
+        >
           <Invites invites={data?.invite_list ?? []} />
           <RoomList rooms={rooms} loading={isLoading} error={isError} activeId={roomId} onOpen={setRoom} />
         </div>
       )}
+      {!isMobile && <ResizeHandle getSize={getListWidth} setSize={resizeList} />}
       {showRoom &&
         (room ? (
           <RoomView key={room.id} room={room} onBack={isMobile ? () => setRoom(null) : undefined} />

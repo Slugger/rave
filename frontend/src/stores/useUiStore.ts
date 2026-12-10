@@ -19,6 +19,8 @@ export type AfterDelete = "next" | "list";
 interface PersistedSettings {
   sidebarWidth: number;
   messageListWidth: number;
+  /** Width of the chat list beside the open chat (wider layouts). */
+  chatListWidth: number;
   /** Height of the message list when the reading pane is below it. */
   messageListHeight: number;
   /** The account's layout settings as last seen here, so a reload draws the
@@ -32,6 +34,7 @@ interface PersistedSettings {
 const DEFAULT_SETTINGS: PersistedSettings = {
   sidebarWidth: 200,
   messageListWidth: 420,
+  chatListWidth: 320,
   messageListHeight: 320,
   readingPane: "right",
   lastReadingPane: "right",
@@ -49,6 +52,7 @@ function loadSettings(): PersistedSettings {
         sidebarWidth: parsed.sidebarWidth ?? DEFAULT_SETTINGS.sidebarWidth,
         messageListWidth: parsed.messageListWidth ?? DEFAULT_SETTINGS.messageListWidth,
         messageListHeight: parsed.messageListHeight ?? DEFAULT_SETTINGS.messageListHeight,
+        chatListWidth: typeof parsed.chatListWidth === "number" ? parsed.chatListWidth : DEFAULT_SETTINGS.chatListWidth,
         readingPane: pane === "bottom" || pane === "off" ? pane : "right",
         lastReadingPane: parsed.lastReadingPane === "bottom" ? "bottom" : "right",
         conversationView: parsed.conversationView !== false,
@@ -105,6 +109,7 @@ export interface UiState {
   selectedAutoOpened: boolean;
   sidebarWidth: number;
   messageListWidth: number;
+  chatListWidth: number;
   messageListHeight: number;
   /** Reading pane right of the list, below it, or off (a message opens in place of the list). */
   readingPane: ReadingPanePosition;
@@ -177,6 +182,7 @@ export interface UiState {
   autoOpenMessage: (uid: number) => void;
   setSidebarWidth: (width: number) => void;
   setMessageListWidth: (width: number) => void;
+  setChatListWidth: (width: number) => void;
   setMessageListHeight: (height: number) => void;
   setReadingPane: (position: ReadingPanePosition) => void;
   setConversationView: (on: boolean) => void;
@@ -230,6 +236,7 @@ export const useUiStore: UseBoundStore<StoreApi<UiState>> = create<UiState>((set
   selectedAutoOpened: false,
   sidebarWidth: initial.sidebarWidth,
   messageListWidth: initial.messageListWidth,
+  chatListWidth: initial.chatListWidth,
   messageListHeight: initial.messageListHeight,
   readingPane: initial.readingPane,
   lastReadingPane: initial.lastReadingPane,
@@ -300,6 +307,10 @@ export const useUiStore: UseBoundStore<StoreApi<UiState>> = create<UiState>((set
   setMessageListWidth: (width) => {
     saveSettings({ messageListWidth: width });
     set({ messageListWidth: width });
+  },
+  setChatListWidth: (width) => {
+    saveSettings({ chatListWidth: width });
+    set({ chatListWidth: width });
   },
   setMessageListHeight: (height) => {
     saveSettings({ messageListHeight: height });
