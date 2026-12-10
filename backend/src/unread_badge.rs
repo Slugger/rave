@@ -24,6 +24,23 @@ pub fn counts(f: &CachedFolder) -> bool {
     !SKIP_NAMES.contains(&name.as_str()) && !SKIP_NAMES.contains(&leaf)
 }
 
+/// Whether a chat room's unread messages count on the Chat icon and the app
+/// badge (as `frontend/src/lib/chatBadge.ts`; both tested against
+/// `chatBadge.cases.json`): not muted in Matrix, not low priority, and not on
+/// a network whose notifications are off (Settings → Chat; `None` is a
+/// Matrix room not bridged, `matrix`).
+#[cfg_attr(not(feature = "matrix"), allow(dead_code))]
+pub fn chat_room_counts(muted: bool, low_priority: bool, network: Option<&str>, muted_networks: &[String]) -> bool {
+    let network = network.unwrap_or("matrix").to_lowercase();
+    !muted && !low_priority && !muted_networks.contains(&network)
+}
+
+/// A chat room's unread count as its row shows it.
+#[cfg_attr(not(feature = "matrix"), allow(dead_code))]
+pub fn chat_room_unread(unread: u64, notifications: u64) -> u64 {
+    unread.max(notifications)
+}
+
 pub fn total_unread(folders: &[CachedFolder]) -> u32 {
     folders.iter().filter(|f| counts(f)).map(|f| f.unread_count).sum()
 }
@@ -62,6 +79,46 @@ mod tests {
         attributes: Vec<String>,
         is_subscribed: bool,
         unread_count: u32,
+    }
+
+    #[derive(Deserialize)]
+    struct ChatCases {
+        cases: Vec<ChatCase>,
+    }
+
+    #[derive(Deserialize)]
+    struct ChatCase {
+        why: String,
+        muted_networks: Vec<String>,
+        rooms: Vec<ChatRoom>,
+        unread: u64,
+    }
+
+    #[derive(Deserialize)]
+    struct ChatRoom {
+        network: Option<String>,
+        #[serde(default)]
+        muted: bool,
+        #[serde(default)]
+        low_priority: bool,
+        unread: u64,
+        notifications: u64,
+    }
+
+    #[test]
+    fn chat_count_agrees_with_the_web_app() {
+        let cases: ChatCases =
+            serde_json::from_str(include_str!("../../frontend/src/lib/__tests__/chatBadge.cases.json")).unwrap();
+        assert!(!cases.cases.is_empty());
+        for case in cases.cases {
+            let n: u64 = case
+                .rooms
+                .iter()
+                .filter(|r| chat_room_counts(r.muted, r.low_priority, r.network.as_deref(), &case.muted_networks))
+                .map(|r| chat_room_unread(r.unread, r.notifications))
+                .sum();
+            assert_eq!(n, case.unread, "{}", case.why);
+        }
     }
 
     #[test]

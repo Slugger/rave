@@ -1129,6 +1129,7 @@ pub fn create_router(svc: AppServices) -> Router {
                     .layer(axum::extract::DefaultBodyLimit::max(crate::matrix::media::MAX_UPLOAD + crate::matrix::media::MAX_THUMBNAIL + 256 * 1024)),
             )
             .route("/chat/viewing", post(chat::viewing))
+            .route("/chat/read-all", post(chat::read_all))
             .route("/chat/debug", get(chat::debug))
             .route("/chat/connect/discover", post(chat::connect_discover))
             .route("/chat/connect/oauth/start", post(chat::connect_oauth_start))

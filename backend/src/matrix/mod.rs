@@ -447,6 +447,28 @@ impl MatrixManager {
         out
     }
 
+    /// Unread chat messages for the app badge, as the Chat icon counts them
+    /// (`crate::unread_badge::chat_room_counts`): rooms of all the user's
+    /// accounts, not muted, not low priority, not on a network in
+    /// `muted_networks`.
+    pub async fn badge_unread(&self, user: &str, muted_networks: &[String]) -> u64 {
+        let mut n = 0;
+        for c in self.all(user).await {
+            for room in c.client.joined_rooms() {
+                let count = crate::unread_badge::chat_room_unread(room.num_unread_messages(), room.num_unread_notifications());
+                if count == 0 || room.is_low_priority() {
+                    continue;
+                }
+                let muted = matches!(room.user_defined_notification_mode().await, Some(matrix_sdk::notification_settings::RoomNotificationMode::Mute));
+                let network = c.meta.network(&room).await;
+                if crate::unread_badge::chat_room_counts(muted, false, network.as_deref(), muted_networks) {
+                    n += count;
+                }
+            }
+        }
+        n
+    }
+
     pub async fn running(&self) -> usize {
         self.clients.lock().await.len() + self.external.lock().await.len()
     }
