@@ -1,7 +1,8 @@
 "use client";
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { apiDelete, apiGet, apiPost } from "@/lib/api";
+import { apiDelete, apiGet, apiPatch, apiPost } from "@/lib/api";
+import { useAgentsReauthStore, withReauth } from "@/hooks/useReauth";
 import { useAuthStore } from "@/stores/useAuthStore";
 
 /** An app token as listed (the token itself is only in the create response). */
@@ -73,6 +74,29 @@ export function useCreateMcpToken() {
   return useMutation({
     mutationFn: ({ name, scopes }: { name: string; scopes: McpScope[] }) => apiPost<CreatedAppToken>("/tokens", { name, scopes }),
     onSettled: () => qc.invalidateQueries({ queryKey: ["app-tokens"] }),
+  });
+}
+
+/** Whether going from scope list `old` to `next` adds a permission (the server then asks for the password again). */
+export function widensScopes(old: string, next: readonly string[]): boolean {
+  const had = old.split(/\s+/);
+  return next.some((s) => !had.includes(s));
+}
+
+/**
+ * Change an agent token's permissions. Adding one needs a recent
+ * re-authentication: on REAUTH_REQUIRED the agents' reauth dialog asks and
+ * the change is sent again.
+ */
+export function useUpdateTokenScopes() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, scopes }: { id: string; scopes: McpScope[] }) =>
+      withReauth(useAgentsReauthStore, () => apiPatch<{ id: string; scope: string }>(`/tokens/${encodeURIComponent(id)}`, { scopes })),
+    onSettled: () => {
+      qc.invalidateQueries({ queryKey: ["app-tokens"] });
+      qc.invalidateQueries({ queryKey: ["mcp-audit"] });
+    },
   });
 }
 

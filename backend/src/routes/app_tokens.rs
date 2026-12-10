@@ -6,6 +6,10 @@
 //!   `{name, scopes: [...]}` an MCP token for AI agents (`crate::mcp`; scopes
 //!   from `app_tokens::MCP_SCOPES`, refused when `MCP_ENABLED` is off). The
 //!   token is in this response only (`Cache-Control: no-store`).
+//! - `PATCH /api/tokens/{id}` `{scopes: [...]}`: change an MCP token's
+//!   scopes (never a badge token's). Adding a scope needs a recent
+//!   re-authentication (`POST /api/mfa/reauth`, as for sign-in changes);
+//!   removing one does not. The change goes into the agents' audit log.
 //! - `DELETE /api/tokens/{id}`: revoke one; an open badge stream with it ends.
 //!
 //! Tokens are also revoked when an administrator disables the user, resets
@@ -28,6 +32,8 @@ use crate::auth::session::SessionState;
 use crate::db::app_tokens as store;
 use crate::db::server::{ServerDb, with_server_db};
 use crate::error::{AppError, codes};
+use crate::routes::admin::AdminState;
+use crate::routes::auth::json_error;
 
 const MAX_NAME_CHARS: usize = 64;
 
@@ -142,3 +148,77 @@ pub async fn revoke_token(
     tracing::info!(token = %id, "App token revoked");
     Ok(Json(serde_json::json!({ "revoked": true })).into_response())
 }
+
+#[derive(Deserialize)]
+pub struct UpdateTokenRequest {
+    pub scopes: Vec<String>,
+}
+
+pub async fn update_token(
+    Extension(session): Extension<SessionState>,
+    Extension(server_db): Extension<Arc<ServerDb>>,
+    Extension(config): Extension<Arc<crate::config::AppConfig>>,
+    Extension(admin): Extension<Arc<AdminState>>,
+    Extension(pool): Extension<Arc<crate::db::pool::DbPoolManager>>,
+    Path(id): Path<String>,
+    Json(req): Json<UpdateTokenRequest>,
+) -> Result<Response, AppError> {
+    if !config.mcp_enabled {
+        return Err(AppError::NotFound("AI agents (MCP) are turned off on this server".into()).with_code(codes::MCP_DISABLED));
+    }
+    let scope = app_tokens::mcp_scope_list(&req.scopes).map_err(AppError::BadRequest)?;
+    let token_id = id.clone();
+    let stored = with_server_db(&server_db, move |c| store::find(c, &token_id)).await.map_err(db_error)?;
+    let Some(stored) = stored.filter(|t| t.user_hash == session.user_hash) else {
+        return Err(AppError::NotFound("No such token".into()));
+    };
+    // A badge token never becomes an agent token.
+    if !app_tokens::is_mcp(&stored.scope) {
+        return Err(AppError::BadRequest("Only an agent token's permissions can be changed".into()));
+    }
+    let unchanged = serde_json::json!({ "id": stored.id, "scope": stored.scope });
+    if stored.scope == scope {
+        return Ok(Json(unchanged).into_response());
+    }
+    if app_tokens::widens(&stored.scope, &scope) && !admin.recently_authenticated(&session.account_id) {
+        return Ok(json_error(StatusCode::UNAUTHORIZED, codes::REAUTH_REQUIRED, "Enter your password again to continue"));
+    }
+    let (user_hash, token_id, old, new) = (session.user_hash.clone(), id.clone(), stored.scope.clone(), scope.clone());
+    let changed = with_server_db(&server_db, move |c| store::set_scope(c, &user_hash, &token_id, &old, &new)).await.map_err(db_error)?;
+    if !changed {
+        return Err(AppError::BadRequest("The token changed meanwhile; reload and try again".into()));
+    }
+    tracing::info!(token = %id, "App token scopes changed");
+    audit_scope_change(&pool, &session.user_hash, &stored, &scope).await;
+    Ok(Json(serde_json::json!({ "id": id, "scope": scope })).into_response())
+}
+
+/// One row in the agents' activity log: which token, its old and new scopes.
+async fn audit_scope_change(pool: &crate::db::pool::DbPoolManager, user_hash: &str, token: &store::StoredToken, scope: &str) {
+    let summary = serde_json::json!({ "from": token.scope, "to": scope }).to_string();
+    let (token_id, token_name) = (token.id.clone(), token.name.clone());
+    let result = crate::db::pool::with_user_db(pool, user_hash, move |conn| {
+        crate::db::mcp_audit::record(
+            conn,
+            &crate::db::mcp_audit::NewEntry {
+                at: chrono::Utc::now().timestamp(),
+                token_id: &token_id,
+                token_name: &token_name,
+                tool: SCOPES_CHANGED,
+                args_summary: &summary,
+                outcome: "ok",
+                result_count: None,
+                error: None,
+                duration_ms: 0,
+                detail: None,
+            },
+        )
+    })
+    .await;
+    if let Err(e) = result {
+        tracing::warn!(error = %e, "Could not log the token's scope change");
+    }
+}
+
+/// The activity log's name for a change of a token's scopes (not a tool).
+pub const SCOPES_CHANGED: &str = "scopes_changed";

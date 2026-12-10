@@ -111,6 +111,18 @@ pub fn revoke(conn: &Connection, user_hash: &str, id: &str) -> Result<bool, Stri
         .map_err(sql)
 }
 
+/// Change the scopes of one of the user's tokens, only if they are still
+/// `old` (so two edits at once cannot both pass the caller's checks). False
+/// if no such token of theirs, or its scopes changed meanwhile.
+pub fn set_scope(conn: &Connection, user_hash: &str, id: &str, old: &str, new: &str) -> Result<bool, String> {
+    conn.execute(
+        "UPDATE app_tokens SET scope = ?4 WHERE id = ?1 AND user_hash = ?2 AND scope = ?3",
+        params![id, user_hash, old, new],
+    )
+    .map(|n| n == 1)
+    .map_err(sql)
+}
+
 /// Revoke every token reading this data directory (the user was shut down
 /// or deleted). Returns how many.
 pub fn revoke_user(conn: &Connection, user_hash: &str) -> Result<usize, String> {
@@ -181,6 +193,11 @@ mod tests {
             assert_eq!(list(c, "aa11")?[1].last_used_at, Some(1000), "not again within 300 s");
             touch(c, "t1", 1300, 300)?;
             assert_eq!(list(c, "aa11")?[1].last_used_at, Some(1300));
+
+            assert!(!set_scope(c, "bb22", "t2", "unread:read", "mail.read")?, "only the owner changes scopes");
+            assert!(!set_scope(c, "aa11", "t2", "mail.read", "calendar.read")?, "only from the scopes it has");
+            assert!(set_scope(c, "aa11", "t2", "unread:read", "mail.read")?);
+            assert_eq!(find(c, "t2")?.unwrap().scope, "mail.read");
 
             assert!(!revoke(c, "bb22", "t1")?, "only the owner revokes");
             assert!(revoke(c, "aa11", "t1")?);

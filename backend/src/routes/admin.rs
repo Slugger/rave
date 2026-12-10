@@ -104,7 +104,7 @@ impl AdminState {
         self.stamp(account_id, Instant::now().checked_sub(ago).expect("clock far enough from boot"));
     }
 
-    fn recently_authenticated(&self, account_id: &str) -> bool {
+    pub(crate) fn recently_authenticated(&self, account_id: &str) -> bool {
         self.reauth.lock().unwrap_or_else(|e| e.into_inner()).get(account_id).is_some_and(|t| t.elapsed() < REAUTH_TTL)
     }
 

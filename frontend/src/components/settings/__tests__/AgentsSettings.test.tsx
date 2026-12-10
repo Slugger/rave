@@ -6,6 +6,7 @@ import { AgentsSettings, mcpEndpoint, offeredScopes, setupSnippets } from "../Ag
 const h = vi.hoisted(() => ({
   create: vi.fn(),
   revoke: vi.fn(),
+  update: vi.fn(),
   tokens: [] as unknown[],
   audit: [] as unknown[],
   demo: false,
@@ -24,10 +25,12 @@ vi.mock("@/hooks/useAppTokens", async (importOriginal) => {
     useMcpAudit: (enabled = true) => ({ data: enabled ? h.audit : undefined, isLoading: false, isError: false }),
     useCreateMcpToken: () => ({ mutate: h.create, isPending: false }),
     useRevokeAppToken: () => ({ mutate: h.revoke, isPending: false }),
+    useUpdateTokenScopes: () => ({ mutate: h.update, isPending: false }),
   };
 });
 
 vi.mock("@/hooks/usePgp", () => ({ useServerCapability: (cap: string) => cap === "demo" && h.demo }));
+vi.mock("@/hooks/useMfa", () => ({ useMfaStatus: () => ({ data: { totp_enabled: false, passkey_count: 0, second_factor_count: 0 } }) }));
 vi.mock("@/hooks/useChat", () => ({ useChatAvailable: () => h.chat }));
 vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
 
@@ -39,6 +42,7 @@ describe("AgentsSettings", () => {
     vi.restoreAllMocks();
     h.create.mockReset();
     h.revoke.mockReset();
+    h.update.mockReset();
     h.demo = false;
     h.chat = false;
     h.enabled = [];
@@ -204,6 +208,71 @@ describe("AgentsSettings", () => {
     expect(h.revoke).toHaveBeenCalledWith("aa", expect.anything());
   });
 
+  it("edits a token's permissions, warning about sending and noting that adding asks for the password", () => {
+    render(<AgentsSettings />);
+    fireEvent.click(screen.getByRole("button", { name: "Edit permissions of Claude laptop" }));
+    const form = screen.getByTestId("mcp-token-edit-form");
+    const box = (label: string) => within(form).getByRole("checkbox", { name: new RegExp(label) });
+    expect(box("Read mail").getAttribute("aria-checked")).toBe("true");
+    expect(box("Write drafts").getAttribute("aria-checked")).toBe("true");
+    expect(box("Read calendar").getAttribute("aria-checked")).toBe("true");
+    expect(box("Send drafts").getAttribute("aria-checked")).toBe("false");
+    expect(within(form).queryByText(/asks for your password again/)).toBeNull();
+
+    // Narrowing: no note.
+    fireEvent.click(box("Read calendar"));
+    expect(within(form).queryByText(/asks for your password again/)).toBeNull();
+    // Widening: the send warning and the note.
+    fireEvent.click(box("Send drafts"));
+    expect(within(form).getByRole("alert").textContent).toMatch(/send mail in your name/);
+    expect(within(form).getByText(/asks for your password again/)).toBeDefined();
+    fireEvent.click(within(form).getByRole("button", { name: "Save" }));
+    expect(h.update).toHaveBeenCalledWith({ id: "aa", scopes: ["mail.read", "mail.draft", "mail.send"] }, expect.anything());
+    act(() => h.update.mock.calls[0][1].onSuccess());
+    expect(screen.queryByTestId("mcp-token-edit-form")).toBeNull();
+  });
+
+  it("will not save a token without permissions, and keeps chat permissions it has untickable", () => {
+    h.tokens = [{ id: "ff", name: "Chat helper", scope: "mail.read chat.send", created_at: now - 60, last_used_at: null }];
+    render(<AgentsSettings />);
+    fireEvent.click(screen.getByRole("button", { name: "Edit permissions of Chat helper" }));
+    const form = screen.getByTestId("mcp-token-edit-form");
+    // Chat is not offered for new tokens here, but the token's own chat permission can be removed.
+    expect(within(form).queryByRole("checkbox", { name: /Read chats/ })).toBeNull();
+    fireEvent.click(within(form).getByRole("checkbox", { name: /Send chat messages/ }));
+    fireEvent.click(within(form).getByRole("checkbox", { name: /Read mail/ }));
+    const save = within(form).getByRole("button", { name: "Save" }) as HTMLButtonElement;
+    expect(save.disabled).toBe(true);
+    expect(within(form).getByText("Tick at least one permission.")).toBeDefined();
+    fireEvent.click(within(form).getByRole("button", { name: "Cancel" }));
+    expect(screen.queryByTestId("mcp-token-edit-form")).toBeNull();
+    expect(h.update).not.toHaveBeenCalled();
+  });
+
+  it("asks for the password when the server wants a re-authentication", async () => {
+    const { useAgentsReauthStore } = await import("@/hooks/useReauth");
+    render(<AgentsSettings />);
+    expect(screen.queryByRole("dialog")).toBeNull();
+    let answer: Promise<boolean> | undefined;
+    act(() => {
+      answer = useAgentsReauthStore.getState().ask();
+    });
+    const dialog = screen.getByRole("dialog");
+    expect(within(dialog).getByText(/give an agent more permissions/)).toBeDefined();
+    fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    await expect(answer).resolves.toBe(false);
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("has the editing texts in all eleven languages", () => {
+    const all = import.meta.glob("@/messages/*.json", { eager: true, import: "default" }) as Record<string, { settings: { agents: Record<string, unknown> } }>;
+    for (const [file, m] of Object.entries(all)) {
+      for (const k of ["edit", "editNamed", "updated", "updateFailed", "widenNote", "reauthTitle", "reauthDescription"]) {
+        expect(m.settings.agents[k], `${file} ${k}`).toBeTruthy();
+      }
+    }
+  });
+
   it("shows the activity log", () => {
     render(<AgentsSettings />);
     const rows = screen.getAllByTestId("mcp-audit-row");
@@ -250,5 +319,6 @@ describe("AgentsSettings", () => {
     expect(screen.getByRole("checkbox", { name: /Ändra kontakter/ }).getAttribute("aria-checked")).toBe("false");
     expect(screen.getByRole("checkbox", { name: /Läsa inställningar/ }).getAttribute("aria-checked")).toBe("true");
     expect(screen.queryByRole("checkbox", { name: /Läsa chattar/ })).toBeNull();
+    expect(screen.getByRole("button", { name: "Ändra behörigheter för Claude laptop" })).toBeDefined();
   });
 });

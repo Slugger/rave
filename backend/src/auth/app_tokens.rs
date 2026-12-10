@@ -77,6 +77,11 @@ pub fn mcp_scope_list(requested: &[String]) -> Result<String, String> {
     }
     Ok(list.join(" "))
 }
+/// Whether going from scope list `old` to `new` adds a scope.
+pub fn widens(old: &str, new: &str) -> bool {
+    new.split_whitespace().any(|s| !has_scope(old, s))
+}
+
 /// Tokens one user may have.
 pub const MAX_PER_USER: u32 = 10;
 
@@ -305,6 +310,10 @@ mod tests {
         assert!(mcp_scope_list(&[]).is_err());
         assert!(mcp_scope_list(&[SCOPE_UNREAD.into()]).is_err(), "a badge scope never joins MCP scopes");
         assert!(mcp_scope_list(&["mail.read".into(), "mail.everything".into()]).is_err());
+        assert!(widens("mail.read", "mail.read mail.send"));
+        assert!(widens("mail.read calendar.read", "mail.send"), "a swap adds one");
+        assert!(!widens("mail.read calendar.read", "mail.read"));
+        assert!(!widens("mail.read", "mail.read"));
     }
 
     #[cfg(feature = "matrix")]

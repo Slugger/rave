@@ -13,6 +13,8 @@ import {
   useCreateMcpToken,
   useMcpAudit,
   useRevokeAppToken,
+  useUpdateTokenScopes,
+  widensScopes,
   type AppToken,
   type CreatedAppToken,
   type McpScope,
@@ -23,6 +25,9 @@ import { cn } from "@/lib/utils";
 import { formatAgo, formatDateTime } from "./format";
 import { CheckRow, SettingsBlock, SettingsLoading, SettingsPage, SettingsRow, SettingsSection } from "./SettingsUi";
 import { copyText } from "@/lib/clipboard";
+import { ApiRequestError } from "@/lib/apiErrors";
+import { reauthenticateSecurity, useAgentsReauthStore } from "@/hooks/useReauth";
+import { ReauthPrompt } from "./ReauthDialog";
 
 /**
  * Ticked when the form opens: reading mail, contacts and settings, drafting,
@@ -139,6 +144,56 @@ function CodeBlock({ code, label }: { code: string; label: string }) {
   );
 }
 
+/** The permission checkboxes, with the warnings for the scopes that send. */
+function ScopeFields({ offered, scopes, toggle }: { offered: McpScope[]; scopes: McpScope[]; toggle: (s: McpScope) => void }) {
+  const t = useTranslations("settings.agents");
+  const ts = useTranslations("settings.agents.scopes");
+  return (
+    <>
+      <fieldset>
+        <legend className="text-sm font-medium">{t("scopesLabel")}</legend>
+        <div className="mt-1">
+          {offered.map((s) => (
+            <CheckRow key={s} checked={scopes.includes(s)} onChange={() => toggle(s)}>
+              <span className="block">{ts(SCOPE_KEYS[s])}</span>
+              <span className="block text-xs text-muted-foreground">{ts(`${SCOPE_KEYS[s]}Hint`)}</span>
+            </CheckRow>
+          ))}
+        </div>
+      </fieldset>
+      {scopes.includes("mail.send") && (
+        <p role="alert" className="flex items-start gap-2 rounded-md bg-amber-500/10 px-3 py-2 text-xs text-amber-700 dark:text-amber-400">
+          <AlertTriangle className="mt-0.5 size-3.5 shrink-0" />
+          {t("sendWarning")}
+        </p>
+      )}
+      {scopes.includes("chat.send") && (
+        <p role="alert" className="flex items-start gap-2 rounded-md bg-amber-500/10 px-3 py-2 text-xs text-amber-700 dark:text-amber-400">
+          <AlertTriangle className="mt-0.5 size-3.5 shrink-0" />
+          {t("chatSendWarning")}
+        </p>
+      )}
+      {scopes.length === 0 && <p className="text-xs text-destructive">{t("noScope")}</p>}
+    </>
+  );
+}
+
+/** Asked for when a token gets more permissions (mounted only while asking, so no status is fetched before). */
+function AgentsReauthDialog() {
+  const t = useTranslations("settings.agents");
+  const open = useAgentsReauthStore((s) => s.pending !== null);
+  if (!open) return null;
+  return (
+    <ReauthPrompt
+      store={useAgentsReauthStore}
+      reauthenticate={reauthenticateSecurity}
+      title={t("reauthTitle")}
+      description={t("reauthDescription")}
+      idPrefix="agents-reauth"
+    />
+  );
+}
+
 /**
  * Settings → AI agents (MCP): the endpoint, tokens with scopes for AI
  * assistants (Claude Desktop, Claude Code, other MCP clients), setup
@@ -155,6 +210,7 @@ export function AgentsSettings() {
   const audit = useMcpAudit(!demo);
   const create = useCreateMcpToken();
   const revoke = useRevokeAppToken();
+  const update = useUpdateTokenScopes();
   const [adding, setAdding] = useState(false);
   const [name, setName] = useState("");
   const [scopes, setScopes] = useState<McpScope[]>(DEFAULT_SCOPES);
@@ -167,6 +223,39 @@ export function AgentsSettings() {
   const scopeLabel = (s: McpScope) => ts(SCOPE_KEYS[s]);
 
   const toggle = (s: McpScope) => setScopes((cur) => (cur.includes(s) ? cur.filter((x) => x !== s) : [...cur, s]));
+
+  // Editing one token's permissions: its id and the ticked scopes.
+  const [editing, setEditing] = useState<string | null>(null);
+  const [editScopes, setEditScopes] = useState<McpScope[]>([]);
+  const toggleEdit = (s: McpScope) => setEditScopes((cur) => (cur.includes(s) ? cur.filter((x) => x !== s) : [...cur, s]));
+  const scopesOf = (token: AppToken) => MCP_SCOPES.filter((s) => token.scope.split(/\s+/).includes(s));
+  // A scope the token has stays offered (to untick) even where it is no longer offered for new tokens.
+  const editOffered = (token: AppToken) => MCP_SCOPES.filter((s) => offered.includes(s) || scopesOf(token).includes(s));
+
+  const openEdit = (token: AppToken) => {
+    setEditing(token.id);
+    setEditScopes(scopesOf(token));
+  };
+
+  const saveEdit = (e: FormEvent, token: AppToken) => {
+    e.preventDefault();
+    if (editScopes.length === 0) return;
+    const ordered = MCP_SCOPES.filter((s) => editScopes.includes(s));
+    update.mutate(
+      { id: token.id, scopes: ordered },
+      {
+        onSuccess: () => {
+          toast.success(t("updated"));
+          setEditing(null);
+        },
+        onError: (err) => {
+          // The re-authentication was cancelled: nothing changed, the form stays open.
+          if (err instanceof ApiRequestError && err.code === "REAUTH_REQUIRED") return;
+          toast.error(t("updateFailed", { error: err.message }));
+        },
+      },
+    );
+  };
 
   const openForm = () => {
     setAdding(true);
@@ -260,30 +349,7 @@ export function AgentsSettings() {
               aria-label={t("name")}
               maxLength={64}
             />
-            <fieldset>
-              <legend className="text-sm font-medium">{t("scopesLabel")}</legend>
-              <div className="mt-1">
-                {offered.map((s) => (
-                  <CheckRow key={s} checked={scopes.includes(s)} onChange={() => toggle(s)}>
-                    <span className="block">{scopeLabel(s)}</span>
-                    <span className="block text-xs text-muted-foreground">{ts(`${SCOPE_KEYS[s]}Hint`)}</span>
-                  </CheckRow>
-                ))}
-              </div>
-            </fieldset>
-            {scopes.includes("mail.send") && (
-              <p role="alert" className="flex items-start gap-2 rounded-md bg-amber-500/10 px-3 py-2 text-xs text-amber-700 dark:text-amber-400">
-                <AlertTriangle className="mt-0.5 size-3.5 shrink-0" />
-                {t("sendWarning")}
-              </p>
-            )}
-            {scopes.includes("chat.send") && (
-              <p role="alert" className="flex items-start gap-2 rounded-md bg-amber-500/10 px-3 py-2 text-xs text-amber-700 dark:text-amber-400">
-                <AlertTriangle className="mt-0.5 size-3.5 shrink-0" />
-                {t("chatSendWarning")}
-              </p>
-            )}
-            {scopes.length === 0 && <p className="text-xs text-destructive">{t("noScope")}</p>}
+            <ScopeFields offered={offered} scopes={scopes} toggle={toggle} />
             <div className="flex gap-2">
               <Button type="submit" size="sm" disabled={!name.trim() || scopes.length === 0 || create.isPending}>
                 {tc("create")}
@@ -302,45 +368,66 @@ export function AgentsSettings() {
         {all.isError && <p className="p-4 text-sm text-destructive">{t("loadFailed")}</p>}
         {(demo || tokens?.length === 0) && !created && !adding && <p className="p-4 text-sm text-muted-foreground">{t("none")}</p>}
         {tokens?.map((token) => (
-          <div key={token.id} className="flex items-center gap-3 p-4" data-testid="mcp-token-row">
-            <div className="rounded-md bg-muted p-1.5 text-muted-foreground">
-              <Bot className="size-4" />
-            </div>
-            <div className="min-w-0 flex-1">
-              <div className="truncate text-sm font-medium">{token.name}</div>
-              <div className="mt-1 flex flex-wrap gap-1">
-                {MCP_SCOPES.filter((s) => token.scope.split(" ").includes(s)).map((s) => (
-                  <span
-                    key={s}
-                    className={cn(
-                      "rounded border px-1.5 py-0.5 text-[11px]",
-                      SENDING.includes(s) ? "border-amber-500/40 text-amber-700 dark:text-amber-400" : "border-border text-muted-foreground",
-                    )}
-                  >
-                    {scopeLabel(s)}
-                  </span>
-                ))}
+          <div key={token.id} data-testid="mcp-token-row">
+            <div className="flex items-center gap-3 p-4">
+              <div className="rounded-md bg-muted p-1.5 text-muted-foreground">
+                <Bot className="size-4" />
               </div>
-              <p className="mt-1 text-xs text-muted-foreground">
-                {t("created", { time: formatDateTime(token.created_at) })}
-                {" · "}
-                {token.last_used_at ? t("lastUsed", { ago: formatAgo(token.last_used_at).toLocaleLowerCase() }) : t("neverUsed")}
-              </p>
-              {token.expired && (
-                <p className="mt-1 text-xs text-destructive" data-testid="mcp-token-expired">
-                  {t("expired")}
+              <div className="min-w-0 flex-1">
+                <div className="truncate text-sm font-medium">{token.name}</div>
+                <div className="mt-1 flex flex-wrap gap-1">
+                  {MCP_SCOPES.filter((s) => token.scope.split(" ").includes(s)).map((s) => (
+                    <span
+                      key={s}
+                      className={cn(
+                        "rounded border px-1.5 py-0.5 text-[11px]",
+                        SENDING.includes(s) ? "border-amber-500/40 text-amber-700 dark:text-amber-400" : "border-border text-muted-foreground",
+                      )}
+                    >
+                      {scopeLabel(s)}
+                    </span>
+                  ))}
+                </div>
+                <p className="mt-1 text-xs text-muted-foreground">
+                  {t("created", { time: formatDateTime(token.created_at) })}
+                  {" · "}
+                  {token.last_used_at ? t("lastUsed", { ago: formatAgo(token.last_used_at).toLocaleLowerCase() }) : t("neverUsed")}
                 </p>
+                {token.expired && (
+                  <p className="mt-1 text-xs text-destructive" data-testid="mcp-token-expired">
+                    {t("expired")}
+                  </p>
+                )}
+              </div>
+              {editing !== token.id && (
+                <Button variant="outline" size="sm" onClick={() => openEdit(token)} aria-label={t("editNamed", { name: token.name })}>
+                  {t("edit")}
+                </Button>
               )}
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => remove(token)}
+                disabled={revoke.isPending && revoke.variables === token.id}
+                aria-label={t("revokeNamed", { name: token.name })}
+              >
+                {t("revoke")}
+              </Button>
             </div>
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={() => remove(token)}
-              disabled={revoke.isPending && revoke.variables === token.id}
-              aria-label={t("revokeNamed", { name: token.name })}
-            >
-              {t("revoke")}
-            </Button>
+            {editing === token.id && (
+              <form onSubmit={(e) => saveEdit(e, token)} className="space-y-3 px-4 pb-4" data-testid="mcp-token-edit-form">
+                <ScopeFields offered={editOffered(token)} scopes={editScopes} toggle={toggleEdit} />
+                {widensScopes(token.scope, editScopes) && <p className="text-xs text-muted-foreground">{t("widenNote")}</p>}
+                <div className="flex gap-2">
+                  <Button type="submit" size="sm" disabled={editScopes.length === 0 || update.isPending}>
+                    {tc("save")}
+                  </Button>
+                  <Button type="button" variant="outline" size="sm" onClick={() => setEditing(null)}>
+                    {tc("cancel")}
+                  </Button>
+                </div>
+              </form>
+            )}
           </div>
         ))}
       </SettingsSection>
@@ -386,6 +473,7 @@ export function AgentsSettings() {
           </div>
         ))}
       </SettingsSection>
+      <AgentsReauthDialog />
     </SettingsPage>
   );
 }

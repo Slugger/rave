@@ -1063,7 +1063,7 @@ pub fn create_router(svc: AppServices) -> Router {
         .route("/mfa/passkeys", get(mfa::passkey_list))
         .route("/mfa/second-factor/keys", get(mfa::second_factor_list))
         .route("/tokens", get(app_tokens::list_tokens).post(app_tokens::create_token))
-        .route("/tokens/{id}", delete(app_tokens::revoke_token))
+        .route("/tokens/{id}", patch(app_tokens::update_token).delete(app_tokens::revoke_token))
         .route("/mcp/audit", get(crate::mcp::audit_log))
         .layer(middleware::from_fn(auth_guard))
         .layer(middleware::from_fn(csrf_protection));

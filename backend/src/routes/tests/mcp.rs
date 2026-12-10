@@ -920,6 +920,101 @@ async fn mcp_tokens_are_made_with_scopes_and_never_mixed() {
     }
 }
 
+async fn patch_token(app: &Router, headers: &[(&'static str, String)], bearer: Option<&str>, id: &str, scopes: Value) -> (StatusCode, Value) {
+    let mut req = Request::builder()
+        .method("PATCH")
+        .uri(format!("/api/tokens/{id}"))
+        .header("x-requested-with", "XMLHttpRequest")
+        .header("content-type", "application/json");
+    for (k, v) in headers {
+        req = req.header(*k, v);
+    }
+    if let Some(t) = bearer {
+        req = req.header("authorization", format!("Bearer {t}"));
+    }
+    let resp = app.clone().oneshot(req.body(Body::from(json!({ "scopes": scopes }).to_string())).unwrap()).await.unwrap();
+    let status = resp.status();
+    (status, serde_json::from_slice(&resp.into_body().collect().await.unwrap().to_bytes()).unwrap_or(Value::Null))
+}
+
+async fn stored_scope(server_db: &crate::db::server::ServerDb, id: &str) -> String {
+    let id = id.to_string();
+    crate::db::server::with_server_db(server_db, move |c| crate::db::app_tokens::find(c, &id)).await.unwrap().unwrap().scope
+}
+
+#[tokio::test]
+async fn token_scopes_are_changed_by_their_owner_and_widened_only_after_reauth() {
+    let store = test_store();
+    let (browser_id, account_id, session_token) = setup_test_account(&store, LOGIN);
+    let data = TempDir::new().unwrap();
+    let user_hash = crate::auth::user_data::hash_email(LOGIN);
+    provision_user_db(data.path().to_str().unwrap(), &user_hash);
+    let server_db = Arc::new(crate::db::server::ServerDb::open_in_memory());
+    let admin = Arc::new(crate::routes::admin::AdminState::default());
+    let app = create_router(AppServices {
+        config: Arc::new((*test_config_with_imap("/tmp", data.path().to_str().unwrap())).clone()),
+        store,
+        db_pool_manager: test_db_pool_manager(data.path().to_str().unwrap()),
+        server_db: server_db.clone(),
+        admin: admin.clone(),
+        ..test_services("/tmp")
+    });
+    let headers = auth_headers(&browser_id, &account_id, &session_token);
+    let id_of = |t: &str| tokens::parse(t).unwrap().0.to_string();
+    let agent = mint(&server_db, &user_hash, "mail.read mail.draft").await;
+    let badge = mint(&server_db, &user_hash, "unread:read").await;
+    let others = mint(&server_db, &crate::auth::user_data::hash_email("bob@example.com"), "mail.read mail.draft").await;
+    let (agent_id, badge_id, others_id) = (id_of(&agent), id_of(&badge), id_of(&others));
+
+    // Narrowing needs no re-authentication, and is logged.
+    let (status, v) = patch_token(&app, &headers, None, &agent_id, json!(["mail.read"])).await;
+    assert_eq!(status, StatusCode::OK, "{v}");
+    assert_eq!(v["scope"], "mail.read");
+    assert_eq!(stored_scope(&server_db, &agent_id).await, "mail.read");
+    let conn = test_open_db(data.path().to_str().unwrap(), &user_hash);
+    let (tool, summary): (String, String) =
+        conn.query_row("SELECT tool, args_summary FROM mcp_audit ORDER BY id DESC LIMIT 1", [], |r| Ok((r.get(0)?, r.get(1)?))).unwrap();
+    assert_eq!(tool, "scopes_changed");
+    assert_eq!(serde_json::from_str::<Value>(&summary).unwrap(), json!({ "from": "mail.read mail.draft", "to": "mail.read" }));
+
+    // Widening without a fresh re-authentication is refused.
+    let (status, v) = patch_token(&app, &headers, None, &agent_id, json!(["mail.read", "mail.send"])).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED, "{v}");
+    assert_eq!(v["error"]["code"], "REAUTH_REQUIRED");
+    assert_eq!(stored_scope(&server_db, &agent_id).await, "mail.read");
+    // A stale one is not enough either.
+    admin.stamp_ago(&account_id, crate::routes::admin::REAUTH_TTL + std::time::Duration::from_secs(5));
+    let (status, _) = patch_token(&app, &headers, None, &agent_id, json!(["mail.read", "mail.send"])).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    admin.stamp_ago(&account_id, std::time::Duration::from_secs(1));
+    let (status, v) = patch_token(&app, &headers, None, &agent_id, json!(["mail.send", "mail.read"])).await;
+    assert_eq!(status, StatusCode::OK, "{v}");
+    assert_eq!(stored_scope(&server_db, &agent_id).await, "mail.read mail.send");
+
+    // Invalid scopes, none, or the badge scope are refused.
+    for bad in [json!([]), json!(["mail.everything"]), json!(["unread:read"]), json!(["mail.read", "unread:read"])] {
+        let (status, _) = patch_token(&app, &headers, None, &agent_id, bad.clone()).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{bad}");
+    }
+    #[cfg(not(feature = "matrix"))]
+    {
+        let (status, _) = patch_token(&app, &headers, None, &agent_id, json!(["chat.read"])).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "chat scopes need the matrix feature");
+    }
+    // A badge token never becomes an agent token.
+    let (status, _) = patch_token(&app, &headers, None, &badge_id, json!(["mail.read"])).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(stored_scope(&server_db, &badge_id).await, "unread:read");
+    // Another user's token is not found.
+    let (status, _) = patch_token(&app, &headers, None, &others_id, json!(["mail.read"])).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    assert_eq!(stored_scope(&server_db, &others_id).await, "mail.read mail.draft");
+    // An app token cannot call it, its own id included.
+    let (status, _) = patch_token(&app, &[], Some(&agent), &agent_id, json!(["mail.read"])).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    assert_eq!(stored_scope(&server_db, &agent_id).await, "mail.read mail.send");
+}
+
 // ---------------------------------------------------------------------------
 // Hardening
 // ---------------------------------------------------------------------------

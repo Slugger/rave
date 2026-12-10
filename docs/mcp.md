@@ -95,7 +95,14 @@ agents, so your password is never sent to another server.
 New tokens have the reading scopes ticked (`mail.read`, `calendar.read`, `tasks.read`,
 `contacts.read`, `settings.read`) and `mail.draft`; `mail.organize`, `mail.send` and the scopes
 that change the calendar, tasks or contacts are not ticked. Tokens made before a scope existed do
-not get it: create a new token for the new tools.
+not get it: add it with **Edit permissions** on the token, or create a new token.
+
+**Edit permissions** on a token in Settings → AI agents changes its scopes; the token itself stays
+the same, so the agent keeps working with the new permissions from its next call. Removing a
+permission takes effect at once. Adding one asks for your password again (and your second step,
+if you have one), as changes to how you sign in do; you are not asked again for ten minutes.
+Each change is logged under Activity as `scopes_changed` with the old and new scopes. Badge
+tokens have no permissions to edit and never become agent tokens.
 
 The chat scopes exist only on servers built with chat (the `matrix` feature), and Settings → AI
 agents offers them only when chat is set up. Neither is ticked for a new token: chats are
