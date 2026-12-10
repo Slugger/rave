@@ -1385,6 +1385,11 @@
         "label": "Berichtindeling",
         "description": "Bubbels of compacte berichten, per netwerk of altijd",
         "keywords": "chat, indeling, bubbels, compact, berichten, slack, whatsapp"
+      },
+      "chatNotifications": {
+        "label": "Chatmeldingen",
+        "description": "Meldingen voor nieuwe chatberichten, per netwerk",
+        "keywords": "chat, meldingen, push, whatsapp, signal, matrix, dempen"
       }
     },
     "mailbox": {
@@ -1947,7 +1952,14 @@
       "retention30": "30 dagen",
       "retention90": "90 dagen",
       "retention365": "1 jaar",
-      "retentionForever": "Altijd"
+      "retentionForever": "Altijd",
+      "notifyTitle": "Meldingen",
+      "notifyDescription": "Een melding op je apparaten wanneer er een chatbericht binnenkomt, zoals bij nieuwe e-mail. Nooit voor je eigen berichten, chats die je hebt gedempt of de chat die je open hebt.",
+      "notify": "Meldingen voor nieuwe chatberichten",
+      "notifyRowDescription": "Op al je apparaten; zet hieronder losse netwerken uit",
+      "notifyOtherRooms": "Andere Matrix-chats",
+      "notifyNetwork": "Meldingen van {network}",
+      "notifySaveFailed": "Opslaan mislukt: {error}"
     }
   },
   "mailList": {

@@ -1385,6 +1385,11 @@
         "label": "Beskedlayout",
         "description": "Bobler eller kompakte beskeder, pr. netværk eller altid",
         "keywords": "chat, layout, bobler, kompakt, beskeder, slack, whatsapp"
+      },
+      "chatNotifications": {
+        "label": "Chatnotifikationer",
+        "description": "Notifikationer om nye chatbeskeder, pr. netværk",
+        "keywords": "chat, notifikationer, push, whatsapp, signal, matrix, lydløs"
       }
     },
     "mailbox": {
@@ -1947,7 +1952,14 @@
       "retention30": "30 dage",
       "retention90": "90 dage",
       "retention365": "1 år",
-      "retentionForever": "Altid"
+      "retentionForever": "Altid",
+      "notifyTitle": "Notifikationer",
+      "notifyDescription": "En notifikation på dine enheder, når der kommer en chatbesked, som ved ny mail. Aldrig for dine egne beskeder, chats du har slået lyden fra eller den chat, du har åben.",
+      "notify": "Notifikationer om nye chatbeskeder",
+      "notifyRowDescription": "På alle dine enheder; slå enkelte netværk fra nedenfor",
+      "notifyOtherRooms": "Andre Matrix-chats",
+      "notifyNetwork": "Notifikationer fra {network}",
+      "notifySaveFailed": "Kunne ikke gemme: {error}"
     }
   },
   "mailList": {

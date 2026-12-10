@@ -1385,6 +1385,11 @@
         "label": "Layout das mensagens",
         "description": "Balões ou mensagens compactas, por rede ou sempre",
         "keywords": "chat, conversa, layout, balões, compacto, mensagens, slack, whatsapp"
+      },
+      "chatNotifications": {
+        "label": "Notificações de chat",
+        "description": "Notificações de novas mensagens de chat, por rede",
+        "keywords": "chat, notificações, push, whatsapp, signal, matrix, silenciar"
       }
     },
     "mailbox": {
@@ -1947,7 +1952,14 @@
       "retention30": "30 dias",
       "retention90": "90 dias",
       "retention365": "1 ano",
-      "retentionForever": "Sempre"
+      "retentionForever": "Sempre",
+      "notifyTitle": "Notificações",
+      "notifyDescription": "Uma notificação nos seus dispositivos quando chega uma mensagem de chat, como para novos e-mails. Nunca para as suas próprias mensagens, chats silenciados ou o chat que tem aberto.",
+      "notify": "Notificações de novas mensagens de chat",
+      "notifyRowDescription": "Em todos os seus dispositivos; desative redes individuais abaixo",
+      "notifyOtherRooms": "Outros chats Matrix",
+      "notifyNetwork": "Notificações de {network}",
+      "notifySaveFailed": "Não foi possível guardar: {error}"
     }
   },
   "mailList": {

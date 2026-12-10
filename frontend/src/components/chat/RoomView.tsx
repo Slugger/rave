@@ -6,7 +6,7 @@ import { ChatMediaView } from "./ChatMedia";
 import { AttachButton, useChatFiles } from "./ChatFiles";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
-import { TIMELINE_PAGE, useChatTimeline, useMarkChatRead, useSendChatMessage } from "@/hooks/useChat";
+import { TIMELINE_PAGE, useChatTimeline, useChatViewing, useMarkChatRead, useSendChatMessage } from "@/hooks/useChat";
 import { useDisplayPreferences } from "@/hooks/useDisplayPreferences";
 import { avatarColor, avatarInitial } from "@/lib/avatar";
 import { chatLayoutFor, roomTitle, type ChatLayout } from "@/lib/chat";
@@ -141,6 +141,7 @@ export function RoomView({ room, onBack }: { room: ChatRoom; onBack?: () => void
   const messages = timeline.data?.messages ?? [];
   const send = useSendChatMessage(room.id);
   const markRead = useMarkChatRead();
+  useChatViewing(room.id);
   const [text, setText] = useState("");
   const [pending, setPending] = useState<Pending[]>([]);
   const nextKey = useRef(0);

@@ -53,16 +53,31 @@ yq -I4 e -i '
 # newest 100 conversations become rooms at once, the others when a message
 # arrives, each with its last 50 messages (backfill above). Signal gives a
 # linked device no history, so there only missed messages are caught up.
-# Ghost names without the " (WA)" suffix (Rave shows the network itself);
-# not the phone's contact names, which other users of the server would see.
+# Ghost names without the " (WA)" suffix (Rave shows the network itself).
+# The names saved in the phone's contacts only with CONTACT_NAMES=true
+# (CHAT_CONTACT_NAMES in .env): a ghost is shared by every user of the
+# server, so the others would see one user's names for their contacts. Off,
+# someone WhatsApp knows no push name for is named by their number, and Rave
+# shows the user's own contact for that number instead.
+WA_NAME='.BusinessName .PushName .Phone .RedactedPhone'
+SIGNAL_NAME='.ProfileName .PhoneNumber .Username'
+if [ "${CONTACT_NAMES:-false}" = true ]; then
+  WA_NAME=".FullName $WA_NAME"
+  SIGNAL_NAME=".Nickname .ContactName $SIGNAL_NAME"
+fi
+export WA_TEMPLATE="{{or $WA_NAME \"Unknown user\"}}"
+export SIGNAL_TEMPLATE="{{or $SIGNAL_NAME \"Unknown user\"}}"
 case $BRIDGE in
   whatsapp) yq -I4 e -i '
     .network.os_name = "Rave" |
-    .network.displayname_template = "{{or .BusinessName .PushName .Phone .RedactedPhone \"Unknown user\"}}" |
+    .network.displayname_template = strenv(WA_TEMPLATE) |
     .network.history_sync.max_initial_conversations = 100 |
     .network.history_sync.request_full_sync = false
   ' /data/config.yaml ;;
-  signal) yq -I4 e -i '.network.device_name = "Rave"' /data/config.yaml ;;
+  signal) yq -I4 e -i '
+    .network.device_name = "Rave" |
+    .network.displayname_template = strenv(SIGNAL_TEMPLATE)
+  ' /data/config.yaml ;;
 esac
 
 exec /docker-run.sh

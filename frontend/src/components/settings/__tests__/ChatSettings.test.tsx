@@ -29,6 +29,7 @@ const qr = (data: string): BridgeStep => ({
 });
 
 function setup() {
+  let notify = { enabled: true, sound: true, folders: ["INBOX"], updated_at: "", chat_enabled: true, chat_muted_networks: [] as string[] };
   // What GET …/login answers (the polling fallback).
   let current: BridgeLoginStatus | null = null;
   const fetchMock = stubChatServer({
@@ -61,6 +62,11 @@ function setup() {
     "DELETE /chat/bridges/whatsapp/logins/4670000000": () => json(200, { status: "ok" }),
     "GET /settings/display": () => json(200, { chat_layout: "auto" }),
     "PUT /settings/display": (body) => json(200, { chat_layout: (body as { chat_layout: string }).chat_layout }),
+    "GET /settings/notifications": () => json(200, notify),
+    "PUT /settings/notifications": (body) => {
+      notify = { ...notify, ...(body as object) };
+      return json(200, notify);
+    },
   });
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   render(
@@ -177,5 +183,21 @@ describe("ChatSettings networks", () => {
     fireEvent.click(within(group).getByRole("button", { name: "Compact" }));
     await waitFor(() => expect(callsTo(fetchMock, "PUT", "/settings/display")).toHaveLength(1));
     expect(JSON.parse(String(callsTo(fetchMock, "PUT", "/settings/display")[0][1]?.body))).toEqual({ chat_layout: "compact" });
+  });
+
+  it("turns chat notifications off per network and overall", async () => {
+    const { fetchMock } = setup();
+    const section = await screen.findByRole("switch", { name: "Notifications from Signal" });
+    expect(screen.getByRole("switch", { name: "Notifications from WhatsApp" }).getAttribute("aria-checked")).toBe("true");
+    expect(screen.getByRole("switch", { name: "Notifications from Other Matrix chats" })).toBeTruthy();
+    fireEvent.click(section);
+    await waitFor(() => expect(callsTo(fetchMock, "PUT", "/settings/notifications")).toHaveLength(1));
+    expect(JSON.parse(String(callsTo(fetchMock, "PUT", "/settings/notifications")[0][1]?.body))).toEqual({ chat_muted_networks: ["signal"] });
+    await waitFor(() => expect(screen.getByRole("switch", { name: "Notifications from Signal" }).getAttribute("aria-checked")).toBe("false"));
+
+    fireEvent.click(screen.getByRole("switch", { name: "New chat message notifications" }));
+    await waitFor(() => expect(callsTo(fetchMock, "PUT", "/settings/notifications")).toHaveLength(2));
+    expect(JSON.parse(String(callsTo(fetchMock, "PUT", "/settings/notifications")[1][1]?.body))).toEqual({ chat_enabled: false });
+    await waitFor(() => expect((screen.getByRole("switch", { name: "Notifications from WhatsApp" }) as HTMLButtonElement).disabled).toBe(true));
   });
 });

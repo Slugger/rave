@@ -15,7 +15,8 @@
 //!   not reactions, state or redactions), or null. `is_group`: the
 //!   bridge's room type, else not when direct, else more than two joined
 //!   members besides bridge bots.
-//! - `GET /rooms/{id}/timeline?back=N` (paginate back N events first) →
+//! - `GET /rooms/{id}/timeline?back=N` (older events loaded until there
+//!   are at least N messages or the room's start; a total, not a step) →
 //!   `{messages: [{event_id, sender, sender_name, own, ts, body, formatted,
 //!   msgtype, filename, kind}], utd, prev_available}`, oldest first. `kind`:
 //!   `message` (`body` the text), `media` (`msgtype` m.image/m.file/m.video/
@@ -40,6 +41,9 @@
 //! - `POST /rooms/{id}/messages` `{body}` (Markdown) → `{status: "queued"}`.
 //! - `POST /rooms/{id}/read` `{event_id}` → `{status: "ok"}`: read receipt
 //!   and read marker up to that event.
+//! - `POST /viewing` `{room, open}` → `{status: "ok"}`: a window shows the
+//!   room in front (repeated at least every minute) or stopped; no push for
+//!   its messages while it does.
 //! - Unknown or not joined room → 404 `NOT_FOUND`; a malformed room ID → 400.
 //! - `GET /bridges/{id}/login` → while running `{login_id, step}`; for 10
 //!   minutes after it ended `{login_id, finished: {result: "complete" |
@@ -197,13 +201,31 @@ pub async fn rooms(Extension(session): Extension<SessionState>) -> Result<Respon
 
 #[derive(Deserialize)]
 pub struct TimelineQuery {
-    /// Paginate back this many events first (0: what is loaded).
+    /// Load older events until at least this many messages are there, or
+    /// the room's start (0: what is loaded).
     #[serde(default)]
     pub back: u16,
 }
 
+/// Most messages `back` asks for.
+const MAX_BACK: usize = 2000;
+/// Events per back-pagination request.
+const PAGE_EVENTS: u16 = 50;
+/// Longest wait for the timeline to show what a pagination brought.
+const SETTLE: std::time::Duration = std::time::Duration::from_millis(500);
+/// Back-pagination requests per timeline call at most (a room of
+/// reactions and state events does not keep it busy).
+const MAX_PAGES: usize = 20;
+
+/// Whether a timeline item is listed (the timeline route skips the rest).
+fn listed(content: &TimelineItemContent) -> bool {
+    matches!(content, TimelineItemContent::MsgLike(_) | TimelineItemContent::CallInvite | TimelineItemContent::RtcNotification { .. })
+}
+
 /// `GET /api/chat/rooms/{id}/timeline?back=N`: the loaded timeline, messages
-/// only, oldest first, with why a message cannot be read.
+/// only, oldest first, with why a message cannot be read. `back` is a total,
+/// not a step: asking for the same number again (a refetch after a new
+/// message) loads nothing more.
 pub async fn timeline(
     Extension(session): Extension<SessionState>,
     Path(id): Path<String>,
@@ -212,18 +234,38 @@ pub async fn timeline(
     let c = client(&session.user_hash).await?;
     let room = joined_room(&c.client, &id)?;
     let t = c.timeline(room.room_id()).await.map_err(AppError::InternalError)?;
-    let mut hit_start = None;
-    if q.back > 0 {
-        let start = t.paginate_backwards(q.back.min(500)).await.map_err(|e| AppError::InternalError(e.to_string()))?;
-        hit_start = Some(start);
-    }
-    let hit_start = match hit_start {
-        Some(h) => h,
-        None => match t.live_back_pagination_status().await {
-            Some((PaginationStatus::Idle { hit_timeline_start }, _)) => hit_timeline_start,
-            _ => false,
-        },
+    let want = usize::from(q.back).min(MAX_BACK);
+    let mut hit_start = match t.live_back_pagination_status().await {
+        Some((PaginationStatus::Idle { hit_timeline_start }, _)) => hit_timeline_start,
+        _ => false,
     };
+    // A pagination can come back with nothing new (the SDK first shows what
+    // it held back, or the server sent only state): go on until there are
+    // enough messages, the start or the page limit.
+    let listed_count = |items: &matrix_sdk_ui::eyeball_im::Vector<std::sync::Arc<matrix_sdk_ui::timeline::TimelineItem>>| {
+        items.iter().filter(|i| i.as_event().is_some_and(|e| listed(e.content()))).count()
+    };
+    for _ in 0..MAX_PAGES {
+        if hit_start {
+            break;
+        }
+        let before = t.items().await;
+        if listed_count(&before) >= want {
+            break;
+        }
+        hit_start = t.paginate_backwards(PAGE_EVENTS).await.map_err(|e| AppError::InternalError(e.to_string()))?;
+        // The timeline takes the new events in a moment after the
+        // pagination returns: wait for them (briefly), or the next round
+        // would count too few and page further than asked.
+        let settle = std::time::Instant::now() + SETTLE;
+        while t.items().await.len() == before.len() && std::time::Instant::now() < settle {
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+    }
+    if hit_start {
+        // The last page, too.
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
     let (mut messages, mut utd) = (Vec::new(), 0);
     let other = |kind: &'static str| Shown { kind, ..Default::default() };
     let mut names: std::collections::HashMap<String, String> = std::collections::HashMap::new();
@@ -262,7 +304,7 @@ pub async fn timeline(
         let sender = ev.sender().as_str();
         let sender_name = match (names.get(sender), ev.sender_profile()) {
             (Some(n), _) => n.clone(),
-            (None, TimelineDetails::Ready(p)) if p.display_name.is_some() => p.display_name.clone().unwrap_or_default(),
+            (None, TimelineDetails::Ready(p)) if p.display_name.is_some() => c.meta.contact_name(p.display_name.clone().unwrap_or_default()).await,
             (None, _) => c.meta.sender_name(&room, sender).await,
         };
         names.insert(sender.to_string(), sender_name.clone());
@@ -319,6 +361,21 @@ pub async fn read(
     let event_id = OwnedEventId::try_from(b.event_id.as_str()).map_err(|_| AppError::BadRequest("bad event id".to_string()))?;
     let receipts = Receipts::new().fully_read_marker(event_id.clone()).public_read_receipt(event_id);
     room.send_multiple_receipts(receipts).await.map_err(|e| AppError::InternalError(format!("read receipt: {e}")))?;
+    Ok(Json(json!({ "status": "ok" })).into_response())
+}
+
+#[derive(Deserialize)]
+pub struct ViewingBody {
+    pub room: String,
+    pub open: bool,
+}
+
+/// `POST /api/chat/viewing` `{room, open}`: a window shows the room in front
+/// (`open`, repeated at least every minute while it does) or no longer does.
+/// No push for that room's messages meanwhile.
+pub async fn viewing(Extension(session): Extension<SessionState>, Json(b): Json<ViewingBody>) -> Result<Response, AppError> {
+    let c = client(&session.user_hash).await?;
+    c.viewing.set(room_id(&b.room)?, b.open, std::time::Instant::now());
     Ok(Json(json!({ "status": "ok" })).into_response())
 }
 

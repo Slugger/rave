@@ -1385,6 +1385,11 @@
         "label": "Meldingsoppsett",
         "description": "Bobler eller kompakte meldinger, per nettverk eller alltid",
         "keywords": "chat, oppsett, bobler, kompakt, meldinger, slack, whatsapp"
+      },
+      "chatNotifications": {
+        "label": "Chatvarsler",
+        "description": "Varsler om nye chatmeldinger, per nettverk",
+        "keywords": "chat, varsler, push, whatsapp, signal, matrix, demp"
       }
     },
     "mailbox": {
@@ -1947,7 +1952,14 @@
       "retention30": "30 dager",
       "retention90": "90 dager",
       "retention365": "1 år",
-      "retentionForever": "Alltid"
+      "retentionForever": "Alltid",
+      "notifyTitle": "Varsler",
+      "notifyDescription": "Et varsel på enhetene dine når en chatmelding kommer, som for ny e-post. Aldri for dine egne meldinger, chatter du har dempet eller chatten du har åpen.",
+      "notify": "Varsler om nye chatmeldinger",
+      "notifyRowDescription": "På alle enhetene dine; slå av enkeltnettverk nedenfor",
+      "notifyOtherRooms": "Andre Matrix-chatter",
+      "notifyNetwork": "Varsler fra {network}",
+      "notifySaveFailed": "Kunne ikke lagre: {error}"
     }
   },
   "mailList": {

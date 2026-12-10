@@ -1385,6 +1385,11 @@
         "label": "Nachrichtenlayout",
         "description": "Blasen oder kompakte Nachrichten, je Netzwerk oder immer",
         "keywords": "chat, layout, blasen, kompakt, nachrichten, slack, whatsapp"
+      },
+      "chatNotifications": {
+        "label": "Chat-Benachrichtigungen",
+        "description": "Benachrichtigungen für neue Chatnachrichten, pro Netzwerk",
+        "keywords": "chat, benachrichtigungen, push, whatsapp, signal, matrix, stumm"
       }
     },
     "mailbox": {
@@ -1947,7 +1952,14 @@
       "retention30": "30 Tage",
       "retention90": "90 Tage",
       "retention365": "1 Jahr",
-      "retentionForever": "Immer"
+      "retentionForever": "Immer",
+      "notifyTitle": "Benachrichtigungen",
+      "notifyDescription": "Eine Benachrichtigung auf deinen Geräten, wenn eine Chatnachricht eintrifft, wie bei neuer E-Mail. Nie für deine eigenen Nachrichten, stummgeschaltete Chats oder den Chat, den du offen hast.",
+      "notify": "Benachrichtigungen für neue Chatnachrichten",
+      "notifyRowDescription": "Auf allen deinen Geräten; einzelne Netzwerke unten ausschalten",
+      "notifyOtherRooms": "Andere Matrix-Chats",
+      "notifyNetwork": "Benachrichtigungen von {network}",
+      "notifySaveFailed": "Speichern fehlgeschlagen: {error}"
     }
   },
   "mailList": {

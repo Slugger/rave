@@ -1385,6 +1385,11 @@
         "label": "Diseño de los mensajes",
         "description": "Burbujas o mensajes compactos, según la red o siempre",
         "keywords": "chat, diseño, burbujas, compacto, mensajes, slack, whatsapp"
+      },
+      "chatNotifications": {
+        "label": "Notificaciones de chat",
+        "description": "Notificaciones de nuevos mensajes de chat, por red",
+        "keywords": "chat, notificaciones, push, whatsapp, signal, matrix, silenciar"
       }
     },
     "mailbox": {
@@ -1947,7 +1952,14 @@
       "retention30": "30 días",
       "retention90": "90 días",
       "retention365": "1 año",
-      "retentionForever": "Siempre"
+      "retentionForever": "Siempre",
+      "notifyTitle": "Notificaciones",
+      "notifyDescription": "Una notificación en tus dispositivos cuando llega un mensaje de chat, como con el correo nuevo. Nunca para tus propios mensajes, los chats que silenciaste ni el chat que tienes abierto.",
+      "notify": "Notificaciones de nuevos mensajes de chat",
+      "notifyRowDescription": "En todos tus dispositivos; desactiva redes concretas abajo",
+      "notifyOtherRooms": "Otros chats de Matrix",
+      "notifyNetwork": "Notificaciones de {network}",
+      "notifySaveFailed": "No se pudo guardar: {error}"
     }
   },
   "mailList": {

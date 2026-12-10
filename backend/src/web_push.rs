@@ -687,21 +687,27 @@ impl WebPush {
     }
 
     /// A chat message the user's push rules say to notify about (feature
-    /// `matrix`): "<sender> in <room>", the text when it was decrypted, one
-    /// notification per room, kind `chat`.
+    /// `matrix`): "<sender> in <room>", a short preview of the text when it
+    /// was decrypted, one notification per room, kind `chat`. Not when
+    /// notifications, chat notifications or those of the room's network
+    /// (`None`: a Matrix room not bridged) are off.
     #[cfg(feature = "matrix")]
-    pub async fn push_chat(&self, user_hash: &str, room_id: &str, room: &str, sender: &str, body: Option<&str>) -> Result<(), String> {
+    pub async fn push_chat(&self, user_hash: &str, room_id: &str, room: &str, sender: &str, body: Option<&str>, network: Option<&str>) -> Result<(), String> {
         let subs = self.store.list(user_hash).await;
         if subs.is_empty() {
             tracing::debug!("Chat push: no devices");
             return Ok(());
         }
-        let (enabled, sound) = self.enabled_and_sound(user_hash).await;
-        if !enabled {
+        let prefs = db::pool::with_user_db(&self.db_pool_manager, user_hash, db::notification_preferences::get_preferences)
+            .await
+            .map_err(|e| format!("DB error: {e}"))?;
+        if !prefs.chat_notifies(network) {
+            tracing::debug!(network = network.unwrap_or("matrix"), "Chat push: off in the settings");
             return Ok(());
         }
+        let sound = prefs.sound;
         let title = if sender == room { sender.to_string() } else { format!("{sender} in {room}") };
-        let body: String = body.unwrap_or("New message").chars().take(200).collect();
+        let body = clip_chars(body.filter(|b| !b.trim().is_empty()).unwrap_or("New message"), CHAT_PREVIEW_CHARS);
         let payload = Payload {
             title,
             body,
@@ -966,6 +972,10 @@ fn badge_payload(unread: u32) -> Payload {
         silent: false,
     }
 }
+
+/// Longest chat message preview in a push.
+#[cfg(feature = "matrix")]
+const CHAT_PREVIEW_CHARS: usize = 120;
 
 /// Longest title and location in a reminder: a long SUMMARY would not fit the
 /// 4 KB a push service accepts.
@@ -1505,7 +1515,7 @@ mod tests {
             db::pool::with_user_db(&pool, USER, move |c| {
                 db::notification_preferences::update_preferences(
                     c,
-                    &db::notification_preferences::UpdateNotificationPreferences { enabled: Some(true), sound: Some(sound), folders: None },
+                    &db::notification_preferences::UpdateNotificationPreferences { enabled: Some(true), sound: Some(sound), folders: None, ..Default::default() },
                 )
                 .map(|_| ())
             })

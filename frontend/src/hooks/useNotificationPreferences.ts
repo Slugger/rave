@@ -8,12 +8,18 @@ export interface NotificationPreferences {
   sound: boolean;
   folders: string[];
   updated_at: string;
+  /** Chat messages notify (Settings → Chat); apart from mail's `enabled`. */
+  chat_enabled?: boolean;
+  /** Networks whose chats do not notify (`matrix`: rooms not bridged). */
+  chat_muted_networks?: string[];
 }
 
 interface UpdateNotificationPreferences {
   enabled?: boolean;
   sound?: boolean;
   folders?: string[];
+  chat_enabled?: boolean;
+  chat_muted_networks?: string[];
 }
 
 export function useNotificationPreferences() {

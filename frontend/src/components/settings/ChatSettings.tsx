@@ -4,6 +4,7 @@ import { useState } from "react";
 import { MessageCircle, Plus } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
+import { Switch } from "@/components/ui/switch";
 import {
   useChatBridges,
   useChatState,
@@ -12,6 +13,7 @@ import {
   useRemoveBridgeAccount,
 } from "@/hooks/useChat";
 import { useDisplayPreferences } from "@/hooks/useDisplayPreferences";
+import { useNotificationPreferences, useUpdateNotificationPreferences } from "@/hooks/useNotificationPreferences";
 import { networkName, type ChatLayoutPref, type ChatMediaRetention } from "@/lib/chat";
 import { useTranslations } from "@/lib/i18n";
 import type { BridgeLogin, ChatBridge } from "@/types/chat";
@@ -158,6 +160,48 @@ function LayoutSetting() {
 }
 
 /**
+ * Push notifications for new chat messages: on or off, and per network (the
+ * bridges' networks, and Matrix for rooms not bridged). Never for the user's
+ * own messages, rooms muted in Matrix or the room open in front.
+ */
+function NotifySetting({ bridgesAvailable }: { bridgesAvailable: boolean }) {
+  const t = useTranslations("settings.chat");
+  const { data: prefs } = useNotificationPreferences();
+  const update = useUpdateNotificationPreferences();
+  const bridges = useChatBridges(bridgesAvailable);
+  if (!prefs) return null;
+  const on = prefs.chat_enabled ?? true;
+  const muted = prefs.chat_muted_networks ?? [];
+  const bridged = [...new Set((bridges.data?.bridges ?? []).map((b) => String(b.network ?? b.id).toLowerCase()))];
+  const networks = bridged.length > 0 ? [...bridged, "matrix"] : [];
+  const save = (data: { chat_enabled?: boolean; chat_muted_networks?: string[] }) =>
+    update.mutate(data, { onError: (err) => toast.error(t("notifySaveFailed", { error: err.message })) });
+  const setNetwork = (network: string, notify: boolean) =>
+    save({ chat_muted_networks: notify ? muted.filter((n) => n !== network) : [...muted, network] });
+
+  return (
+    <SettingsSection id="setting-chat-notifications" title={t("notifyTitle")} description={t("notifyDescription")}>
+      <SettingsRow label={t("notify")} description={t("notifyRowDescription")}>
+        <Switch aria-label={t("notify")} checked={on} onChange={(v) => save({ chat_enabled: v })} disabled={update.isPending} />
+      </SettingsRow>
+      {networks.map((n) => {
+        const label = n === "matrix" ? t("notifyOtherRooms") : networkName(n);
+        return (
+          <SettingsRow key={n} label={label} className="py-3 pl-8">
+            <Switch
+              aria-label={t("notifyNetwork", { network: label })}
+              checked={!muted.includes(n)}
+              onChange={(v) => setNetwork(n, v)}
+              disabled={!on || update.isPending}
+            />
+          </SettingsRow>
+        );
+      })}
+    </SettingsSection>
+  );
+}
+
+/**
  * Settings → Chat: turn chat on (Rave keeps the chats on this server) or off,
  * how messages are laid out, and connect accounts on other networks
  * (WhatsApp, Signal, ...) through the server's bridges.
@@ -202,6 +246,7 @@ export function ChatSettings() {
         </SettingsRow>
       </SettingsSection>
       {state.connected && <LayoutSetting />}
+      {state.connected && <NotifySetting bridgesAvailable={state.bridges_available} />}
       {state.connected && state.bridges_available && <Networks />}
     </SettingsPage>
   );

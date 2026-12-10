@@ -25,7 +25,9 @@
 pub mod bridges;
 pub mod internal;
 pub mod media;
+pub mod names;
 pub mod rooms;
+pub mod supervise;
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -66,6 +68,9 @@ const ACCOUNT_FILE: &str = "matrix-account.bin";
 /// How often invites are looked over for bridge portals to join, besides
 /// when one arrives.
 const INVITE_SWEEP: Duration = Duration::from_secs(10);
+/// How often rooms still shown as invites are checked against the rooms the
+/// homeserver says the user has joined (first after this long, too).
+const STALE_INVITE_SWEEP: Duration = Duration::from_secs(60);
 /// Joining a portal is tried this often before it is left as an invite.
 const MAX_JOIN_ATTEMPTS: u8 = 3;
 /// Starting a stored client at boot is retried this often.
@@ -73,11 +78,22 @@ const START_RETRIES: u32 = 12;
 /// Longest wait between retries (start at boot, sync after an error).
 const MAX_BACKOFF: Duration = Duration::from_secs(300);
 const DEFAULT_MAX_CLIENTS: usize = 20;
+/// Rebuilds of a client this long apart start the backoff over.
+const REBUILD_QUIET: Duration = Duration::from_secs(3600);
+
+/// Wait before the `n`th rebuild in a row: 10 s, doubling, at most
+/// [`MAX_BACKOFF`].
+fn rebuild_delay(n: u32) -> Duration {
+    (Duration::from_secs(10) * 2u32.saturating_pow(n.saturating_sub(1).min(10))).min(MAX_BACKOFF)
+}
 /// Connections per SDK store: the default is four per physical core, far
 /// more than one user's sync needs.
 const STORE_POOL: usize = 4;
 /// At most one `ChatRoomUpdate` per room this often.
 const ROOM_UPDATE_GAP: Duration = Duration::from_secs(1);
+/// A room the web app says it shows counts as open this long after it last
+/// said so (it repeats while the room is in front).
+const VIEWING_TTL: Duration = Duration::from_secs(90);
 /// How often the user's own bridge ghosts are looked up again, besides after
 /// a bridge login.
 const OWN_GHOSTS_REFRESH: Duration = Duration::from_secs(600);
@@ -89,7 +105,7 @@ pub fn global() -> Option<&'static Arc<MatrixManager>> {
 }
 
 /// Set up the manager and start the clients of users who connected before.
-pub async fn init(data_dir: &str, event_bus: Arc<EventBus>) -> Result<(), String> {
+pub async fn init(data_dir: &str, event_bus: Arc<EventBus>, db: Arc<crate::db::pool::DbPoolManager>) -> Result<(), String> {
     let file_key = crate::link_proxy::load_or_create_key_file(data_dir, KEY_FILE)?;
     let max_clients = std::env::var("MATRIX_MAX_CLIENTS")
         .ok()
@@ -125,6 +141,8 @@ pub async fn init(data_dir: &str, event_bus: Arc<EventBus>) -> Result<(), String
         clients: Mutex::new(HashMap::new()),
         event_bus,
         internal,
+        db,
+        rebuilds: std::sync::Mutex::new(HashMap::new()),
     });
     GLOBAL.set(manager.clone()).map_err(|_| "Matrix already set up".to_string())?;
     // Users with a stored session opted in: start them in the background.
@@ -162,6 +180,11 @@ pub struct MatrixManager {
     clients: Mutex<HashMap<String, Arc<UserClient>>>,
     event_bus: Arc<EventBus>,
     internal: Option<InternalConfig>,
+    /// The users' databases (contact names for numbers).
+    db: Arc<crate::db::pool::DbPoolManager>,
+    /// Clients built again because their sync kept failing: how often in a
+    /// row, and when last (for the backoff).
+    rebuilds: std::sync::Mutex<HashMap<String, (u32, Instant)>>,
 }
 
 /// One user's running Matrix device.
@@ -176,6 +199,29 @@ pub struct UserClient {
     pub meta: Arc<RoomMeta>,
     /// Look the user's own bridge ghosts up again now.
     refresh_own: Arc<Notify>,
+    /// The rooms open in front in one of the user's Rave windows.
+    pub viewing: Arc<Viewing>,
+}
+
+/// The rooms a Rave window shows in front: no push for their messages.
+#[derive(Default)]
+pub struct Viewing(std::sync::Mutex<HashMap<OwnedRoomId, Instant>>);
+
+impl Viewing {
+    /// A window shows the room in front (`open`), or no longer does.
+    pub fn set(&self, room: &RoomId, open: bool, now: Instant) {
+        let mut v = self.0.lock().unwrap();
+        v.retain(|_, until| *until > now);
+        if open {
+            v.insert(room.to_owned(), now + VIEWING_TTL);
+        } else {
+            v.remove(room);
+        }
+    }
+
+    pub fn is_open(&self, room: &RoomId, now: Instant) -> bool {
+        self.0.lock().unwrap().get(room).is_some_and(|until| *until > now)
+    }
 }
 
 /// What the spike measures about a client's first sync.
@@ -432,7 +478,8 @@ impl MatrixManager {
         tasks.push(media::spawn_maintenance(client.clone(), user.to_string()));
 
         let bots = self.bridges().map(|b| b.configs().map(|c| c.bot_mxid.clone()).collect()).unwrap_or_default();
-        let meta = Arc::new(RoomMeta::new(client.clone(), self.internal.is_some(), bots));
+        let names = Arc::new(names::ContactNames::new(user, self.db.clone()));
+        let meta = Arc::new(RoomMeta::new(client.clone(), self.internal.is_some(), bots, Some(names)));
         let refresh_own = Arc::new(Notify::new());
 
         // Every new message to the user's WebSocket.
@@ -461,7 +508,7 @@ impl MatrixManager {
                         &user,
                         MailEvent::ChatMessage {
                             room: room.room_id().to_string(),
-                            room_name: room.cached_display_name().map(|n| n.to_string()),
+                            room_name: meta.room_name(&room).await,
                             sender_name: meta.sender_name(&room, &sender).await,
                             own: meta.is_own(&sender),
                             network: meta.network(&room).await,
@@ -480,13 +527,16 @@ impl MatrixManager {
             });
         }
 
-        // What the user's push rules say to notify about, to Web Push.
+        // What the user's push rules say to notify about (so not muted
+        // rooms), to Web Push: not the user's own messages, nor those of a
+        // room open in front.
+        let viewing = Arc::new(Viewing::default());
         {
-            let (user, stats) = (user.to_string(), stats.clone());
+            let (user, stats, meta, viewing) = (user.to_string(), stats.clone(), meta.clone(), viewing.clone());
             client
-                .register_notification_handler(move |n: Notification, room: Room, client: Client| {
-                    let (user, stats) = (user.clone(), stats.clone());
-                    async move { notify(&user, n, room, client, connected_at, stats).await }
+                .register_notification_handler(move |n: Notification, room: Room, _client: Client| {
+                    let (user, stats, meta, viewing) = (user.clone(), stats.clone(), meta.clone(), viewing.clone());
+                    async move { notify(&user, n, room, &meta, &viewing, connected_at, stats).await }
                 })
                 .await;
         }
@@ -502,22 +552,54 @@ impl MatrixManager {
         );
         sync.start().await;
 
-        // Other sync errors stop the service: start it again with backoff.
+        // Sync errors: start again with backoff; a sync that keeps failing
+        // against a homeserver that answers gets new sessions, then a new
+        // client (see [`supervise`]).
         {
             let (sync, user) = (sync.clone(), user.to_string());
             tasks.push(tokio::spawn(async move {
+                use matrix_sdk_ui::sync_service::State;
                 let mut delay = Duration::from_secs(5);
+                let mut health = supervise::Health::default();
+                let mut states = sync.state();
+                let mut current = states.get();
                 loop {
-                    tokio::time::sleep(Duration::from_secs(5)).await;
-                    match sync.state().get() {
-                        matrix_sdk_ui::sync_service::State::Error(e) => {
-                            tracing::warn!(user = %short(&user), error = %e, retry_s = delay.as_secs(), "Matrix: sync failed");
+                    let seen = match &current {
+                        State::Running => supervise::Seen::Running,
+                        State::Offline => supervise::Seen::Offline,
+                        State::Error(_) => supervise::Seen::Error,
+                        _ => supervise::Seen::Other,
+                    };
+                    if seen == supervise::Seen::Running {
+                        delay = Duration::from_secs(5);
+                    }
+                    match health.on(seen, Instant::now()) {
+                        supervise::Action::None => {}
+                        supervise::Action::Restart => {
+                            if let State::Error(e) = &current {
+                                tracing::warn!(user = %short(&user), error = %e, retry_s = delay.as_secs(), "Matrix: sync failed");
+                            }
                             tokio::time::sleep(delay).await;
                             sync.start().await;
                             delay = (delay * 2).min(MAX_BACKOFF);
                         }
-                        matrix_sdk_ui::sync_service::State::Running => delay = Duration::from_secs(5),
-                        _ => {}
+                        supervise::Action::Reset => {
+                            tracing::warn!(user = %short(&user), failures = supervise::FAILURES, "Matrix: sync keeps failing; starting new sync sessions");
+                            sync.expire_sessions().await;
+                            tokio::time::sleep(delay).await;
+                            sync.start().await;
+                            delay = (delay * 2).min(MAX_BACKOFF);
+                        }
+                        supervise::Action::Rebuild => {
+                            if let Some(m) = global().cloned() {
+                                m.rebuild(&user);
+                            }
+                            return;
+                        }
+                    }
+                    match states.next().await {
+                        Some(s) => current = s,
+                        None => return,
                     }
                 }
             }));
@@ -618,6 +700,20 @@ impl MatrixManager {
             }));
         }
 
+        // A room the user joined elsewhere (another client, or an invite not
+        // from a bridge) can stay an invite here: sliding sync does not
+        // always send the join (seen with Continuwuity), also not after a
+        // restart. Invites the homeserver lists as joined are marked joined.
+        {
+            let (client, user) = (client.clone(), user.to_string());
+            tasks.push(tokio::spawn(async move {
+                loop {
+                    tokio::time::sleep(STALE_INVITE_SWEEP).await;
+                    settle_joined_invites(&client, &user).await;
+                }
+            }));
+        }
+
         // Spike measurements: first sync (polled; the state may change before
         // a subscriber sees it).
         {
@@ -667,10 +763,38 @@ impl MatrixManager {
                 stats,
                 meta,
                 refresh_own,
+                viewing,
             }),
         );
         tracing::info!(user = %short(user), running = clients.len(), "Matrix: client started");
         Ok(())
+    }
+
+    /// The user's sync kept failing after new sessions: stop the client and
+    /// start it again from the stored session, after a backoff that grows
+    /// while rebuilds follow each other (reset after an hour without one).
+    fn rebuild(self: &Arc<Self>, user: &str) {
+        let n = {
+            let mut r = self.rebuilds.lock().unwrap();
+            let e = r.entry(user.to_string()).or_insert((0, Instant::now()));
+            if e.1.elapsed() > REBUILD_QUIET {
+                e.0 = 0;
+            }
+            e.0 += 1;
+            e.1 = Instant::now();
+            e.0
+        };
+        let delay = rebuild_delay(n);
+        tracing::warn!(user = %short(user), rebuilds = n, in_s = delay.as_secs(), "Matrix: sync still failing after new sessions; building the client again");
+        let (me, user) = (self.clone(), user.to_string());
+        // Detached: stopping the client aborts the task that asked.
+        tokio::spawn(async move {
+            me.stop(&user).await;
+            tokio::time::sleep(delay).await;
+            if let Err(e) = me.start(&user).await {
+                tracing::warn!(user = %short(&user), error = %e, "Matrix: could not build the client again");
+            }
+        });
     }
 
     /// Stop a user's client (shutdown, disable, rename, disconnect).
@@ -799,6 +923,34 @@ async fn join_bridge_invites(client: &Client, bridges: &BridgeLogins, user: &str
     }
 }
 
+/// Mark the rooms that are invites here but joined at the homeserver as
+/// joined. Joining a room one is in changes nothing on the server; the SDK
+/// then records the room as joined.
+async fn settle_joined_invites(client: &Client, user: &str) {
+    let invited = client.invited_rooms();
+    if invited.is_empty() {
+        return;
+    }
+    let joined = match client.send(matrix_sdk::ruma::api::client::membership::joined_rooms::v3::Request::new()).await {
+        Ok(r) => r.joined_rooms.into_iter().collect::<HashSet<_>>(),
+        Err(e) => {
+            tracing::debug!(user = %short(user), error = %e, "Matrix: joined rooms");
+            return;
+        }
+    };
+    for room in stale_invites(invited.iter().map(|r| r.room_id()), &joined) {
+        match client.join_room_by_id(room).await {
+            Ok(_) => tracing::info!(user = %short(user), "Matrix: an invite joined elsewhere is now a joined room"),
+            Err(e) => tracing::warn!(user = %short(user), error = %e, "Matrix: could not settle a room joined elsewhere"),
+        }
+    }
+}
+
+/// The invited rooms that the homeserver lists as joined.
+fn stale_invites<'a>(invited: impl Iterator<Item = &'a RoomId>, joined: &HashSet<OwnedRoomId>) -> Vec<&'a RoomId> {
+    invited.filter(|r| joined.contains(*r)).collect()
+}
+
 #[derive(serde::Serialize, serde::Deserialize)]
 struct StoredSession {
     session: MatrixSession,
@@ -825,12 +977,14 @@ impl UserClient {
 }
 
 /// The push rules said "notify": tell the user's devices (Web Push, kind
-/// `chat`). Only events since the client started.
+/// `chat`). Only events since the client started, not the user's own (also
+/// from their phone through a bridge), not in a room open in front.
 async fn notify(
     user: &str,
     n: Notification,
     room: Room,
-    client: Client,
+    meta: &RoomMeta,
+    viewing: &Viewing,
     connected_at: MilliSecondsSinceUnixEpoch,
     stats: Arc<std::sync::Mutex<SyncStats>>,
 ) {
@@ -839,38 +993,103 @@ async fn notify(
     }
     let matrix_sdk::deserialized_responses::RawAnySyncOrStrippedTimelineEvent::Sync(raw) = &n.event else { return };
     let Ok(ev) = raw.deserialize() else { return };
-    if ev.origin_server_ts() < connected_at || client.user_id() == Some(ev.sender()) {
+    if ev.origin_server_ts() < connected_at || meta.is_own(ev.sender().as_str()) {
+        return;
+    }
+    if viewing.is_open(room.room_id(), Instant::now()) {
+        tracing::debug!(user = %short(user), "Matrix: no push for the room open in front");
         return;
     }
     let body = match &ev {
         AnySyncTimelineEvent::MessageLike(AnySyncMessageLikeEvent::RoomMessage(m)) => {
-            m.as_original().map(|o| o.content.body().to_string())
+            let Some(o) = m.as_original() else { return };
+            // Edits change a message already notified about.
+            if matches!(o.content.relates_to, Some(matrix_sdk::ruma::events::room::message::Relation::Replacement(_))) {
+                return;
+            }
+            let content = serde_json::to_value(&o.content).unwrap_or_default();
+            preview(rooms::message_shown(&content).as_ref())
         }
+        AnySyncTimelineEvent::MessageLike(AnySyncMessageLikeEvent::Sticker(_)) => Some("Sticker".to_string()),
         AnySyncTimelineEvent::MessageLike(AnySyncMessageLikeEvent::RoomEncrypted(_)) => None,
         _ => return,
     };
     stats.lock().unwrap().notifications += 1;
     let latency = now_ms().saturating_sub(u64::from(ev.origin_server_ts().0));
-    let room_name = room.cached_display_name().map(|n| n.to_string()).unwrap_or_else(|| room.room_id().to_string());
-    let sender = room
-        .get_member_no_sync(ev.sender())
-        .await
-        .ok()
-        .flatten()
-        .and_then(|m| m.display_name().map(str::to_string))
-        .unwrap_or_else(|| ev.sender().to_string());
+    let room_name = meta.room_name(&room).await.unwrap_or_else(|| room.room_id().to_string());
+    let sender = meta.sender_name(&room, ev.sender().as_str()).await;
+    let network = meta.network(&room).await;
     tracing::info!(user = %short(user), latency_ms = latency, encrypted_undecrypted = body.is_none(), "Matrix: chat_push_call");
     if let Some(push) = crate::web_push::global() {
         let room_id = room.room_id().to_string();
-        if let Err(e) = push.push_chat(user, &room_id, &room_name, &sender, body.as_deref()).await {
+        if let Err(e) = push.push_chat(user, &room_id, &room_name, &sender, body.as_deref(), network.as_deref()).await {
             tracing::warn!(error = %e, "Chat push failed");
         }
     }
 }
 
+/// What a push shows of a message: its text, or for a file what it is
+/// (with the caption, if any).
+fn preview(shown: Option<&rooms::Shown>) -> Option<String> {
+    let s = shown?;
+    if s.kind != "media" {
+        return s.body.clone();
+    }
+    let what = match s.msgtype.as_deref() {
+        Some("m.image") => "Photo",
+        Some("m.video") => "Video",
+        Some("m.audio") => "Audio",
+        _ => "File",
+    };
+    Some(match s.body.as_deref().filter(|b| !b.is_empty()) {
+        Some(caption) => format!("{what}: {caption}"),
+        None => what.to_string(),
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn rebuilds_back_off() {
+        assert_eq!(rebuild_delay(1), Duration::from_secs(10));
+        assert_eq!(rebuild_delay(2), Duration::from_secs(20));
+        assert_eq!(rebuild_delay(30), MAX_BACKOFF);
+    }
+
+    #[test]
+    fn viewing_a_room_expires() {
+        let v = Viewing::default();
+        let (a, b) = (<&RoomId>::try_from("!a:example.com").unwrap(), <&RoomId>::try_from("!b:example.com").unwrap());
+        let t0 = Instant::now();
+        v.set(a, true, t0);
+        assert!(v.is_open(a, t0 + Duration::from_secs(10)));
+        assert!(!v.is_open(b, t0));
+        assert!(!v.is_open(a, t0 + VIEWING_TTL), "a window that stopped saying so");
+        v.set(a, true, t0);
+        v.set(a, false, t0 + Duration::from_secs(1));
+        assert!(!v.is_open(a, t0 + Duration::from_secs(2)));
+    }
+
+    #[test]
+    fn push_previews() {
+        let shown = |c: serde_json::Value| rooms::message_shown(&c);
+        assert_eq!(preview(shown(serde_json::json!({"msgtype": "m.text", "body": "hi"})).as_ref()).as_deref(), Some("hi"));
+        assert_eq!(preview(shown(serde_json::json!({"msgtype": "m.image", "body": "IMG_1.jpg"})).as_ref()).as_deref(), Some("Photo"));
+        let captioned = shown(serde_json::json!({"msgtype": "m.file", "body": "the report", "filename": "r.pdf"}));
+        assert_eq!(preview(captioned.as_ref()).as_deref(), Some("File: the report"));
+        assert_eq!(preview(None), None);
+    }
+
+    #[test]
+    fn only_invites_the_server_has_joined_are_settled() {
+        let a = <&RoomId>::try_from("!a:example.com").unwrap();
+        let b = <&RoomId>::try_from("!b:example.com").unwrap();
+        let joined: HashSet<OwnedRoomId> = [a.to_owned(), <&RoomId>::try_from("!c:example.com").unwrap().to_owned()].into();
+        assert_eq!(stale_invites([a, b].into_iter(), &joined), vec![a]);
+        assert!(stale_invites(std::iter::empty(), &joined).is_empty());
+    }
 
     #[test]
     fn passwords_are_random_and_long() {

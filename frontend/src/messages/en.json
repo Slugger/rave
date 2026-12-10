@@ -1385,6 +1385,11 @@
         "label": "Message layout",
         "description": "Bubbles or compact messages, per network or always",
         "keywords": "chat, layout, bubbles, compact, messages, slack, whatsapp"
+      },
+      "chatNotifications": {
+        "label": "Chat notifications",
+        "description": "Notifications for new chat messages, per network",
+        "keywords": "chat, notifications, push, whatsapp, signal, matrix, mute"
       }
     },
     "mailbox": {
@@ -1947,7 +1952,14 @@
       "retention30": "30 days",
       "retention90": "90 days",
       "retention365": "1 year",
-      "retentionForever": "Always"
+      "retentionForever": "Always",
+      "notifyTitle": "Notifications",
+      "notifyDescription": "A notification on your devices when a chat message arrives, as for new mail. Never for your own messages, chats you muted or the chat you have open.",
+      "notify": "New chat message notifications",
+      "notifyRowDescription": "On all your devices; turn single networks off below",
+      "notifyOtherRooms": "Other Matrix chats",
+      "notifyNetwork": "Notifications from {network}",
+      "notifySaveFailed": "Could not save: {error}"
     }
   },
   "mailList": {

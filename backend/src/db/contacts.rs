@@ -488,6 +488,24 @@ pub fn phone_matches(phone: &str, query_digits: &str) -> bool {
     national.is_some_and(|n| n.len() >= 2 && p.contains(n))
 }
 
+/// The name and phone numbers of every named contact with a phone number
+/// (chat: names for people the networks only know by number).
+#[cfg_attr(not(feature = "matrix"), allow(dead_code))]
+pub fn names_with_phones(conn: &Connection) -> Result<Vec<(String, Vec<String>)>, String> {
+    let mut stmt = conn
+        .prepare("SELECT name, phones FROM contacts WHERE name <> '' AND phones IS NOT NULL AND phones <> '[]' ORDER BY name COLLATE NOCASE, id")
+        .map_err(|e| format!("Failed to prepare names_with_phones: {e}"))?;
+    let rows = stmt
+        .query_map([], |r| Ok((r.get::<_, String>(0)?, json_list(r.get(1)?))))
+        .map_err(|e| format!("Failed to query contacts: {e}"))?;
+    let mut out = Vec::new();
+    for row in rows {
+        let (name, phones) = row.map_err(|e| format!("Failed to read contact row: {e}"))?;
+        out.push((name, phones.into_iter().map(|p| p.value).collect()));
+    }
+    Ok(out)
+}
+
 /// Contacts matching a search by an AI agent (`search_contacts`): the
 /// name, any email address, the company, a postal address or a phone
 /// number (as written, or by its digits when the query looks like one).
@@ -752,6 +770,19 @@ mod tests {
         assert!(phone_matches("070-483 12 34", "070483"));
         assert!(phone_matches("+46 70 483 12 34", "004670483"));
         assert!(!phone_matches("+46 8 555 12", "070483"));
+    }
+
+    #[test]
+    fn names_with_phones_lists_named_contacts_with_numbers() {
+        let conn = open_test_db();
+        let mut a = sample_contact("a", "anna@example.com", "Anna");
+        a.phones = vec![Entry::new("+46 70 000 00 01", &["cell"])];
+        upsert_contact(&conn, &a).unwrap();
+        upsert_contact(&conn, &sample_contact("b", "bob@example.com", "Bob")).unwrap();
+        let mut nameless = sample_contact("c", "c@example.com", "");
+        nameless.phones = vec![Entry::new("070-000 00 02", &[])];
+        upsert_contact(&conn, &nameless).unwrap();
+        assert_eq!(names_with_phones(&conn).unwrap(), vec![("Anna".to_string(), vec!["+46 70 000 00 01".to_string()])]);
     }
 
     #[test]

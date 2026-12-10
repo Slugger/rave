@@ -7,13 +7,80 @@ pub struct NotificationPreferences {
     pub sound: bool,
     pub folders: Vec<String>,
     pub updated_at: String,
+    /// Chat messages notify (Settings → Chat; `enabled` is mail's). In `user_meta`.
+    pub chat_enabled: bool,
+    /// Networks whose chats do not notify (`whatsapp`, `signal`, `matrix`
+    /// for rooms not bridged). In `user_meta`.
+    pub chat_muted_networks: Vec<String>,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Default, Deserialize)]
 pub struct UpdateNotificationPreferences {
     pub enabled: Option<bool>,
     pub sound: Option<bool>,
     pub folders: Option<Vec<String>>,
+    #[serde(default)]
+    pub chat_enabled: Option<bool>,
+    #[serde(default)]
+    pub chat_muted_networks: Option<Vec<String>>,
+}
+
+const META_CHAT_ENABLED: &str = "notify.chat";
+const META_CHAT_MUTED_NETWORKS: &str = "notify.chat_muted_networks";
+/// Most networks in `chat_muted_networks`, and longest name.
+const MAX_MUTED_NETWORKS: usize = 32;
+const MAX_NETWORK_LEN: usize = 64;
+
+fn meta_get(conn: &Connection, key: &str) -> Result<Option<String>, String> {
+    match conn.query_row("SELECT value FROM user_meta WHERE key = ?1", [key], |r| r.get::<_, String>(0)) {
+        Ok(v) => Ok(Some(v)),
+        Err(rusqlite::Error::QueryReturnedNoRows) => Ok(None),
+        Err(e) => Err(format!("Failed to get notification preferences: {e}")),
+    }
+}
+
+fn meta_set(conn: &Connection, key: &str, value: &str) -> Result<(), String> {
+    conn.execute("INSERT OR REPLACE INTO user_meta (key, value) VALUES (?1, ?2)", [key, value])
+        .map(|_| ())
+        .map_err(|e| format!("Failed to update notification preferences: {e}"))
+}
+
+/// The chat settings kept in `user_meta`: on unless turned off, no network muted.
+fn chat_prefs(conn: &Connection, prefs: &mut NotificationPreferences) -> Result<(), String> {
+    prefs.chat_enabled = meta_get(conn, META_CHAT_ENABLED)?.is_none_or(|v| v != "0");
+    prefs.chat_muted_networks = meta_get(conn, META_CHAT_MUTED_NETWORKS)?
+        .and_then(|v| serde_json::from_str(&v).ok())
+        .unwrap_or_default();
+    Ok(())
+}
+
+/// Network ids as the bridges give them: lower case, de-duplicated, sorted.
+fn clean_networks(networks: &[String]) -> Result<Vec<String>, String> {
+    let mut out: Vec<String> = Vec::new();
+    for n in networks {
+        let n = n.trim().to_lowercase();
+        if n.is_empty() || n.len() > MAX_NETWORK_LEN || !n.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.')) {
+            return Err(format!("Invalid network: {n}"));
+        }
+        if !out.contains(&n) {
+            out.push(n);
+        }
+    }
+    if out.len() > MAX_MUTED_NETWORKS {
+        return Err("Too many networks".to_string());
+    }
+    out.sort();
+    Ok(out)
+}
+
+impl NotificationPreferences {
+    /// Whether a new chat message on `network` (None: a Matrix room not
+    /// bridged) may notify. Apart from mail's `enabled` and `folders`.
+    #[cfg_attr(not(feature = "matrix"), allow(dead_code))]
+    pub fn chat_notifies(&self, network: Option<&str>) -> bool {
+        let network = network.unwrap_or("matrix").to_lowercase();
+        self.chat_enabled && !self.chat_muted_networks.contains(&network)
+    }
 }
 
 /// Retrieve the singleton notification preferences row.
@@ -31,25 +98,31 @@ pub fn get_preferences(conn: &Connection) -> Result<NotificationPreferences, Str
         },
     );
 
-    match result {
+    let mut prefs = match result {
         Ok((enabled_int, sound_int, folders_json, updated_at)) => {
             let folders: Vec<String> = serde_json::from_str(&folders_json)
                 .map_err(|e| format!("Failed to parse folders JSON: {e}"))?;
-            Ok(NotificationPreferences {
+            NotificationPreferences {
                 enabled: enabled_int != 0,
                 sound: sound_int != 0,
                 folders,
                 updated_at,
-            })
+                chat_enabled: true,
+                chat_muted_networks: Vec::new(),
+            }
         }
-        Err(rusqlite::Error::QueryReturnedNoRows) => Ok(NotificationPreferences {
+        Err(rusqlite::Error::QueryReturnedNoRows) => NotificationPreferences {
             enabled: true,
             sound: true,
             folders: vec!["INBOX".to_string()],
             updated_at: String::new(),
-        }),
-        Err(e) => Err(format!("Failed to get notification preferences: {e}")),
-    }
+            chat_enabled: true,
+            chat_muted_networks: Vec::new(),
+        },
+        Err(e) => return Err(format!("Failed to get notification preferences: {e}")),
+    };
+    chat_prefs(conn, &mut prefs)?;
+    Ok(prefs)
 }
 
 /// Update the singleton notification preferences row.
@@ -58,6 +131,16 @@ pub fn update_preferences(
     conn: &Connection,
     data: &UpdateNotificationPreferences,
 ) -> Result<NotificationPreferences, String> {
+    // Chat settings live in user_meta; checked before anything is written.
+    let muted = data.chat_muted_networks.as_deref().map(clean_networks).transpose()?;
+    if let Some(on) = data.chat_enabled {
+        meta_set(conn, META_CHAT_ENABLED, if on { "1" } else { "0" })?;
+    }
+    if let Some(muted) = muted {
+        let json = serde_json::to_string(&muted).map_err(|e| e.to_string())?;
+        meta_set(conn, META_CHAT_MUTED_NETWORKS, &json)?;
+    }
+
     // Ensure the row exists.
     conn.execute(
         "INSERT OR IGNORE INTO notification_preferences (id, sound) VALUES (1, 1)",
@@ -121,6 +204,33 @@ mod tests {
     }
 
     #[test]
+    fn chat_settings_default_on_and_are_kept_in_user_meta() {
+        let conn = open_test_db();
+        let prefs = get_preferences(&conn).unwrap();
+        assert!(prefs.chat_enabled);
+        assert!(prefs.chat_muted_networks.is_empty());
+        assert!(prefs.chat_notifies(Some("whatsapp")) && prefs.chat_notifies(None));
+
+        let set = |d: UpdateNotificationPreferences| update_preferences(&conn, &d);
+        let p = set(UpdateNotificationPreferences { chat_muted_networks: Some(vec!["Signal".into(), "matrix".into(), "signal".into()]), ..Default::default() }).unwrap();
+        assert_eq!(p.chat_muted_networks, vec!["matrix".to_string(), "signal".to_string()]);
+        assert!(p.chat_notifies(Some("whatsapp")));
+        assert!(!p.chat_notifies(Some("signal")));
+        assert!(!p.chat_notifies(None), "rooms not bridged count as matrix");
+
+        let p = set(UpdateNotificationPreferences { chat_enabled: Some(false), ..Default::default() }).unwrap();
+        assert!(!p.chat_enabled && !p.chat_notifies(Some("whatsapp")));
+        assert_eq!(get_preferences(&conn).unwrap().chat_muted_networks.len(), 2, "kept");
+
+        // Mail notifications are apart.
+        let p = set(UpdateNotificationPreferences { chat_enabled: Some(true), enabled: Some(false), ..Default::default() }).unwrap();
+        assert!(!p.enabled && p.chat_notifies(Some("whatsapp")));
+
+        assert!(set(UpdateNotificationPreferences { chat_muted_networks: Some(vec!["a b".into()]), chat_enabled: Some(false), ..Default::default() }).is_err());
+        assert!(get_preferences(&conn).unwrap().chat_enabled, "a rejected update changes nothing");
+    }
+
+    #[test]
     fn test_update_enabled() {
         let conn = open_test_db();
 
@@ -130,6 +240,7 @@ mod tests {
                 enabled: Some(false),
                 sound: None,
                 folders: None,
+                ..Default::default()
             },
         )
         .unwrap();
@@ -149,6 +260,7 @@ mod tests {
                 enabled: None,
                 sound: None,
                 folders: Some(vec!["INBOX".to_string(), "Sent".to_string()]),
+                ..Default::default()
             },
         )
         .unwrap();
@@ -170,6 +282,7 @@ mod tests {
                 enabled: Some(false),
                 sound: Some(true),
                 folders: Some(vec!["Drafts".to_string()]),
+                ..Default::default()
             },
         )
         .unwrap();

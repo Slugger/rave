@@ -1124,6 +1124,7 @@ pub fn create_router(svc: AppServices) -> Router {
                 post(chat_media::send_attachment)
                     .layer(axum::extract::DefaultBodyLimit::max(crate::matrix::media::MAX_UPLOAD + crate::matrix::media::MAX_THUMBNAIL + 256 * 1024)),
             )
+            .route("/chat/viewing", post(chat::viewing))
             .route("/chat/debug", get(chat::debug))
             .layer(middleware::from_fn(auth_guard))
             .layer(middleware::from_fn(csrf_protection)),

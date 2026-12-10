@@ -1385,6 +1385,11 @@
         "label": "Viestien asettelu",
         "description": "Kuplat tai tiiviit viestit, verkon mukaan tai aina",
         "keywords": "chat, keskustelu, asettelu, kuplat, tiivis, viestit, slack, whatsapp"
+      },
+      "chatNotifications": {
+        "label": "Chat-ilmoitukset",
+        "description": "Ilmoitukset uusista chat-viesteistä verkoittain",
+        "keywords": "chat, ilmoitukset, push, whatsapp, signal, matrix, mykistys"
       }
     },
     "mailbox": {
@@ -1947,7 +1952,14 @@
       "retention30": "30 päivää",
       "retention90": "90 päivää",
       "retention365": "1 vuosi",
-      "retentionForever": "Aina"
+      "retentionForever": "Aina",
+      "notifyTitle": "Ilmoitukset",
+      "notifyDescription": "Ilmoitus laitteillesi, kun chat-viesti saapuu, kuten uudesta sähköpostista. Ei koskaan omista viesteistäsi, mykistämistäsi chateista eikä avoinna olevasta chatista.",
+      "notify": "Ilmoitukset uusista chat-viesteistä",
+      "notifyRowDescription": "Kaikilla laitteillasi; poista yksittäisiä verkkoja käytöstä alla",
+      "notifyOtherRooms": "Muut Matrix-chatit",
+      "notifyNetwork": "Ilmoitukset verkosta {network}",
+      "notifySaveFailed": "Tallennus epäonnistui: {error}"
     }
   },
   "mailList": {
