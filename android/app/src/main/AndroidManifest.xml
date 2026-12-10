@@ -93,6 +93,13 @@
                 android:resource="@xml/shortcuts" />
         </activity>
 
+        <!-- A chat network's sign-in page for a bridge's cookies step (started by MainActivity only). -->
+        <activity
+            android:name=".BridgeLoginActivity"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|navigation|density|fontScale|uiMode"
+            android:exported="false"
+            android:windowSoftInputMode="adjustResize" />
+
         <!-- Attachment PDFs: the WebView cannot render them. -->
         <activity
             android:name=".pdf.PdfViewerActivity"

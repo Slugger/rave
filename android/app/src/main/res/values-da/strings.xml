@@ -84,4 +84,8 @@
     <string name="badge_tip_message">Hvis du vil se antallet af ulæste på Rave Mail-ikonet, skal du sætte flueben ved \"Appikonbadges\" i appens notifikationsindstillinger. Android lader ikke apps slå det til selv.</string>
     <string name="badge_tip_open">Åbn indstillinger</string>
     <string name="badge_tip_later">Ikke nu</string>
+    <string name="bridge_login_title">Log ind på %1$s</string>
+    <string name="bridge_login_hint">Log ind som normalt, så klarer Rave resten.</string>
+    <string name="bridge_login_progress">Fundet %1$d af %2$d</string>
+    <string name="bridge_login_done">Færdig</string>
 </resources>

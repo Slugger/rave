@@ -85,4 +85,8 @@
     <string name="badge_tip_message">Per vedere il numero di messaggi da leggere sull\'icona di Rave Mail, spunta \"Badge icona app\" nelle impostazioni di notifica dell\'app. Android non permette alle app di attivarlo da sole.</string>
     <string name="badge_tip_open">Apri impostazioni</string>
     <string name="badge_tip_later">Non ora</string>
+    <string name="bridge_login_title">Accedi a %1$s</string>
+    <string name="bridge_login_hint">Accedi come al solito, al resto pensa Rave.</string>
+    <string name="bridge_login_progress">Trovati %1$d di %2$d</string>
+    <string name="bridge_login_done">Fatto</string>
 </resources>

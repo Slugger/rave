@@ -84,4 +84,8 @@
     <string name="badge_tip_message">For å se antall uleste på Rave Mail-ikonet, kryss av for \"Appikonmerker\" i appens varselinnstillinger. Android lar ikke apper slå det på selv.</string>
     <string name="badge_tip_open">Åpne innstillinger</string>
     <string name="badge_tip_later">Ikke nå</string>
+    <string name="bridge_login_title">Logg inn på %1$s</string>
+    <string name="bridge_login_hint">Logg inn som vanlig, så tar Rave seg av resten.</string>
+    <string name="bridge_login_progress">Funnet %1$d av %2$d</string>
+    <string name="bridge_login_done">Ferdig</string>
 </resources>

@@ -62,6 +62,7 @@ import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
 import se.sensnology.rave.core.Attachment
 import se.sensnology.rave.core.AttachmentGuard
+import se.sensnology.rave.core.BridgeLogin
 import se.sensnology.rave.core.BridgeProtocol
 import se.sensnology.rave.core.Capture
 import se.sensnology.rave.core.ComposeMerge
@@ -192,6 +193,21 @@ class MainActivity : ComponentActivity() {
         val uris = picked ?: shot?.let { arrayOf(it.second) }
         captured.filter { it !== shot || picked != null }.forEach { it.first.delete() }
         cb?.onReceiveValue(uris)
+    }
+
+    /** The page's in-app chat sign-in running now (its request id), at most one. */
+    private var bridgeLoginId: String? = null
+
+    private val bridgeLoginLauncher = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+        val id = bridgeLoginId ?: return@registerForActivityResult
+        bridgeLoginId = null
+        val fields = if (result.resultCode == RESULT_OK) BridgeLoginActivity.fieldsFrom(result.data) else null
+        val status = when {
+            fields != null -> BridgeProtocol.LoginStatus.OK
+            result.resultCode == BridgeLoginActivity.RESULT_ERROR -> BridgeProtocol.LoginStatus.ERROR
+            else -> BridgeProtocol.LoginStatus.CANCELLED
+        }
+        outbound.send(BridgeProtocol.bridgeLoginResult(id, status, fields ?: emptyMap()))
     }
 
     private val permissionLauncher = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
@@ -477,6 +493,8 @@ class MainActivity : ComponentActivity() {
         }
         content.addView(wv, 0)
         webView = wv
+        // A chat sign-in cut short (process killed) may have left the network's session behind.
+        BridgeLoginActivity.deleteProfile()
         refreshRelay()
     }
 
@@ -923,6 +941,7 @@ class MainActivity : ComponentActivity() {
         when (msg) {
             PageMessage.Ready -> {
                 outbound.onReady(reply)
+                outbound.send(BridgeProtocol.capabilities(bridgeLogin = BridgeLoginActivity.isSupported()))
                 onReadyPush()
                 updateBack()
             }
@@ -953,6 +972,7 @@ class MainActivity : ComponentActivity() {
             }
             is PageMessage.DownloadChunk -> downloads.onChunk(msg)
             is PageMessage.Unread -> Notifier.applyUnread(applicationContext, msg.count)
+            is PageMessage.BridgeLoginStart -> startBridgeLogin(msg.request)
             is PageMessage.Print -> {
                 val o = origin ?: return
                 printer.print(o, msg.title, msg.html) { e -> toast(getString(R.string.print_failed, e.message ?: "?")) }
@@ -981,6 +1001,23 @@ class MainActivity : ComponentActivity() {
             }
             .setNegativeButton(R.string.badge_tip_later, null)
             .show()
+    }
+
+    /** Opens a chat network's sign-in page for a bridge's cookies step (one at a time). */
+    private fun startBridgeLogin(req: BridgeLogin.Request) {
+        val status = when {
+            bridgeLoginId != null -> BridgeProtocol.LoginStatus.BUSY
+            !BridgeLoginActivity.isSupported() -> BridgeProtocol.LoginStatus.UNSUPPORTED
+            else -> null
+        }
+        if (status != null) {
+            outbound.send(BridgeProtocol.bridgeLoginResult(req.id, status))
+            return
+        }
+        bridgeLoginId = req.id
+        bridgeLoginLauncher.launch(
+            Intent(this, BridgeLoginActivity::class.java).putExtra(BridgeLoginActivity.EXTRA_REQUEST, req.toJson()),
+        )
     }
 
     private fun sendCompose(req: ComposeRequest) {
