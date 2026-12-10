@@ -1,12 +1,14 @@
 "use client";
 
-import { useMemo } from "react";
+import { type ReactNode, useMemo } from "react";
 import { sanitizeChatHtml } from "@/lib/sanitize";
 import { cn } from "@/lib/utils";
 
+const LINK_CLASS = "text-blue-600 underline underline-offset-2 dark:text-blue-400";
+
 /** Formatting for the few tags chat HTML keeps (lib/sanitize: sanitizeChatHtml). */
 const HTML_CLASS = cn(
-  "break-words [&_a]:underline [&_a]:underline-offset-2",
+  "break-words [&_a]:text-blue-600 [&_a]:underline [&_a]:underline-offset-2 dark:[&_a]:text-blue-400",
   "[&_pre]:my-1 [&_pre]:max-w-full [&_pre]:whitespace-pre-wrap [&_pre]:break-words [&_pre]:rounded-md [&_pre]:bg-black/10 [&_pre]:p-2 [&_pre]:font-mono [&_pre]:text-xs dark:[&_pre]:bg-white/10",
   "[&_code]:font-mono [&_code]:text-[0.9em] [&_:not(pre)>code]:rounded [&_:not(pre)>code]:bg-black/10 [&_:not(pre)>code]:px-1 dark:[&_:not(pre)>code]:bg-white/10",
   "[&_blockquote]:border-l-2 [&_blockquote]:border-current/40 [&_blockquote]:pl-2 [&_blockquote]:opacity-90",
@@ -23,5 +25,35 @@ export function MessageBody({ body, formatted }: { body: string; formatted?: str
   if (html !== null && html.trim() !== "") {
     return <div className={HTML_CLASS} data-testid="chat-html" dangerouslySetInnerHTML={{ __html: html }} />;
   }
-  return <div className="whitespace-pre-wrap break-words">{body}</div>;
+  return <div className="whitespace-pre-wrap break-words">{linkify(body)}</div>;
+}
+
+const URL_RE = /\bhttps?:\/\/[^\s<>"]+/gi;
+/** Punctuation that ends a sentence rather than the address. */
+const TRAILING = /[.,;:!?)\]}'"]$/;
+
+/** A plain body with its web addresses as links. */
+export function linkify(text: string): ReactNode[] {
+  const out: ReactNode[] = [];
+  let last = 0;
+  for (const m of text.matchAll(URL_RE)) {
+    let url = m[0];
+    // Drop sentence punctuation at the end, but keep a closing parenthesis
+    // that belongs to the address, e.g. wiki/Foo_(bar).
+    while (TRAILING.test(url)) {
+      const c = url[url.length - 1];
+      if (c === ")" && url.split("(").length >= url.split(")").length) break;
+      url = url.slice(0, -1);
+    }
+    const start = m.index;
+    if (start > last) out.push(text.slice(last, start));
+    out.push(
+      <a key={start} href={url} target="_blank" rel="noopener noreferrer" className={LINK_CLASS}>
+        {url}
+      </a>,
+    );
+    last = start + url.length;
+  }
+  if (last < text.length) out.push(text.slice(last));
+  return out;
 }
