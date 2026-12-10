@@ -801,6 +801,14 @@ compose_file_from_env() {
   if [[ -n $v ]]; then export COMPOSE_FILE=$v; else unset COMPOSE_FILE; fi
 }
 
+# The chat bridges' services (only the ones that run get restarted).
+chat_bridge_services() {
+  local b
+  for b in whatsapp signal telegram gmessages facebook instagram slack linkedin bluesky twitter; do
+    echo "mautrix-$b"
+  done
+}
+
 # The service that reads a stack file at start, if any (the compose files and
 # Tika's build files are applied by up -d --build).
 service_of() {
@@ -809,8 +817,8 @@ service_of() {
     tika/tika-config.xml) echo tika ;;
     Caddyfile) echo caddy ;;
     # up -d runs chat-init again, which writes the homeserver's config.
-    chat/init.sh) printf '%s\n' matrix mautrix-whatsapp mautrix-signal ;;
-    chat/bridge-start.sh) printf '%s\n' mautrix-whatsapp mautrix-signal ;;
+    chat/init.sh) printf '%s\n' matrix; chat_bridge_services ;;
+    chat/bridge-start.sh) chat_bridge_services ;;
   esac
 }
 
@@ -1018,6 +1026,11 @@ apply_stack() {
   [[ -f $STACK_DIR/.env ]] || warn "no .env in $STACK_DIR (cp .env.example .env, then set RAVE_DOMAIN)"
   is_running caddy && profile=(--profile caddy)
   is_running matrix && profile+=(--profile chat)
+  # The other chat bridges have a profile of their own name (--profile
+  # replaces COMPOSE_PROFILES from .env, so name each one that runs).
+  for f in telegram gmessages facebook instagram slack linkedin bluesky twitter; do
+    is_running "mautrix-$f" && profile+=(--profile "$f")
+  done
   mapfile -t restart < <(planned_restarts)
   say "docker compose pull"
   pull_images "${profile[@]+"${profile[@]}"}"

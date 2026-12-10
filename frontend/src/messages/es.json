@@ -1959,7 +1959,27 @@
       "notifyRowDescription": "En todos tus dispositivos; desactiva redes concretas abajo",
       "notifyOtherRooms": "Otros chats de Matrix",
       "notifyNetwork": "Notificaciones de {network}",
-      "notifySaveFailed": "No se pudo guardar: {error}"
+      "notifySaveFailed": "No se pudo guardar: {error}",
+      "unofficialWarning": "{network} no permite aplicaciones de terceros. Las cuentas que usan una rara vez se bloquean, pero puede ocurrir.",
+      "dialogDescriptionAccount": "Inicia sesión en tu cuenta de {network} para que sus chats aparezcan en Chat.",
+      "gmessagesQr": "Código QR",
+      "gmessagesQrDescription": "Solo si Google Mensajes en tu teléfono ofrece un lector de códigos QR en Vinculación de dispositivos (no cuando está vinculado a una cuenta de Google)",
+      "optional": "(opcional)",
+      "waitingNetwork": "Esperando a {network}…",
+      "cookiesIntro": "{network} inicia sesión en su sitio web. Inicia sesión allí en un navegador de un ordenador y copia después la sesión desde las herramientas para desarrolladores del navegador:",
+      "cookiesStepOpen": "Abre la página de inicio de sesión en una ventana privada e inicia sesión:",
+      "cookiesStepDevtools": "Abre las herramientas para desarrolladores (F12, o ⌥⌘I en Mac), elige Red y vuelve a cargar la página.",
+      "cookiesStepCopy": "Haz clic derecho en una solicitud a {host} y elige Copiar → Copiar como cURL. En Chrome y Edge, activa antes «Allow to generate HAR with sensitive data» en los ajustes de las herramientas para desarrolladores, o se omitirán las cookies; Firefox las incluye.",
+      "cookiesStepPaste": "Pégala abajo y cierra luego la ventana privada sin cerrar sesión (cerrar sesión terminaría también esta sesión).",
+      "cookiesHintGmessages": "Usa la cuenta de Google con la que está vinculado Google Mensajes en tu teléfono. Tras iniciar sesión, abre messages.google.com/web y copia una solicitud a {host}. Después, confirma en el teléfono.",
+      "cookiesHintSlack": "Abre tu espacio de trabajo en el navegador (no en la app), escribe api en el filtro de Red y copia una solicitud a …slack.com/api/: lleva el token. Es más fácil iniciar sesión con tu correo electrónico.",
+      "cookiesHintMeta": "Abre tus chats una vez tras iniciar sesión y copia después una solicitud a {host}.",
+      "cookiesHintSession": "Copia una solicitud a {host} hecha después de iniciar sesión.",
+      "cookiesPasteLabel": "Solicitud copiada (cURL, encabezados o cookies)",
+      "cookiesFoundLabel": "Valores que necesita el inicio de sesión",
+      "cookiesMissing": "No están en lo que pegaste; escríbelos tú:",
+      "cookiesIncomplete": "Aún faltan valores",
+      "cookiesSecurity": "Estos valores inician sesión como tú. Van al puente de {network} de este servidor, que los guarda para seguir conectado; quien administra este servidor podría usarlos."
     }
   },
   "mailList": {

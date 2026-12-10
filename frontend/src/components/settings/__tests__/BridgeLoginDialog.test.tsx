@@ -1,0 +1,167 @@
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { BridgeLoginDialog } from "../BridgeLoginDialog";
+import { callsTo, json, stubChatServer } from "@/test/chatServer";
+import type { BridgeLoginStatus, BridgeStep, ChatBridge } from "@/types/chat";
+
+const bridge = (id: string, flows: { id: string; name: string }[]): ChatBridge => ({
+  id,
+  name: id,
+  network: id,
+  login_flows: flows.map((f) => ({ ...f, description: "" })),
+  logins: [],
+  active_login: null,
+});
+
+/** A bridge whose every flow starts with `first`; input answers with `next`. */
+function setup(b: ChatBridge, first: BridgeStep, next: BridgeStep = { type: "complete", step_id: "done" }) {
+  let current: BridgeLoginStatus | null = null;
+  const base = `/chat/bridges/${b.id}/login`;
+  const fetchMock = stubChatServer({
+    [`POST ${base}`]: () => {
+      current = { login_id: "login-1", step: first };
+      return json(200, { ...first, login_id: "login-1" });
+    },
+    [`GET ${base}`]: () => json(200, current),
+    [`POST ${base}/login-1/input`]: () => {
+      current = { login_id: "login-1", step: next };
+      return json(200, { ...next, login_id: "login-1" });
+    },
+    [`DELETE ${base}/login-1`]: () => json(200, { status: "ok" }),
+  });
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  render(
+    <QueryClientProvider client={client}>
+      <BridgeLoginDialog bridge={b} onClose={() => {}} />
+    </QueryClientProvider>,
+  );
+  return fetchMock;
+}
+
+const MESSENGER_COOKIES: BridgeStep = {
+  type: "cookies",
+  step_id: "fi.mau.meta.cookies",
+  instructions: "Enter a JSON object with your cookies",
+  cookies: {
+    url: "https://www.messenger.example.com/?no_redirect=true",
+    fields: ["xs", "c_user", "datr"].map((n) => ({
+      id: n,
+      required: true,
+      sources: [{ type: "cookie", name: n, cookie_domain: "messenger.example.com" }],
+    })),
+  },
+};
+
+afterEach(() => vi.unstubAllGlobals());
+
+describe("BridgeLoginDialog", () => {
+  it("signs in with cookies from a pasted cURL, typing what is missing", async () => {
+    const fetchMock = setup(bridge("facebook", [{ id: "messenger", name: "messenger.com" }]), MESSENGER_COOKIES);
+    const dialog = screen.getByTestId("bridge-login-dialog");
+    expect(within(dialog).getByText(/does not allow third-party apps/)).toBeTruthy();
+    expect(within(dialog).getByText(/Sign in to your Messenger account/)).toBeTruthy();
+    fireEvent.click(within(dialog).getByRole("button", { name: /messenger\.com/ }));
+
+    await screen.findByTestId("bridge-cookies-step");
+    const link = screen.getByRole("link", { name: /www\.messenger\.example\.com/ });
+    expect(link.getAttribute("href")).toBe("https://www.messenger.example.com/?no_redirect=true");
+    expect(link.getAttribute("rel")).toContain("noopener");
+    expect(screen.getByText(/Right-click a request to messenger\.example\.com/)).toBeTruthy();
+
+    // Nothing pasted: not sent.
+    fireEvent.click(screen.getByRole("button", { name: "Continue" }));
+    expect(screen.getByText("Some values are still missing")).toBeTruthy();
+    expect(callsTo(fetchMock, "POST", "/chat/bridges/facebook/login/login-1/input")).toHaveLength(0);
+
+    fireEvent.change(screen.getByLabelText(/Copied request/), {
+      target: { value: "curl 'https://www.messenger.example.com/' -H 'Cookie: xs=1%3Aab; c_user=100; other=x'" },
+    });
+    const found = screen.getByTestId("bridge-cookie-fields").querySelectorAll("[data-found]");
+    expect([...found].map((li) => li.textContent)).toEqual(["xs", "c_user"]);
+    fireEvent.change(screen.getByLabelText("datr"), { target: { value: " d-1 " } });
+    fireEvent.click(screen.getByRole("button", { name: "Continue" }));
+
+    await screen.findByTestId("bridge-login-complete");
+    expect(JSON.parse(String(callsTo(fetchMock, "POST", "/chat/bridges/facebook/login/login-1/input")[0][1]?.body))).toEqual({
+      xs: "1%3Aab",
+      c_user: "100",
+      datr: "d-1",
+    });
+  });
+
+  it("hides Telegram's bot and session methods and asks for the phone number", async () => {
+    const fetchMock = setup(
+      bridge("telegram", [
+        { id: "phone", name: "Phone Number" },
+        { id: "qr", name: "QR Code" },
+        { id: "bot", name: "Bot token" },
+        { id: "manual", name: "Manual" },
+      ]),
+      {
+        type: "user_input",
+        step_id: "fi.mau.telegram.login.phone_number",
+        user_input: { fields: [{ type: "phone_number", id: "fi.mau.telegram.login.phone_number", name: "Phone number" }] },
+      },
+      {
+        type: "user_input",
+        step_id: "fi.mau.telegram.login.code",
+        user_input: {
+          fields: [
+            { type: "2fa_code", id: "code", name: "Code" },
+            { type: "password", id: "password", name: "Password", optional: true },
+          ],
+        },
+      },
+    );
+    const dialog = screen.getByTestId("bridge-login-dialog");
+    const methods = within(dialog)
+      .getAllByRole("button")
+      .map((b) => b.textContent);
+    expect(methods.some((m) => m?.includes("Bot token") || m?.includes("Manual"))).toBe(false);
+    expect(within(dialog).queryByText(/third-party/)).toBeNull();
+    fireEvent.click(within(dialog).getByRole("button", { name: /Phone Number/ }));
+    fireEvent.change(await screen.findByLabelText("Phone number"), { target: { value: "+46700000001" } });
+    fireEvent.click(screen.getByRole("button", { name: "Continue" }));
+
+    // Next step: a code (required) and an optional password.
+    const code = await screen.findByLabelText("Code");
+    expect(code.getAttribute("autocomplete")).toBe("one-time-code");
+    expect(screen.getByLabelText(/Password/).getAttribute("type")).toBe("password");
+    fireEvent.change(code, { target: { value: "12345" } });
+    fireEvent.click(screen.getByRole("button", { name: "Continue" }));
+    await waitFor(() => expect(callsTo(fetchMock, "POST", "/chat/bridges/telegram/login/login-1/input")).toHaveLength(2));
+    expect(JSON.parse(String(callsTo(fetchMock, "POST", "/chat/bridges/telegram/login/login-1/input")[1][1]?.body))).toEqual({
+      code: "12345",
+      password: "",
+    });
+  });
+
+  it("offers QR pairing for Google Messages besides the Google account", async () => {
+    const fetchMock = setup(bridge("gmessages", [{ id: "google", name: "Google Account" }]), {
+      type: "display_and_wait",
+      step_id: "fi.mau.gmessages.qr",
+      display_and_wait: { type: "qr", data: "https://support.example.com/messages/?p=web_computer#abc" },
+    });
+    const dialog = screen.getByTestId("bridge-login-dialog");
+    expect(within(dialog).getByText(/Link Rave to Google Messages on your phone/)).toBeTruthy();
+    fireEvent.click(within(dialog).getByRole("button", { name: /QR code/ }));
+    expect((await screen.findByTestId("bridge-qr")).dataset.value).toContain("web_computer");
+    expect(JSON.parse(String(callsTo(fetchMock, "POST", "/chat/bridges/gmessages/login")[0][1]?.body))).toEqual({ flow: "qr" });
+  });
+
+  it("prefills Bluesky's server", async () => {
+    setup(bridge("bluesky", [{ id: "password", name: "Username & password" }]), {
+      type: "user_input",
+      step_id: "fi.mau.bluesky.password",
+      user_input: {
+        fields: [
+          { type: "domain", id: "domain", name: "Server" },
+          { type: "username", id: "username", name: "Username or email" },
+        ],
+      },
+    });
+    fireEvent.click(screen.getByRole("button", { name: /Username & password/ }));
+    expect(((await screen.findByLabelText("Server")) as HTMLInputElement).value).toBe("bsky.social");
+  });
+});

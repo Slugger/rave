@@ -18,8 +18,23 @@ SERVER_NAME=${MATRIX_SERVER_NAME:-chat.internal}
 # The account that takes the homeserver's "first user" role (server admin),
 # so no Rave user gets it. Its password stays in /chat-config.
 ADMIN_LOCALPART=_rave_admin
-# id:Name:port of each bridge (the provisioning API is on the appservice port).
-BRIDGES="whatsapp:WhatsApp:29318 signal:Signal:29328"
+# The bridges this stack knows: id|name|port|binary. The id is the network's
+# id in the bridge (the `m.bridge` protocol), its appservice id, compose
+# service (mautrix-<id>) and profile, bot (<id>bot) and ghost prefix (<id>_);
+# the port is the bridge's default appservice port, where its provisioning
+# API also is. Only mautrix bridges on bridgev2 (provisioning API v3).
+KNOWN_BRIDGES='whatsapp|WhatsApp|29318|mautrix-whatsapp
+signal|Signal|29328|mautrix-signal
+telegram|Telegram|29317|mautrix-telegram
+gmessages|Google Messages|29336|mautrix-gmessages
+facebook|Messenger|29319|mautrix-meta
+instagram|Instagram|29330|mautrix-meta
+slack|Slack|29335|mautrix-slack
+linkedin|LinkedIn|29341|mautrix-linkedin
+bluesky|Bluesky|29340|mautrix-bluesky
+twitter|X|29327|mautrix-twitter'
+# The ones to run (.env CHAT_BRIDGES, comma- or space-separated).
+WANTED=$(printf '%s' "${CHAT_BRIDGES:-whatsapp,signal}" | tr ',' ' ' | tr 'A-Z' 'a-z')
 
 mkdir -p "$CFG/secrets" "$OUT"
 
@@ -74,12 +89,36 @@ admin_cmds="'''appservices register
 $(cat "$CFG/doublepuppet/registration.yaml")
 \`\`\`''',
 "
+# The bridges to set up, as id|name|port|binary lines.
+BRIDGES=""
+for w in $WANTED; do
+  line=$(printf '%s\n' "$KNOWN_BRIDGES" | grep "^$w|" || true)
+  if [ -z "$line" ]; then
+    echo "chat-init: unknown bridge \"$w\" in CHAT_BRIDGES (known: $(printf '%s\n' "$KNOWN_BRIDGES" | cut -d'|' -f1 | tr '\n' ' ')); left out" >&2
+    continue
+  fi
+  case $BRIDGES in *"$line"*) continue ;; esac
+  # Telegram only lets registered apps in: without the app's id and hash
+  # (my.telegram.org) the bridge cannot start.
+  if [ "$w" = telegram ] && { [ -z "${TELEGRAM_API_ID:-}" ] || [ -z "${TELEGRAM_API_HASH:-}" ]; }; then
+    echo "chat-init: telegram needs TELEGRAM_API_ID and TELEGRAM_API_HASH in .env (https://my.telegram.org/apps); left out" >&2
+    continue
+  fi
+  BRIDGES="$BRIDGES$line
+"
+done
+
+# A bridge taken out of CHAT_BRIDGES gets no bridge.env, so its container
+# idles (bridge-start.sh). Its tokens stay: it comes back with the same ones.
+printf '%s\n' "$KNOWN_BRIDGES" | while IFS='|' read -r id _ _ _; do
+  printf '%s' "$BRIDGES" | grep -q "^$id|" || rm -f "$CFG/$id/bridge.env"
+done
+
 bridges_json=""
-for b in $BRIDGES; do
-  id=${b%%:*}
-  rest=${b#*:}
-  name=${rest%%:*}
-  port=${rest#*:}
+names=""
+while IFS='|' read -r id name port binary; do
+  [ -n "$id" ] || continue
+  names="$names $id"
   as_token=$(secret "${id}_as_token")
   hs_token=$(secret "${id}_hs_token")
   shared=$(secret "${id}_provisioning")
@@ -115,6 +154,7 @@ AS_TOKEN='$as_token'
 HS_TOKEN='$hs_token'
 SHARED_SECRET='$shared'
 DOUBLE_PUPPET_TOKEN='$dp_as_token'
+BINARY='$binary'
 EOF
 
   # Registering an appservice again with the same id replaces it, so this
@@ -128,7 +168,9 @@ $(cat "$CFG/$id/registration.yaml")
   [ -z "$bridges_json" ] || bridges_json="$bridges_json,"
   bridges_json="$bridges_json
   {\"id\":\"$id\",\"name\":\"$name\",\"provisioning_url\":\"http://mautrix-$id:$port/_matrix/provision\",\"shared_secret\":\"$shared\",\"bot_mxid\":\"@${id}bot:$SERVER_NAME\",\"ghost_prefix\":\"@${id}_\"}"
-done
+done <<EOF
+$BRIDGES
+EOF
 
 # A new database: create the admin account first. Until a first account
 # exists Continuwuity accepts only a one-time token from its log, not
@@ -165,4 +207,4 @@ put "$OUT/bridges.json" <<EOF
 ]
 EOF
 
-echo "chat-init: config for $SERVER_NAME ready (bridges: $BRIDGES)"
+echo "chat-init: config for $SERVER_NAME ready (bridges:${names:- none})"

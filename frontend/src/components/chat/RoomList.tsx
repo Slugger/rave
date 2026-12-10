@@ -9,14 +9,19 @@ import { useTranslations } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
 import { UnreadBadge } from "@/components/mail/UnreadBadge";
 import type { ChatRoom } from "@/types/chat";
+import { NetworkIcon } from "./NetworkIcon";
 import { useShownLabel } from "./useShownLabel";
 
 export function NetworkBadge({ network, className }: { network: string | null; className?: string }) {
   return (
     <span
       data-testid="network-badge"
-      className={cn("shrink-0 rounded bg-muted px-1 py-px text-[10px] font-medium leading-tight text-muted-foreground", className)}
+      className={cn(
+        "inline-flex shrink-0 items-center gap-0.5 rounded bg-muted px-1 py-px text-[10px] font-medium leading-tight text-muted-foreground",
+        className,
+      )}
     >
+      <NetworkIcon network={network} className="size-2.5" />
       {networkName(network)}
     </span>
   );
@@ -138,7 +143,10 @@ export function RoomList({
           </FilterButton>
           {networks.map((n) => (
             <FilterButton key={n} active={filter === `net:${n}`} onClick={() => toggle(`net:${n}`)}>
-              {networkName(n)}
+              <span className="inline-flex items-center gap-1">
+                <NetworkIcon network={n} className="size-3.5" />
+                {networkName(n)}
+              </span>
             </FilterButton>
           ))}
         </div>

@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { MessageCircle, Plus } from "lucide-react";
+import { Plus } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
@@ -17,7 +17,8 @@ import { useNotificationPreferences, useUpdateNotificationPreferences } from "@/
 import { networkName, type ChatLayoutPref, type ChatMediaRetention } from "@/lib/chat";
 import { useTranslations } from "@/lib/i18n";
 import type { BridgeLogin, ChatBridge } from "@/types/chat";
-import { BridgeLoginDialog, WhatsAppWarning } from "./BridgeLoginDialog";
+import { NetworkIcon } from "@/components/chat/NetworkIcon";
+import { BridgeLoginDialog, NetworkWarning } from "./BridgeLoginDialog";
 import { SegmentedControl, SettingsLoading, SettingsPage, SettingsRow, SettingsSection } from "./SettingsUi";
 import { useSavePrefs } from "./useSavePrefs";
 
@@ -45,7 +46,8 @@ function BridgeCard({ bridge, onAdd }: { bridge: ChatBridge; onAdd: () => void }
   const t = useTranslations("settings.chat");
   const stateLabel = useLoginStateLabel();
   const remove = useRemoveBridgeAccount(bridge.id);
-  const name = networkName(bridge.network ?? bridge.id);
+  const networkId = String(typeof bridge.network === "string" ? bridge.network : bridge.id).toLowerCase();
+  const name = networkName(networkId);
   const logins = bridge.logins ?? [];
 
   const removeLogin = (login: BridgeLogin) => {
@@ -59,9 +61,7 @@ function BridgeCard({ bridge, onAdd }: { bridge: ChatBridge; onAdd: () => void }
   return (
     <div className="space-y-3 p-4" data-testid="chat-bridge" data-bridge={bridge.id}>
       <div className="flex flex-wrap items-center gap-3">
-        <div className="rounded-md bg-muted p-1.5 text-muted-foreground">
-          <MessageCircle className="size-4" />
-        </div>
+        <NetworkIcon network={networkId} className="size-7" />
         <div className="min-w-0 flex-1 text-sm font-medium">{name}</div>
         {!bridge.error && (
           <Button variant="outline" size="sm" onClick={onAdd} aria-label={t("addAccountNamed", { network: name })}>
@@ -71,7 +71,7 @@ function BridgeCard({ bridge, onAdd }: { bridge: ChatBridge; onAdd: () => void }
         )}
       </div>
       {bridge.error && <p className="text-xs text-destructive">{t("bridgeError", { network: name })}</p>}
-      {(bridge.network ?? bridge.id) === "whatsapp" && <WhatsAppWarning />}
+      <NetworkWarning network={networkId} />
       {logins.length > 0 ? (
         <ul className="divide-y divide-border rounded-md border border-border">
           {logins.map((login) => (

@@ -8,6 +8,10 @@
 #   matrix, mautrix-whatsapp, mautrix-signal, chat-init
 #            optional chat (experimental, `--profile chat`): an internal
 #            Matrix homeserver and bridges; see README, "Chat (experimental)"
+#   mautrix-telegram, -gmessages, -facebook, -instagram, -slack, -linkedin,
+#   -bluesky, -twitter
+#            more bridges for chat, each in a profile of its own name
+#            (CHAT_BRIDGES in .env)
 #
 # There is no MX and no SMTP server: Rave fetches mail from the users' other
 # accounts and sends through those accounts' own SMTP servers.
@@ -239,6 +243,12 @@ services:
     command: ["sh", "/stack/init.sh"]
     environment:
       MATRIX_SERVER_NAME: chat.internal
+      # The bridges to set up (whatsapp,signal,telegram,...); each also
+      # needs its profile: COMPOSE_PROFILES=chat,${CHAT_BRIDGES}.
+      CHAT_BRIDGES: ${CHAT_BRIDGES:-whatsapp,signal}
+      # Only to see whether they are set (Telegram is left out otherwise).
+      TELEGRAM_API_ID: ${TELEGRAM_API_ID:-}
+      TELEGRAM_API_HASH: ${TELEGRAM_API_HASH:-}
     volumes:
       - ./chat/init.sh:/stack/init.sh:ro
       - chat-config:/chat-config
@@ -267,13 +277,19 @@ services:
   mautrix-whatsapp:
     image: ${MAUTRIX_WHATSAPP_IMAGE:-dock.mau.dev/mautrix/whatsapp:v0.2611.0}
     profiles: ["chat"]
-    restart: unless-stopped
-    depends_on:
-      chat-init:
-        condition: service_completed_successfully
-      matrix:
-        condition: service_started
-    entrypoint: ["sh", "/stack/bridge-start.sh"]
+    # The wiring every bridge shares (the others below take it with <<:).
+    <<: &chat-bridge
+      restart: unless-stopped
+      depends_on:
+        chat-init:
+          condition: service_completed_successfully
+        matrix:
+          condition: service_started
+      entrypoint: ["sh", "/stack/bridge-start.sh"]
+      networks:
+        - chat
+        # The way out to the bridge's network.
+        - chat-out
     environment:
       BRIDGE: whatsapp
       CONTACT_NAMES: ${CHAT_CONTACT_NAMES:-false}
@@ -281,10 +297,6 @@ services:
       - ./chat/bridge-start.sh:/stack/bridge-start.sh:ro
       - chat-config:/chat-config:ro
       - whatsapp-data:/data
-    networks:
-      - chat
-      # The way out to WhatsApp's servers.
-      - chat-out
 
   mautrix-signal:
     image: ${MAUTRIX_SIGNAL_IMAGE:-dock.mau.dev/mautrix/signal:v0.2611.0}
@@ -306,6 +318,102 @@ services:
     networks:
       - chat
       - chat-out
+
+  # More bridges: each in the profile of its own name, set up by chat-init
+  # when CHAT_BRIDGES names it (README, "Chat (experimental)"). Same wiring
+  # as the two above.
+  mautrix-telegram:
+    <<: *chat-bridge
+    image: ${MAUTRIX_TELEGRAM_IMAGE:-dock.mau.dev/mautrix/telegram:v0.2611.0}
+    profiles: ["telegram"]
+    environment:
+      BRIDGE: telegram
+      # The app id and hash from https://my.telegram.org/apps.
+      TELEGRAM_API_ID: ${TELEGRAM_API_ID:-}
+      TELEGRAM_API_HASH: ${TELEGRAM_API_HASH:-}
+    volumes:
+      - ./chat/bridge-start.sh:/stack/bridge-start.sh:ro
+      - chat-config:/chat-config:ro
+      - telegram-data:/data
+
+  mautrix-gmessages:
+    <<: *chat-bridge
+    image: ${MAUTRIX_GMESSAGES_IMAGE:-dock.mau.dev/mautrix/gmessages:v0.2611.0}
+    profiles: ["gmessages"]
+    environment:
+      BRIDGE: gmessages
+    volumes:
+      - ./chat/bridge-start.sh:/stack/bridge-start.sh:ro
+      - chat-config:/chat-config:ro
+      - gmessages-data:/data
+
+  # Facebook Messenger and Instagram are one project (mautrix-meta), two
+  # bridges with their own images.
+  mautrix-facebook:
+    <<: *chat-bridge
+    image: ${MAUTRIX_FACEBOOK_IMAGE:-dock.mau.dev/mautrix/meta:v0.2611.0}
+    profiles: ["facebook"]
+    environment:
+      BRIDGE: facebook
+    volumes:
+      - ./chat/bridge-start.sh:/stack/bridge-start.sh:ro
+      - chat-config:/chat-config:ro
+      - facebook-data:/data
+
+  mautrix-instagram:
+    <<: *chat-bridge
+    image: ${MAUTRIX_INSTAGRAM_IMAGE:-dock.mau.dev/mautrix/meta:ig-v0.2611.0}
+    profiles: ["instagram"]
+    environment:
+      BRIDGE: instagram
+    volumes:
+      - ./chat/bridge-start.sh:/stack/bridge-start.sh:ro
+      - chat-config:/chat-config:ro
+      - instagram-data:/data
+
+  mautrix-slack:
+    <<: *chat-bridge
+    image: ${MAUTRIX_SLACK_IMAGE:-dock.mau.dev/mautrix/slack:v0.2611.0}
+    profiles: ["slack"]
+    environment:
+      BRIDGE: slack
+    volumes:
+      - ./chat/bridge-start.sh:/stack/bridge-start.sh:ro
+      - chat-config:/chat-config:ro
+      - slack-data:/data
+
+  mautrix-linkedin:
+    <<: *chat-bridge
+    image: ${MAUTRIX_LINKEDIN_IMAGE:-dock.mau.dev/mautrix/linkedin:v0.2611.0}
+    profiles: ["linkedin"]
+    environment:
+      BRIDGE: linkedin
+    volumes:
+      - ./chat/bridge-start.sh:/stack/bridge-start.sh:ro
+      - chat-config:/chat-config:ro
+      - linkedin-data:/data
+
+  mautrix-bluesky:
+    <<: *chat-bridge
+    image: ${MAUTRIX_BLUESKY_IMAGE:-dock.mau.dev/mautrix/bluesky:v0.2510.0}
+    profiles: ["bluesky"]
+    environment:
+      BRIDGE: bluesky
+    volumes:
+      - ./chat/bridge-start.sh:/stack/bridge-start.sh:ro
+      - chat-config:/chat-config:ro
+      - bluesky-data:/data
+
+  mautrix-twitter:
+    <<: *chat-bridge
+    image: ${MAUTRIX_TWITTER_IMAGE:-dock.mau.dev/mautrix/twitter:v0.2609.0}
+    profiles: ["twitter"]
+    environment:
+      BRIDGE: twitter
+    volumes:
+      - ./chat/bridge-start.sh:/stack/bridge-start.sh:ro
+      - chat-config:/chat-config:ro
+      - twitter-data:/data
 
 networks:
   # Rave, Dovecot and Tika. No way out to the internet, no published ports.
@@ -331,3 +439,11 @@ volumes:
   matrix-data:
   whatsapp-data:
   signal-data:
+  telegram-data:
+  gmessages-data:
+  facebook-data:
+  instagram-data:
+  slack-data:
+  linkedin-data:
+  bluesky-data:
+  twitter-data:

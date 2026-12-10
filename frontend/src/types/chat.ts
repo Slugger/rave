@@ -118,11 +118,47 @@ export interface BridgeLogin {
 }
 
 export interface BridgeInputField {
+  /** username, password, phone_number, email, 2fa_code, token, url, domain, select, captcha_code. */
   type: string;
   id: string;
   name: string;
   description?: string;
   pattern?: string;
+  default_value?: string;
+  optional?: boolean;
+  /** For `select`: the choices. */
+  options?: string[];
+}
+
+/** An image (a captcha, say) shown with a `user_input` step. */
+export interface BridgeInputAttachment {
+  type?: string;
+  filename?: string;
+  /** Base64. */
+  content?: string;
+  info?: { mimetype?: string; w?: number; h?: number };
+}
+
+/** Where a `cookies` step's field comes from in a signed-in browser. */
+export interface BridgeCookieSource {
+  type: "cookie" | "local_storage" | "request_header" | "request_body" | "special" | string;
+  name: string;
+  request_url_regex?: string;
+  cookie_domain?: string;
+}
+
+export interface BridgeCookieField {
+  id: string;
+  required?: boolean;
+  sources?: BridgeCookieSource[];
+  pattern?: string;
+}
+
+export interface BridgeCookiesParams {
+  /** Where to sign in. */
+  url?: string;
+  user_agent?: string;
+  fields?: BridgeCookieField[];
 }
 
 /** A step of a mautrix bridgev2 login (provisioning API), as the bridge sent it. */
@@ -133,8 +169,13 @@ export type BridgeStep =
       instructions?: string;
       display_and_wait: { type: "qr" | "code" | "emoji" | "nothing"; data?: string; image_url?: string };
     }
-  | { type: "user_input"; step_id?: string; instructions?: string; user_input: { fields: BridgeInputField[] } }
-  | { type: "cookies"; step_id?: string; instructions?: string }
+  | {
+      type: "user_input";
+      step_id?: string;
+      instructions?: string;
+      user_input: { fields: BridgeInputField[]; attachments?: BridgeInputAttachment[] | null };
+    }
+  | { type: "cookies"; step_id?: string; instructions?: string; cookies?: BridgeCookiesParams }
   | { type: "complete"; step_id?: string; instructions?: string }
   | { type: "error"; errcode?: string; error?: string };
 

@@ -859,8 +859,46 @@ Settings → Chat → Keep media says (90 days by default) are removed daily. Ra
 `MATRIX_MEDIA_MAX_MB` (default 200) and takes uploads of up to 50 MB each; the homeserver's own
 limit and, in bridged chats, what the network takes apply too.
 
-Reserved Matrix user names: `_rave_admin`, `whatsappbot`, `whatsapp_*`, `signalbot`,
-`signal_*`. Idle memory: about 110 MB for the homeserver and 20–25 MB per bridge.
+More bridges, all [mautrix](https://docs.mau.fi/bridges/) bridges on the same "bridgev2" base
+(one provisioning API, so Rave's Add account works the same for all): `telegram`, `gmessages`
+(Google Messages: SMS and RCS through your Android phone), `facebook` (Messenger), `instagram`,
+`slack`, `linkedin`, `bluesky` and `twitter` (X). List the ones you want in `.env`, and start each
+one's compose profile (named like the bridge) together with `chat`:
+
+```bash
+CHAT_BRIDGES=whatsapp,signal,telegram,gmessages
+COMPOSE_PROFILES=chat,${CHAT_BRIDGES}
+```
+
+`chat-init` registers exactly the bridges in `CHAT_BRIDGES` (default `whatsapp,signal`) and lists
+them for Rave, which reads the list when it starts (`docker compose up -d` after editing `.env`
+restarts both); adding one later keeps every other bridge's tokens and logins. A bridge taken out
+of the list stays registered with the homeserver but is no longer offered in Rave, and its
+container (if its profile still runs) idles. Each bridge keeps its data in its own volume
+(`telegram-data`, ...) and listens on its usual port inside the `chat` network.
+
+- **Telegram** lets only registered apps in: create one at
+  [my.telegram.org/apps](https://my.telegram.org/apps) and set `TELEGRAM_API_ID` and
+  `TELEGRAM_API_HASH` in `.env`; without them `chat-init` leaves Telegram out. Sign-in with the
+  phone number and the code Telegram sends, or a QR code.
+- **Google Messages**: QR pairing (Messages on the phone → Device pairing), or, when Messages is
+  tied to a Google account, the Google sign-in below.
+- **Messenger, Instagram, LinkedIn, X, Google account, Slack token**: these sign in on the
+  network's website. Rave asks the user to sign in there in their own browser and paste the
+  request the developer tools copy ("Copy as cURL"); Rave picks out the cookies the bridge needs.
+  The cookies are kept by the bridge and give full access to the account. Slack can also sign in
+  with an email address and the code Slack mails; Instagram, Messenger and LinkedIn also offer a
+  username and password sign-in.
+- Discord is not included: its bridge's released version still has the older provisioning API.
+
+History after a sign-in: on Telegram, Google Messages, LinkedIn and X the 100 most recent
+conversations become rooms at once, each with its last 50 messages, as on WhatsApp; Slack brings
+every conversation, Messenger, Instagram and Bluesky what their bridge fetches by default. Ghost
+names carry no "(Network)" suffix; Rave shows the network's icon.
+
+Reserved Matrix user names: `_rave_admin`, and `<bridge>bot` and `<bridge>_*` for every bridge
+in `CHAT_BRIDGES` (`whatsappbot`, `whatsapp_*`, `signalbot`, `signal_*`, ...). Idle memory: about
+110 MB for the homeserver and 20–25 MB per bridge; each bridge's image is about 200 MB on disk.
 
 WhatsApp does not allow third-party clients; bans are rare but possible. To turn chat off, take
 both lines out of `.env` and `docker compose up -d --remove-orphans`; the volumes stay until you

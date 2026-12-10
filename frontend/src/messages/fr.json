@@ -1959,7 +1959,27 @@
       "notifyRowDescription": "Sur tous vos appareils ; désactivez des réseaux ci-dessous",
       "notifyOtherRooms": "Autres chats Matrix",
       "notifyNetwork": "Notifications de {network}",
-      "notifySaveFailed": "Enregistrement impossible : {error}"
+      "notifySaveFailed": "Enregistrement impossible : {error}",
+      "unofficialWarning": "{network} n'autorise pas les applications tierces. Les comptes qui en utilisent une sont rarement bloqués, mais cela peut arriver.",
+      "dialogDescriptionAccount": "Connectez-vous à votre compte {network} pour que ses discussions apparaissent dans Chat.",
+      "gmessagesQr": "Code QR",
+      "gmessagesQrDescription": "Uniquement si Google Messages sur votre téléphone propose un lecteur de code QR sous Association de l'appareil (pas s'il est associé à un compte Google)",
+      "optional": "(facultatif)",
+      "waitingNetwork": "En attente de {network}…",
+      "cookiesIntro": "{network} se connecte sur son site web. Connectez-vous-y dans un navigateur sur un ordinateur, puis copiez la connexion depuis les outils de développement du navigateur :",
+      "cookiesStepOpen": "Ouvrez la page de connexion dans une fenêtre privée et connectez-vous :",
+      "cookiesStepDevtools": "Ouvrez les outils de développement (F12, ou ⌥⌘I sur Mac), choisissez Réseau et rechargez la page.",
+      "cookiesStepCopy": "Faites un clic droit sur une requête vers {host} et choisissez Copier → Copier en tant que cURL. Dans Chrome et Edge, activez d'abord « Allow to generate HAR with sensitive data » dans les paramètres des outils de développement, sinon les cookies sont omis ; Firefox les inclut.",
+      "cookiesStepPaste": "Collez-la ci-dessous, puis fermez la fenêtre privée sans vous déconnecter (se déconnecter mettrait aussi fin à cette session).",
+      "cookiesHintGmessages": "Utilisez le compte Google auquel Google Messages est associé sur votre téléphone. Après la connexion, ouvrez messages.google.com/web et copiez une requête vers {host}. Confirmez ensuite sur votre téléphone.",
+      "cookiesHintSlack": "Ouvrez votre espace de travail dans le navigateur (pas l'application), tapez api dans le filtre Réseau et copiez une requête vers …slack.com/api/ : elle contient le jeton. Se connecter avec votre adresse e-mail est plus simple.",
+      "cookiesHintMeta": "Ouvrez une fois vos discussions après la connexion, puis copiez une requête vers {host}.",
+      "cookiesHintSession": "Copiez une requête vers {host} faite après votre connexion.",
+      "cookiesPasteLabel": "Requête copiée (cURL, en-têtes ou cookies)",
+      "cookiesFoundLabel": "Valeurs nécessaires à la connexion",
+      "cookiesMissing": "Absentes de ce que vous avez collé ; saisissez-les vous-même :",
+      "cookiesIncomplete": "Il manque encore des valeurs",
+      "cookiesSecurity": "Ces valeurs vous connectent en votre nom. Elles vont au pont {network} de ce serveur, qui les garde pour rester connecté ; la personne qui gère ce serveur pourrait les utiliser."
     }
   },
   "mailList": {

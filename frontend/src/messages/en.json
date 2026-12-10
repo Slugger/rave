@@ -1959,7 +1959,27 @@
       "notifyRowDescription": "On all your devices; turn single networks off below",
       "notifyOtherRooms": "Other Matrix chats",
       "notifyNetwork": "Notifications from {network}",
-      "notifySaveFailed": "Could not save: {error}"
+      "notifySaveFailed": "Could not save: {error}",
+      "unofficialWarning": "{network} does not allow third-party apps. Accounts that use one are rarely blocked, but it can happen.",
+      "dialogDescriptionAccount": "Sign in to your {network} account so its chats show up in Chat.",
+      "gmessagesQr": "QR code",
+      "gmessagesQrDescription": "Only if Google Messages on your phone offers a QR code scanner under Device pairing (not when it is paired with a Google account)",
+      "optional": "(optional)",
+      "waitingNetwork": "Waiting for {network}…",
+      "cookiesIntro": "{network} signs in on its website. Sign in there in a browser on a computer, then copy the sign-in from the browser's developer tools:",
+      "cookiesStepOpen": "Open the sign-in page in a private window and sign in:",
+      "cookiesStepDevtools": "Open the developer tools (F12, or ⌥⌘I on a Mac), choose Network and reload the page.",
+      "cookiesStepCopy": "Right-click a request to {host} and choose Copy → Copy as cURL. In Chrome and Edge, first turn on \"Allow to generate HAR with sensitive data\" in the developer tools' settings, or the cookies are left out; Firefox includes them.",
+      "cookiesStepPaste": "Paste it below, then close the private window without signing out (signing out would end this session too).",
+      "cookiesHintGmessages": "Use the Google account that Google Messages on your phone is paired with. After signing in, open messages.google.com/web and copy a request to {host}. Then confirm on your phone.",
+      "cookiesHintSlack": "Open your workspace in the browser (not the app), type api in the Network filter and copy a request to …slack.com/api/: it carries the token. Signing in with your email address is easier.",
+      "cookiesHintMeta": "Open your chats once after signing in, then copy a request to {host}.",
+      "cookiesHintSession": "Copy a request to {host} made after you signed in.",
+      "cookiesPasteLabel": "Copied request (cURL, request headers or cookies)",
+      "cookiesFoundLabel": "Values the sign-in needs",
+      "cookiesMissing": "Not in what you pasted; enter them yourself:",
+      "cookiesIncomplete": "Some values are still missing",
+      "cookiesSecurity": "These values sign in as you. They go to the {network} bridge on this server, which keeps them to stay connected; whoever runs this server could use them."
     }
   },
   "mailList": {

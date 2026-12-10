@@ -1959,7 +1959,27 @@
       "notifyRowDescription": "På alla dina enheter; stäng av enskilda nätverk nedan",
       "notifyOtherRooms": "Andra Matrix-chattar",
       "notifyNetwork": "Aviseringar från {network}",
-      "notifySaveFailed": "Kunde inte spara: {error}"
+      "notifySaveFailed": "Kunde inte spara: {error}",
+      "unofficialWarning": "{network} tillåter inte appar från tredje part. Konton som använder en spärras sällan, men det kan hända.",
+      "dialogDescriptionAccount": "Logga in på ditt {network}-konto så att dess chattar visas i Chatt.",
+      "gmessagesQr": "QR-kod",
+      "gmessagesQrDescription": "Bara om Google Messages på telefonen har en QR-kodsläsare under Enhetsparkoppling (inte när appen är kopplad till ett Google-konto)",
+      "optional": "(valfritt)",
+      "waitingNetwork": "Väntar på {network}…",
+      "cookiesIntro": "{network} loggar in på sin webbplats. Logga in där i en webbläsare på en dator och kopiera sedan inloggningen från webbläsarens utvecklarverktyg:",
+      "cookiesStepOpen": "Öppna inloggningssidan i ett privat fönster och logga in:",
+      "cookiesStepDevtools": "Öppna utvecklarverktygen (F12, eller ⌥⌘I på Mac), välj Nätverk och ladda om sidan.",
+      "cookiesStepCopy": "Högerklicka på en förfrågan till {host} och välj Kopiera → Kopiera som cURL. I Chrome och Edge måste du först slå på ”Allow to generate HAR with sensitive data” i utvecklarverktygens inställningar, annars utelämnas kakorna; Firefox tar med dem.",
+      "cookiesStepPaste": "Klistra in den nedan och stäng sedan det privata fönstret utan att logga ut (en utloggning avslutar även den här sessionen).",
+      "cookiesHintGmessages": "Använd det Google-konto som Google Messages på telefonen är kopplat till. Öppna messages.google.com/web efter inloggningen och kopiera en förfrågan till {host}. Bekräfta sedan på telefonen.",
+      "cookiesHintSlack": "Öppna din arbetsyta i webbläsaren (inte appen), skriv api i nätverksfiltret och kopiera en förfrågan till …slack.com/api/: den innehåller token. Det är enklare att logga in med e-postadressen.",
+      "cookiesHintMeta": "Öppna dina chattar en gång efter inloggningen och kopiera sedan en förfrågan till {host}.",
+      "cookiesHintSession": "Kopiera en förfrågan till {host} som gjordes efter att du loggade in.",
+      "cookiesPasteLabel": "Kopierad förfrågan (cURL, förfrågningshuvuden eller kakor)",
+      "cookiesFoundLabel": "Värden som inloggningen behöver",
+      "cookiesMissing": "Fanns inte i det du klistrade in; fyll i dem själv:",
+      "cookiesIncomplete": "Några värden saknas fortfarande",
+      "cookiesSecurity": "De här värdena loggar in som du. De går till {network}-bryggan på den här servern, som sparar dem för att hålla anslutningen; den som driver servern skulle kunna använda dem."
     }
   },
   "mailList": {

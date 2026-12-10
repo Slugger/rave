@@ -1959,7 +1959,27 @@
       "notifyRowDescription": "Kaikilla laitteillasi; poista yksittäisiä verkkoja käytöstä alla",
       "notifyOtherRooms": "Muut Matrix-chatit",
       "notifyNetwork": "Ilmoitukset verkosta {network}",
-      "notifySaveFailed": "Tallennus epäonnistui: {error}"
+      "notifySaveFailed": "Tallennus epäonnistui: {error}",
+      "unofficialWarning": "{network} ei salli kolmannen osapuolen sovelluksia. Niitä käyttäviä tilejä estetään harvoin, mutta niin voi käydä.",
+      "dialogDescriptionAccount": "Kirjaudu {network}-tiliisi, niin sen keskustelut näkyvät Chatissa.",
+      "gmessagesQr": "QR-koodi",
+      "gmessagesQrDescription": "Vain jos puhelimen Google Viestit tarjoaa QR-koodin lukijan Laiteparin muodostuksessa (ei, kun se on yhdistetty Google-tiliin)",
+      "optional": "(valinnainen)",
+      "waitingNetwork": "Odotetaan palvelua {network}…",
+      "cookiesIntro": "{network} kirjautuu verkkosivustollaan. Kirjaudu sinne tietokoneen selaimella ja kopioi sitten kirjautuminen selaimen kehittäjätyökaluista:",
+      "cookiesStepOpen": "Avaa kirjautumissivu yksityisessä ikkunassa ja kirjaudu:",
+      "cookiesStepDevtools": "Avaa kehittäjätyökalut (F12 tai Macissa ⌥⌘I), valitse Verkko ja lataa sivu uudelleen.",
+      "cookiesStepCopy": "Napsauta hiiren oikealla pyyntöä osoitteeseen {host} ja valitse Kopioi → Kopioi cURL-muodossa. Chromessa ja Edgessä ota ensin käyttöön \"Allow to generate HAR with sensitive data\" kehittäjätyökalujen asetuksista, muuten evästeet jäävät pois; Firefox ottaa ne mukaan.",
+      "cookiesStepPaste": "Liitä se alle ja sulje yksityinen ikkuna kirjautumatta ulos (uloskirjautuminen päättäisi myös tämän istunnon).",
+      "cookiesHintGmessages": "Käytä Google-tiliä, johon puhelimen Google Viestit on yhdistetty. Avaa kirjautumisen jälkeen messages.google.com/web ja kopioi pyyntö osoitteeseen {host}. Vahvista sitten puhelimessa.",
+      "cookiesHintSlack": "Avaa työtila selaimessa (ei sovelluksessa), kirjoita api verkkosuodattimeen ja kopioi pyyntö osoitteeseen …slack.com/api/: siinä on tunnus. Sähköpostiosoitteella kirjautuminen on helpompaa.",
+      "cookiesHintMeta": "Avaa keskustelusi kerran kirjautumisen jälkeen ja kopioi sitten pyyntö osoitteeseen {host}.",
+      "cookiesHintSession": "Kopioi pyyntö osoitteeseen {host}, joka tehtiin kirjautumisesi jälkeen.",
+      "cookiesPasteLabel": "Kopioitu pyyntö (cURL, otsakkeet tai evästeet)",
+      "cookiesFoundLabel": "Kirjautumisen tarvitsemat arvot",
+      "cookiesMissing": "Ei liittämässäsi tekstissä; kirjoita ne itse:",
+      "cookiesIncomplete": "Joitakin arvoja puuttuu vielä",
+      "cookiesSecurity": "Nämä arvot kirjautuvat sinuna. Ne menevät tämän palvelimen {network}-sillalle, joka säilyttää ne pysyäkseen yhteydessä; palvelimen ylläpitäjä voisi käyttää niitä."
     }
   },
   "mailList": {
