@@ -391,11 +391,26 @@ export function useMarkChatRead() {
   });
 }
 
+const BRIDGES_SETTLE_POLL_MS = 3000;
+
+/** Whether some network login is still connecting or reading its history. */
+export function bridgesSettling(data: ChatBridgesResponse | undefined): boolean {
+  return (data?.bridges ?? []).some((b) =>
+    (b.logins ?? []).some((l) => {
+      const raw = typeof l.state === "string" ? l.state : ((l.state as { state_event?: unknown } | null)?.state_event ?? "");
+      return ["CONNECTING", "BACKFILLING"].includes(String(raw).toUpperCase());
+    }),
+  );
+}
+
 export function useChatBridges(enabled = true) {
   return useQuery({
     queryKey: CHAT_BRIDGES_KEY,
     queryFn: () => apiGet<ChatBridgesResponse>("/chat/bridges"),
     enabled,
+    // A login still connecting (just signed in, or reading history) is asked
+    // about again until it settles, so "Connecting…" does not stay until a reload.
+    refetchInterval: (query) => (bridgesSettling(query.state.data) ? BRIDGES_SETTLE_POLL_MS : false),
   });
 }
 
