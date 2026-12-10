@@ -5,6 +5,8 @@ pub mod badge;
 #[cfg(feature = "matrix")]
 pub mod chat;
 #[cfg(feature = "matrix")]
+pub mod chat_compose;
+#[cfg(feature = "matrix")]
 pub mod chat_media;
 pub mod auth;
 pub mod avatars;
@@ -1118,6 +1120,7 @@ pub fn create_router(svc: AppServices) -> Router {
             .route("/chat/rooms/{id}/timeline", get(chat::timeline))
             .route("/chat/rooms/{id}/messages", post(chat::send))
             .route("/chat/rooms/{id}/read", post(chat::read))
+            .route("/chat/rooms/{id}/members", get(chat_compose::members))
             .route("/chat/rooms/{id}/media/{event_id}", get(chat_media::media))
             .route(
                 "/chat/rooms/{id}/attachments",

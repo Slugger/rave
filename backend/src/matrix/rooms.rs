@@ -347,6 +347,18 @@ impl RoomMeta {
             .flatten()
     }
 
+    /// The bridge bots that may be in a room: the configured ones and the
+    /// room's own bridge's.
+    pub async fn bots_of(&self, room: &Room) -> Vec<String> {
+        let mut bots = self.bots.clone();
+        if let Some(b) = self.bridge(room).await.info.and_then(|i| i.bot)
+            && !bots.contains(&b)
+        {
+            bots.push(b);
+        }
+        bots
+    }
+
     /// The room as `/api/chat/rooms` and `ChatRoomUpdate` give it.
     pub async fn summary(&self, room: &Room) -> Value {
         let bridge = self.bridge(room).await;
