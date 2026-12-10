@@ -23,7 +23,8 @@ export interface CreatedAppToken extends AppToken {
 
 /**
  * The scopes of MCP tokens (Settings → AI agents); see docs/mcp.md. The chat
- * scopes exist only on servers built with chat (offered only when chat is set up).
+ * scopes are offered only when the server offers the user chat; the server
+ * refuses them otherwise.
  */
 export const MCP_SCOPES = [
   "mail.read",

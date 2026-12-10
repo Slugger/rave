@@ -38,8 +38,9 @@ export const TIMELINE_PAGE = 50;
 
 /**
  * Whether this server has chat, and whether it is on for the user. A server
- * built without chat answers 404 (and one with chat not set up `mode: null`):
- * then nothing about chat is shown anywhere.
+ * built without chat answers 404, and one that offers the user no chat (no
+ * internal homeserver, MATRIX_EXTERNAL off, no own account connected)
+ * `mode: null`: then nothing about chat is shown anywhere.
  */
 export function useChatState() {
   return useQuery({

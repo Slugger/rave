@@ -393,11 +393,38 @@ pub async fn connect_internal(Extension(session): Extension<SessionState>) -> Re
     Ok(Json(json!({ "user_id": user_id })).into_response())
 }
 
+/// Which chat a user is offered: `internal` (this server's homeserver),
+/// `external` (their own Matrix account may be connected, or one still is),
+/// or none: then the web app shows no chat at all.
+pub(crate) fn chat_mode(internal: bool, external_allowed: bool, external_connected: bool) -> Option<&'static str> {
+    if internal {
+        Some("internal")
+    } else if external_allowed || external_connected {
+        Some("external")
+    } else {
+        None
+    }
+}
+
+/// Whether chat is offered to the user (see [`chat_mode`]); agent tokens
+/// with chat scopes are made only then.
+pub(crate) async fn chat_available(user: &str) -> bool {
+    let Some(m) = matrix::global() else { return false };
+    let connected = m.get_account(user, Account::External).await.is_some();
+    chat_mode(m.internal().is_some(), m.ext.enabled, connected).is_some()
+}
+
 /// `GET /api/chat/state`: which mode this server runs and whether chat is on.
+/// `mode: null` when chat is not offered to the user.
 pub async fn state(Extension(session): Extension<SessionState>) -> Result<Response, AppError> {
-    let m = manager()?;
+    let Some(m) = matrix::global() else {
+        return Ok(Json(json!({ "mode": null, "connected": false })).into_response());
+    };
     let c = m.get(&session.user_hash).await;
     let ext = m.get_account(&session.user_hash, Account::External).await;
+    let Some(mode) = chat_mode(m.internal().is_some(), m.ext.enabled, ext.is_some()) else {
+        return Ok(Json(json!({ "mode": null, "connected": false })).into_response());
+    };
     let external = ext.as_ref().map(|c| {
         let s = c.client.session();
         json!({
@@ -410,7 +437,7 @@ pub async fn state(Extension(session): Extension<SessionState>) -> Result<Respon
         })
     });
     Ok(Json(json!({
-        "mode": if m.internal().is_some() { "internal" } else { "external" },
+        "mode": mode,
         "server_name": m.internal().map(|i| i.server_name.as_str()),
         "connected": c.is_some(),
         "user_id": c.as_ref().and_then(|c| c.client.user_id().map(|u| u.to_string())),

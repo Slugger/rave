@@ -9172,3 +9172,6 @@ mod pgp_cache;
 
 #[cfg(feature = "matrix")]
 mod chat_search;
+
+#[cfg(feature = "matrix")]
+mod chat_state;
