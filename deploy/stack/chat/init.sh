@@ -9,11 +9,30 @@
 #                  <bridge>/bridge.env, secrets/ (only these containers)
 #   /chat-secrets  what Rave reads: registration_token, bridges.json
 #   /hs-data       the homeserver's database, read-only: empty on first start
+#
+# The LXC install (deploy/lxc/rave-admin chat) runs this same script on the
+# machine itself, before each start of the homeserver, with the paths and
+# addresses below set for it (the defaults are the stack's):
+#
+#   CHAT_CONFIG_DIR    /chat-config
+#   CHAT_SECRETS_OUT   /chat-secrets
+#   CHAT_HS_DATA       /hs-data (only looked at: empty means a new database)
+#   CHAT_HS_DATABASE   /var/lib/continuwuity (database_path in the config)
+#   CHAT_HS_LISTEN     0.0.0.0 (the homeserver's address)
+#   CHAT_HS_URL        http://matrix:8008 (where the bridges reach it)
+#   CHAT_BRIDGE_HOST   empty: each bridge at its service, mautrix-<id>
+#   CHAT_BRIDGE_LISTEN 0.0.0.0 (the bridges' address)
 set -eu
 umask 077
 
-CFG=/chat-config
-OUT=/chat-secrets
+CFG=${CHAT_CONFIG_DIR:-/chat-config}
+OUT=${CHAT_SECRETS_OUT:-/chat-secrets}
+HS_DATA=${CHAT_HS_DATA:-/hs-data}
+HS_DATABASE=${CHAT_HS_DATABASE:-/var/lib/continuwuity}
+HS_LISTEN=${CHAT_HS_LISTEN:-0.0.0.0}
+HS_URL=${CHAT_HS_URL:-http://matrix:8008}
+BRIDGE_HOST=${CHAT_BRIDGE_HOST:-}
+BRIDGE_LISTEN=${CHAT_BRIDGE_LISTEN:-0.0.0.0}
 SERVER_NAME=${MATRIX_SERVER_NAME:-chat.internal}
 # The account that takes the homeserver's "first user" role (server admin),
 # so no Rave user gets it. Its password stays in /chat-config.
@@ -123,13 +142,14 @@ while IFS='|' read -r id name port binary; do
   hs_token=$(secret "${id}_hs_token")
   shared=$(secret "${id}_provisioning")
   sender=$(secret "${id}_sender" | tr 'A-Z' 'a-z')
+  bridge_url=http://${BRIDGE_HOST:-mautrix-$id}:$port
   mkdir -p "$CFG/$id"
 
   # Same shape as `mautrix-<id> -g` writes; the bot and ghost names are the
   # bridges' defaults (appservice.bot.username, appservice.username_template).
   put "$CFG/$id/registration.yaml" <<EOF
 id: $id
-url: http://mautrix-$id:$port
+url: $bridge_url
 as_token: $as_token
 hs_token: $hs_token
 sender_localpart: $sender
@@ -155,6 +175,9 @@ HS_TOKEN='$hs_token'
 SHARED_SECRET='$shared'
 DOUBLE_PUPPET_TOKEN='$dp_as_token'
 BINARY='$binary'
+HOMESERVER_URL='$HS_URL'
+BRIDGE_URL='$bridge_url'
+LISTEN='$BRIDGE_LISTEN'
 EOF
 
   # Registering an appservice again with the same id replaces it, so this
@@ -167,7 +190,7 @@ $(cat "$CFG/$id/registration.yaml")
 
   [ -z "$bridges_json" ] || bridges_json="$bridges_json,"
   bridges_json="$bridges_json
-  {\"id\":\"$id\",\"name\":\"$name\",\"provisioning_url\":\"http://mautrix-$id:$port/_matrix/provision\",\"shared_secret\":\"$shared\",\"bot_mxid\":\"@${id}bot:$SERVER_NAME\",\"ghost_prefix\":\"@${id}_\"}"
+  {\"id\":\"$id\",\"name\":\"$name\",\"provisioning_url\":\"$bridge_url/_matrix/provision\",\"shared_secret\":\"$shared\",\"bot_mxid\":\"@${id}bot:$SERVER_NAME\",\"ghost_prefix\":\"@${id}_\"}"
 done <<EOF
 $BRIDGES
 EOF
@@ -176,7 +199,7 @@ EOF
 # exists Continuwuity accepts only a one-time token from its log, not
 # registration_token. Only on the first start: creating it again would fail,
 # and a failing startup command stops the server.
-if [ -z "$(ls -A /hs-data 2>/dev/null)" ]; then
+if [ -z "$(ls -A "$HS_DATA" 2>/dev/null)" ]; then
   admin_cmds="$admin_cmds\"users create-user $ADMIN_LOCALPART $admin_password\",
 "
 fi
@@ -185,8 +208,8 @@ put "$CFG/continuwuity.toml" <<EOF
 # Written by chat/init.sh on every start; changes here are lost.
 [global]
 server_name = "$SERVER_NAME"
-database_path = "/var/lib/continuwuity"
-address = ["0.0.0.0"]
+database_path = "$HS_DATABASE"
+address = ["$HS_LISTEN"]
 port = 8008
 # Internal only: Rave and the bridges, no federation, no public port.
 allow_federation = false
