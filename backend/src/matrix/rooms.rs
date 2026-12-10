@@ -13,7 +13,7 @@ use matrix_sdk::latest_events::LatestEventValue;
 use matrix_sdk::ruma::api::client::state::get_state_events;
 use matrix_sdk::ruma::events::StateEventType;
 use matrix_sdk::ruma::events::room::member::MembershipState;
-use matrix_sdk::ruma::{OwnedRoomId, UserId};
+use matrix_sdk::ruma::{OwnedRoomId, OwnedUserId, UserId};
 use matrix_sdk::{Client, Room};
 use serde_json::{json, Value};
 
@@ -249,9 +249,10 @@ pub struct RoomMeta {
     /// The configured bridges' bots.
     bots: Vec<String>,
     bridged: Mutex<HashMap<OwnedRoomId, RoomBridge>>,
-    /// The bridge ghosts of the user's own network accounts: messages they
-    /// send from the phone come from these.
-    own_ghosts: Mutex<HashSet<String>>,
+    /// The bridge ghosts of the user's own network accounts (ghost → bridge
+    /// id): messages they send from the phone come from these, and their
+    /// name and picture stand for the user in that bridge's rooms.
+    own_ghosts: Mutex<HashMap<String, String>>,
     /// Global profiles of senders whose room membership lacks a display name
     /// or avatar (a bridge ghost that joined before the bridge named it):
     /// when asked, and what came back (`None`: the lookup failed).
@@ -277,7 +278,7 @@ impl RoomMeta {
             fetch_bridge_state,
             bots,
             bridged: Mutex::new(HashMap::new()),
-            own_ghosts: Mutex::new(HashSet::new()),
+            own_ghosts: Mutex::new(HashMap::new()),
             profiles: Mutex::new(HashMap::new()),
             names,
             external: None,
@@ -407,13 +408,50 @@ impl RoomMeta {
         }
     }
 
-    pub fn set_own_ghosts(&self, ghosts: HashSet<String>) {
+    pub fn set_own_ghosts(&self, ghosts: HashMap<String, String>) {
         *self.own_ghosts.lock().unwrap() = ghosts;
     }
 
     /// Whether a sender is the user: their Matrix ID or one of their ghosts.
     pub fn is_own(&self, sender: &str) -> bool {
-        self.client.user_id().is_some_and(|u| u.as_str() == sender) || self.own_ghosts.lock().unwrap().contains(sender)
+        self.client.user_id().is_some_and(|u| u.as_str() == sender) || self.own_ghosts.lock().unwrap().contains_key(sender)
+    }
+
+    /// The user's own ghost on a bridged room's network, whose name and
+    /// picture are the user's there (the Matrix account itself has neither
+    /// from the networks): the only one for that bridge, or with several
+    /// logins (two Slack workspaces) the one in the room. `None` when the
+    /// sender is not the user's Matrix account or nothing fits.
+    async fn own_ghost_in(&self, room: &Room, sender: &str) -> Option<OwnedUserId> {
+        if self.client.user_id().is_none_or(|u| u.as_str() != sender) {
+            return None;
+        }
+        let network = self.bridge(room).await.info.map(|i| i.network)?;
+        let candidates: Vec<String> = self
+            .own_ghosts
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|(_, bridge)| **bridge == network)
+            .map(|(g, _)| g.clone())
+            .collect();
+        let ids: Vec<OwnedUserId> = candidates.iter().filter_map(|g| UserId::parse(g.as_str()).ok()).collect();
+        if let [one] = ids.as_slice() {
+            return Some(one.clone());
+        }
+        for id in ids {
+            if let Ok(Some(_)) = room.get_member_no_sync(&id).await {
+                return Some(id);
+            }
+        }
+        None
+    }
+
+    /// The user's name and picture (`mxc://`) on a bridged room's network,
+    /// from their own ghost (see [`Self::own_ghost_in`]).
+    async fn own_network_profile(&self, room: &Room, sender: &str) -> Option<Profile> {
+        let ghost = self.own_ghost_in(room, sender).await?;
+        self.profile(&ghost).await
     }
 
     /// The sender's display name in the room, else their Matrix ID. Members
@@ -421,6 +459,10 @@ impl RoomMeta {
     /// room's member list load once.
     pub async fn sender_name(&self, room: &Room, sender: &str) -> String {
         let Ok(id) = <&UserId>::try_from(sender) else { return sender.to_string() };
+        // The user in a bridged room: their name on that network.
+        if let Some(name) = self.own_network_profile(room, sender).await.and_then(|p| p.name) {
+            return name;
+        }
         let member = match room.get_member_no_sync(id).await {
             Ok(Some(m)) => Some(m),
             _ => room.get_member(id).await.ok().flatten(),
@@ -502,6 +544,10 @@ impl RoomMeta {
     /// `None` when they have none.
     pub async fn sender_avatar(&self, room: &Room, sender: &str) -> Option<String> {
         let id = <&UserId>::try_from(sender).ok()?;
+        // The user in a bridged room: their picture on that network.
+        if let Some(avatar) = self.own_network_profile(room, sender).await.and_then(|p| p.avatar) {
+            return self.avatar_url(&avatar);
+        }
         self.avatar_url(&self.member_avatar_mxc(room, id).await?)
     }
 

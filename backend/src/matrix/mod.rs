@@ -825,11 +825,11 @@ impl MatrixManager {
             tasks.push(tokio::spawn(async move {
                 loop {
                     if let Some(mxid) = client.user_id().map(|u| u.to_string()) {
-                        let mut ghosts = HashSet::new();
+                        let mut ghosts = HashMap::new();
                         for b in bridges.configs() {
                             let Some(p) = bridges.provisioner(&b.id) else { continue };
                             match p.whoami(&mxid).await {
-                                Ok(w) => ghosts.extend(bridges::own_ghosts(b, &w, &server)),
+                                Ok(w) => ghosts.extend(bridges::own_ghosts(b, &w, &server).into_iter().map(|g| (g, b.id.clone()))),
                                 Err(e) => tracing::debug!(bridge = %b.id, error = %e, "Matrix: whoami for own ghosts"),
                             }
                         }
