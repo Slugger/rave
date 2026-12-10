@@ -61,6 +61,22 @@ struct RoomBridge {
     features: Option<Value>,
 }
 
+/// The network id Rave uses (the bridges' own ids in the stack, `slack`,
+/// `facebook`, ...) for a room's `m.bridge` protocol id: the Go rewrites of
+/// some mautrix bridges mark their rooms `slackgo`, `facebookgo` and so on.
+pub fn canonical_network(protocol: &str) -> &str {
+    match protocol {
+        "slackgo" => "slack",
+        "facebookgo" => "facebook",
+        "instagramgo" => "instagram",
+        "discordgo" => "discord",
+        "telegramgo" => "telegram",
+        "twittergo" => "twitter",
+        "linkedingo" => "linkedin",
+        other => other,
+    }
+}
+
 /// Parse a bridge state event (`m.bridge`, content `protocol.id`).
 pub fn bridge_info(event_json: &str) -> Option<BridgeInfo> {
     let v: Value = serde_json::from_str(event_json).ok()?;
@@ -69,7 +85,7 @@ pub fn bridge_info(event_json: &str) -> Option<BridgeInfo> {
         return None;
     }
     let c = &v["content"];
-    let network = c["protocol"]["id"].as_str().filter(|s| !s.is_empty())?.to_string();
+    let network = canonical_network(c["protocol"]["id"].as_str().filter(|s| !s.is_empty())?).to_string();
     let s = |k: &str| c[k].as_str().filter(|s| !s.is_empty()).map(str::to_string);
     Some(BridgeInfo {
         network,
@@ -538,6 +554,8 @@ mod tests {
         assert_eq!(bridge_info(v2).unwrap().room_type.as_deref(), Some("group_dm"));
         let old = r#"{"type":"uk.half-shot.bridge","content":{"protocol":{"id":"signal"}}}"#;
         assert_eq!(bridge_info(old).map(|i| i.network).as_deref(), Some("signal"));
+        let slack = r#"{"type":"m.bridge","content":{"protocol":{"id":"slackgo","displayname":"Slack"}}}"#;
+        assert_eq!(bridge_info(slack).map(|i| i.network).as_deref(), Some("slack"));
         assert_eq!(bridge_info(r#"{"type":"m.room.name","content":{"protocol":{"id":"x"}}}"#), None);
         assert_eq!(bridge_info(r#"{"type":"m.bridge","content":{}}"#), None);
         assert_eq!(bridge_info("nope"), None);
