@@ -2003,7 +2003,13 @@
       "cookiesSecurity": "Ces valeurs vous connectent en votre nom. Elles vont au pont {network} de ce serveur, qui les garde pour rester connecté ; la personne qui gère ce serveur pourrait les utiliser.",
       "flowNoteSlackEmail": "Slack demande généralement un captcha à cette étape, impossible à résoudre dans Rave. Utilisez plutôt « Auth token & cookie ».",
       "flowNoteSlackApp": "Se connecte comme bot d'une application Slack que vous créez, pas en votre nom : seuls les canaux où le bot est invité arrivent, et ce que vous écrivez est envoyé par le bot. Pour votre propre compte, utilisez « Auth token & cookie ».",
-      "captchaNotSupported": "{network} demande un captcha, impossible à résoudre dans Rave. Choisissez une autre méthode de connexion, par exemple avec un jeton et un cookie."
+      "captchaNotSupported": "{network} demande un captcha, impossible à résoudre dans Rave. Choisissez une autre méthode de connexion, par exemple avec un jeton et un cookie.",
+      "notifyLogin": "Notifications de {name} ({network})",
+      "mutedTitle": "Discussions en sourdine",
+      "mutedDescription": "Les discussions réglées sur mentions et réponses uniquement, désactivées ou coupées temporairement (depuis le menu de la discussion : clic droit ou appui long). Les autres applications Matrix voient les mêmes réglages.",
+      "mutedNone": "Aucune discussion en sourdine.",
+      "unmute": "Réactiver",
+      "unmuteNamed": "Réactiver {name}"
     },
     "chatMatrix": {
       "title": "Votre compte Matrix",
@@ -3708,6 +3714,21 @@
     "deleteDescription": "Il est supprimé pour tout le monde dans la discussion. C'est définitif.",
     "delete": "Supprimer",
     "deleteFailed": "Suppression impossible : {error}",
-    "messageNotFound": "Message introuvable dans cette discussion"
+    "messageNotFound": "Message introuvable dans cette discussion",
+    "notifyAll": "Tous les messages",
+    "notifyMentions": "Mentions et réponses uniquement",
+    "notifyOff": "Désactivées",
+    "snoozeHour": "Couper pendant 1 heure",
+    "snoozeEight": "Couper pendant 8 heures",
+    "snoozeMorning": "Couper jusqu’à demain 08:00",
+    "snoozeWeek": "Couper pendant une semaine",
+    "snoozedUntil": "Coupé jusqu’à {time}",
+    "unsnooze": "Réactiver maintenant",
+    "notifyFailed": "Impossible de modifier les notifications de la discussion : {error}",
+    "notifyMenu": "Notifications pour {name}",
+    "notifyButton": "Notifications : {state}",
+    "notifyOffLabel": "Notifications désactivées",
+    "notifyMentionsLabel": "Mentions et réponses uniquement",
+    "notifySnoozedLabel": "Coupé temporairement"
   }
 }

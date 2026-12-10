@@ -2003,7 +2003,13 @@
       "cookiesSecurity": "Met deze waarden word je aangemeld als jezelf. Ze gaan naar de {network}-brug op deze server, die ze bewaart om verbonden te blijven; wie deze server beheert, zou ze kunnen gebruiken.",
       "flowNoteSlackEmail": "Slack vraagt hier meestal om een captcha, die je in Rave niet kunt oplossen. Gebruik in plaats daarvan ‘Auth token & cookie’.",
       "flowNoteSlackApp": "Meldt aan als bot van een Slack-app die je zelf maakt, niet als jou: alleen kanalen waarvoor de bot is uitgenodigd komen door, en wat je schrijft wordt als de bot verstuurd. Gebruik voor je eigen account ‘Auth token & cookie’.",
-      "captchaNotSupported": "{network} vraagt om een captcha, die je in Rave niet kunt oplossen. Kies een andere manier om aan te melden, bijvoorbeeld met token en cookie."
+      "captchaNotSupported": "{network} vraagt om een captcha, die je in Rave niet kunt oplossen. Kies een andere manier om aan te melden, bijvoorbeeld met token en cookie.",
+      "notifyLogin": "Meldingen van {name} ({network})",
+      "mutedTitle": "Gedempte chats",
+      "mutedDescription": "Chats die je op alleen vermeldingen en antwoorden hebt gezet, hebt uitgezet of tijdelijk hebt gedempt (via het menu van de chat: rechtsklik of lang drukken). Andere Matrix-apps zien dezelfde instellingen.",
+      "mutedNone": "Geen gedempte chats.",
+      "unmute": "Aanzetten",
+      "unmuteNamed": "{name} aanzetten"
     },
     "chatMatrix": {
       "title": "Je Matrix-account",
@@ -3708,6 +3714,21 @@
     "deleteDescription": "Het wordt voor iedereen in de chat verwijderd. Dit kan niet ongedaan worden gemaakt.",
     "delete": "Verwijderen",
     "deleteFailed": "Verwijderen mislukt: {error}",
-    "messageNotFound": "Het bericht is niet gevonden in deze chat"
+    "messageNotFound": "Het bericht is niet gevonden in deze chat",
+    "notifyAll": "Alle berichten",
+    "notifyMentions": "Alleen vermeldingen en antwoorden",
+    "notifyOff": "Uit",
+    "snoozeHour": "1 uur dempen",
+    "snoozeEight": "8 uur dempen",
+    "snoozeMorning": "Dempen tot morgen 08:00",
+    "snoozeWeek": "Een week dempen",
+    "snoozedUntil": "Gedempt tot {time}",
+    "unsnooze": "Nu weer aanzetten",
+    "notifyFailed": "Meldingen van de chat konden niet worden gewijzigd: {error}",
+    "notifyMenu": "Meldingen voor {name}",
+    "notifyButton": "Meldingen: {state}",
+    "notifyOffLabel": "Meldingen uit",
+    "notifyMentionsLabel": "Alleen vermeldingen en antwoorden",
+    "notifySnoozedLabel": "Tijdelijk gedempt"
   }
 }

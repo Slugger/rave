@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { ChatSettings } from "../ChatSettings";
 import { applyChatEvent } from "@/hooks/useChat";
 import { CHAT_ON, callsTo, json, stubChatServer } from "@/test/chatServer";
-import type { BridgeLoginStatus, BridgeStep, ChatBridge } from "@/types/chat";
+import type { BridgeLoginStatus, BridgeStep, ChatBridge, ChatRoom } from "@/types/chat";
 
 vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
 
@@ -16,10 +16,35 @@ const WHATSAPP: ChatBridge = {
     { id: "qr", name: "QR code", description: "Scan a QR code" },
     { id: "phone", name: "Pairing code", description: "Enter a code on your phone" },
   ],
-  logins: [{ id: "4670000000", name: "+46 70 000 00 00", state: "CONNECTED" }],
+  logins: [{ id: "4670000000", name: "+46 70 000 00 00", state: "CONNECTED", mute_key: "whatsapp:4670000000" }],
   active_login: null,
 };
 const SIGNAL: ChatBridge = { ...WHATSAPP, id: "signal", name: "Signal bridge", network: "signal", logins: [] };
+
+const chatRoom = (over: Partial<ChatRoom>): ChatRoom => ({
+  id: "!x:chat.example.com",
+  name: "X",
+  network: "whatsapp",
+  is_group: true,
+  direct: false,
+  unread: 0,
+  notifications: 0,
+  ts: 1,
+  last: null,
+  avatar: null,
+  notify: "all",
+  notify_custom: false,
+  snoozed_until: null,
+  ...over,
+});
+const LATER = Date.now() + 3_600_000;
+const ROOMS: ChatRoom[] = [
+  chatRoom({ id: "!quiet", name: "Neighbours", notify: "off", notify_custom: true }),
+  chatRoom({ id: "!busy", name: "Football club", notify: "mentions", notify_custom: true }),
+  chatRoom({ id: "!nap", name: "Book club", notify: "off", notify_custom: true, snoozed_until: LATER }),
+  chatRoom({ id: "!loud", name: "Bob", notify: "all", notify_custom: true }),
+  chatRoom({ id: "!default", name: "Announcements", notify: "mentions", notify_custom: false }),
+];
 
 const qr = (data: string): BridgeStep => ({
   type: "display_and_wait",
@@ -28,13 +53,21 @@ const qr = (data: string): BridgeStep => ({
   display_and_wait: { type: "qr", data },
 });
 
-function setup() {
-  let notify = { enabled: true, sound: true, folders: ["INBOX"], updated_at: "", chat_enabled: true, chat_muted_networks: [] as string[] };
+function setup(bridges: ChatBridge[] = [WHATSAPP, SIGNAL]) {
+  let notify = {
+    enabled: true,
+    sound: true,
+    folders: ["INBOX"],
+    updated_at: "",
+    chat_enabled: true,
+    chat_muted_networks: [] as string[],
+    chat_muted_logins: [] as string[],
+  };
   // What GET …/login answers (the polling fallback).
   let current: BridgeLoginStatus | null = null;
   const fetchMock = stubChatServer({
     "GET /chat/state": () => json(200, CHAT_ON),
-    "GET /chat/bridges": () => json(200, { user_id: CHAT_ON.user_id, bridges: [WHATSAPP, SIGNAL] }),
+    "GET /chat/bridges": () => json(200, { user_id: CHAT_ON.user_id, bridges }),
     "POST /chat/bridges/whatsapp/login": (body) => {
       const flow = (body as { flow: string }).flow;
       const step: BridgeStep =
@@ -63,6 +96,9 @@ function setup() {
     "GET /settings/display": () => json(200, { chat_layout: "auto" }),
     "PUT /settings/display": (body) => json(200, { chat_layout: (body as { chat_layout: string }).chat_layout }),
     "GET /settings/notifications": () => json(200, notify),
+    "GET /chat/rooms": () => json(200, { rooms: ROOMS, invites: 0 }),
+    "PUT /chat/rooms/!quiet/notify": () => json(200, { room: { ...ROOMS[0], notify: "all" } }),
+    "PUT /chat/rooms/!nap/notify": () => json(200, { room: { ...ROOMS[2], notify: "all", snoozed_until: null } }),
     "PUT /settings/notifications": (body) => {
       notify = { ...notify, ...(body as object) };
       return json(200, notify);
@@ -199,5 +235,35 @@ describe("ChatSettings networks", () => {
     await waitFor(() => expect(callsTo(fetchMock, "PUT", "/settings/notifications")).toHaveLength(2));
     expect(JSON.parse(String(callsTo(fetchMock, "PUT", "/settings/notifications")[1][1]?.body))).toEqual({ chat_enabled: false });
     await waitFor(() => expect((screen.getByRole("switch", { name: "Notifications from WhatsApp" }) as HTMLButtonElement).disabled).toBe(true));
+  });
+
+  it("turns notifications off for one of a network's logins", async () => {
+    const second = { id: "4670000001", name: "+46 70 000 00 01", state: "CONNECTED", mute_key: "whatsapp:4670000001" };
+    const { fetchMock } = setup([{ ...WHATSAPP, logins: [...WHATSAPP.logins!, second] }, SIGNAL]);
+    const toggle = await screen.findByRole("switch", { name: "Notifications from +46 70 000 00 01 (WhatsApp)" });
+    expect(screen.getByRole("switch", { name: "Notifications from +46 70 000 00 00 (WhatsApp)" }).getAttribute("aria-checked")).toBe("true");
+    fireEvent.click(toggle);
+    await waitFor(() => expect(callsTo(fetchMock, "PUT", "/settings/notifications")).toHaveLength(1));
+    expect(JSON.parse(String(callsTo(fetchMock, "PUT", "/settings/notifications")[0][1]?.body))).toEqual({ chat_muted_logins: ["whatsapp:4670000001"] });
+    await waitFor(() => expect(screen.getByRole("switch", { name: "Notifications from +46 70 000 00 01 (WhatsApp)" }).getAttribute("aria-checked")).toBe("false"));
+  });
+
+  it("lists the muted chats, snoozed first, and unmutes them", async () => {
+    const { fetchMock } = setup();
+    const list = await screen.findByTestId("chat-muted-list");
+    const rows = within(list).getAllByTestId("chat-muted-room");
+    // Not the chat set to every message, nor one that is mentions only by default.
+    expect(rows.map((r) => r.querySelector(".truncate")?.textContent)).toEqual(["Book club", "Neighbours", "Football club"]);
+    expect(within(rows[0]).getByText(/^Muted until /)).toBeTruthy();
+    expect(within(rows[1]).getByText("Off")).toBeTruthy();
+    expect(within(rows[2]).getByText("Mentions and replies only")).toBeTruthy();
+
+    fireEvent.click(within(rows[0]).getByRole("button", { name: "Unmute Book club" }));
+    await waitFor(() => expect(callsTo(fetchMock, "PUT", "/chat/rooms/!nap/notify")).toHaveLength(1));
+    expect(JSON.parse(String(callsTo(fetchMock, "PUT", "/chat/rooms/!nap/notify")[0][1]?.body))).toEqual({ unsnooze: true });
+    fireEvent.click(within(rows[1]).getByRole("button", { name: "Unmute Neighbours" }));
+    await waitFor(() => expect(callsTo(fetchMock, "PUT", "/chat/rooms/!quiet/notify")).toHaveLength(1));
+    expect(JSON.parse(String(callsTo(fetchMock, "PUT", "/chat/rooms/!quiet/notify")[0][1]?.body))).toEqual({ level: "all" });
+    await waitFor(() => expect(within(screen.getByTestId("chat-muted-list")).getAllByTestId("chat-muted-room")).toHaveLength(1));
   });
 });

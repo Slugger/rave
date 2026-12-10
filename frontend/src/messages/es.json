@@ -2003,7 +2003,13 @@
       "cookiesSecurity": "Estos valores inician sesión como tú. Van al puente de {network} de este servidor, que los guarda para seguir conectado; quien administra este servidor podría usarlos.",
       "flowNoteSlackEmail": "Slack suele pedir un captcha en este paso, que no se puede resolver en Rave. Usa «Auth token & cookie» en su lugar.",
       "flowNoteSlackApp": "Inicia sesión como bot de una app de Slack que creas tú, no como tú: solo llegan los canales a los que se invita al bot y lo que escribes se envía como el bot. Para tu propia cuenta, usa «Auth token & cookie».",
-      "captchaNotSupported": "{network} pide un captcha, que no se puede resolver en Rave. Elige otro método de inicio de sesión, por ejemplo con token y cookie."
+      "captchaNotSupported": "{network} pide un captcha, que no se puede resolver en Rave. Elige otro método de inicio de sesión, por ejemplo con token y cookie.",
+      "notifyLogin": "Notificaciones de {name} ({network})",
+      "mutedTitle": "Chats silenciados",
+      "mutedDescription": "Chats que configuraste para solo menciones y respuestas, desactivaste o silenciaste un tiempo (desde el menú del chat: clic derecho o pulsación larga). Otras apps de Matrix ven los mismos ajustes.",
+      "mutedNone": "No hay chats silenciados.",
+      "unmute": "Reactivar",
+      "unmuteNamed": "Reactivar {name}"
     },
     "chatMatrix": {
       "title": "Tu cuenta de Matrix",
@@ -3708,6 +3714,21 @@
     "deleteDescription": "Se elimina para todos en el chat. No se puede deshacer.",
     "delete": "Eliminar",
     "deleteFailed": "No se pudo eliminar: {error}",
-    "messageNotFound": "No se encontró el mensaje en este chat"
+    "messageNotFound": "No se encontró el mensaje en este chat",
+    "notifyAll": "Todos los mensajes",
+    "notifyMentions": "Solo menciones y respuestas",
+    "notifyOff": "Desactivadas",
+    "snoozeHour": "Silenciar 1 hora",
+    "snoozeEight": "Silenciar 8 horas",
+    "snoozeMorning": "Silenciar hasta mañana a las 08:00",
+    "snoozeWeek": "Silenciar una semana",
+    "snoozedUntil": "Silenciado hasta {time}",
+    "unsnooze": "Reactivar ahora",
+    "notifyFailed": "No se pudieron cambiar las notificaciones del chat: {error}",
+    "notifyMenu": "Notificaciones de {name}",
+    "notifyButton": "Notificaciones: {state}",
+    "notifyOffLabel": "Notificaciones desactivadas",
+    "notifyMentionsLabel": "Solo menciones y respuestas",
+    "notifySnoozedLabel": "Silenciado un tiempo"
   }
 }

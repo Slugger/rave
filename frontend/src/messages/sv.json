@@ -2003,7 +2003,13 @@
       "cookiesSecurity": "De här värdena loggar in som du. De går till {network}-bryggan på den här servern, som sparar dem för att hålla anslutningen; den som driver servern skulle kunna använda dem.",
       "flowNoteSlackEmail": "Slack brukar be om en captcha här, och den går inte att lösa i Rave. Använd ”Auth token & cookie” i stället.",
       "flowNoteSlackApp": "Loggar in som en bot från en Slack-app du skapar, inte som du: bara kanaler boten är inbjuden till kommer med, och det du skriver skickas som boten. För ditt eget konto, använd ”Auth token & cookie”.",
-      "captchaNotSupported": "{network} ber om en captcha, och den går inte att lösa i Rave. Välj ett annat sätt att logga in, till exempel med token och cookie."
+      "captchaNotSupported": "{network} ber om en captcha, och den går inte att lösa i Rave. Välj ett annat sätt att logga in, till exempel med token och cookie.",
+      "notifyLogin": "Aviseringar från {name} ({network})",
+      "mutedTitle": "Tystade chattar",
+      "mutedDescription": "Chattar du satt till bara omnämnanden och svar, stängt av eller tystat en stund (från chattens meny: högerklick eller långt tryck). Andra Matrix-appar ser samma inställningar.",
+      "mutedNone": "Inga tystade chattar.",
+      "unmute": "Slå på ljudet",
+      "unmuteNamed": "Slå på ljudet för {name}"
     },
     "chatMatrix": {
       "title": "Ditt Matrix-konto",
@@ -3708,6 +3714,21 @@
     "deleteDescription": "Det tas bort för alla i chatten. Det går inte att ångra.",
     "delete": "Ta bort",
     "deleteFailed": "Kunde inte ta bort: {error}",
-    "messageNotFound": "Meddelandet hittades inte i den här chatten"
+    "messageNotFound": "Meddelandet hittades inte i den här chatten",
+    "notifyAll": "Alla meddelanden",
+    "notifyMentions": "Bara omnämnanden och svar",
+    "notifyOff": "Av",
+    "snoozeHour": "Tysta i 1 timme",
+    "snoozeEight": "Tysta i 8 timmar",
+    "snoozeMorning": "Tysta till i morgon 08:00",
+    "snoozeWeek": "Tysta i en vecka",
+    "snoozedUntil": "Tystad till {time}",
+    "unsnooze": "Slå på ljudet nu",
+    "notifyFailed": "Kunde inte ändra chattens aviseringar: {error}",
+    "notifyMenu": "Aviseringar för {name}",
+    "notifyButton": "Aviseringar: {state}",
+    "notifyOffLabel": "Aviseringar av",
+    "notifyMentionsLabel": "Bara omnämnanden och svar",
+    "notifySnoozedLabel": "Tystad en stund"
   }
 }

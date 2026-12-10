@@ -1,7 +1,7 @@
 "use client";
 
 import { useMemo, useState } from "react";
-import { Bookmark, Loader2, Search } from "lucide-react";
+import { Bookmark, Loader2, MoreVertical, Search } from "lucide-react";
 import { filterRooms, networkName, roomNetworks, roomTitle, type ChatFilter } from "@/lib/chat";
 import { formatListDate } from "@/lib/i18n/format";
 import { useTranslations } from "@/lib/i18n";
@@ -11,6 +11,8 @@ import type { ChatRoom } from "@/types/chat";
 import { ChatAvatar } from "./ChatAvatar";
 import { NetworkIcon } from "./NetworkIcon";
 import { useShownLabel } from "./useShownLabel";
+import { NotifyMark, useRoomNotifyMenu } from "./RoomNotifyMenu";
+import { notifyMark } from "@/lib/chatNotify";
 import { SavedList } from "./SavedList";
 
 /** The room's network; for the user's own Matrix account also its homeserver. */
@@ -58,6 +60,9 @@ function RoomRow({ room, active, onOpen }: { room: ChatRoom; active: boolean; on
   const last = room.last;
   const unread = Math.max(room.unread, room.notifications);
   const marked = unread === 0 && !!room.marked_unread;
+  // Off or muted for a while: its own count stays, greyed (not on the Chat icon).
+  const quiet = notifyMark(room) === "off";
+  const notifyMenu = useRoomNotifyMenu(room);
   const label = last ? labelOf(last) : null;
   const text = !last
     ? ""
@@ -74,33 +79,49 @@ function RoomRow({ room, active, onOpen }: { room: ChatRoom; active: boolean; on
         ? t("senderPreview", { name: last.sender_name || last.sender, text })
         : text;
   return (
-    <li>
+    <li className="group relative">
       <button
         type="button"
-        onClick={onOpen}
+        onClick={() => {
+          if (notifyMenu.consumeLongPress()) return;
+          onOpen();
+        }}
         aria-current={active ? "true" : undefined}
         data-testid="chat-room-row"
+        {...notifyMenu.triggerProps}
         className={cn(
-          "flex w-full items-center gap-3 px-3 py-2.5 text-left transition-colors hover:bg-accent/60",
+          "flex w-full select-none items-center gap-3 px-3 py-2.5 text-left transition-colors hover:bg-accent/60",
           active && "bg-accent",
         )}
       >
         <RoomAvatar room={room} />
         <div className="min-w-0 flex-1">
           <div className="flex items-center gap-1.5">
-            <span className={cn("min-w-0 truncate text-sm", unread > 0 || marked ? "font-semibold" : "font-medium")}>{roomTitle(room)}</span>
+            <span className={cn("min-w-0 truncate text-sm", (unread > 0 && !quiet) || marked ? "font-semibold" : "font-medium")}>{roomTitle(room)}</span>
+            <NotifyMark room={room} />
             <NetworkBadge network={room.network} server={room.homeserver} />
             <span className="ml-auto shrink-0 text-xs text-muted-foreground">{room.ts ? formatListDate(new Date(room.ts)) : ""}</span>
           </div>
           <div className="flex items-center gap-2">
-            <span className={cn("min-w-0 flex-1 truncate text-xs", unread > 0 ? "text-foreground" : "text-muted-foreground")}>{preview}</span>
-            {unread > 0 && <UnreadBadge count={unread} className="shrink-0" />}
+            <span className={cn("min-w-0 flex-1 truncate text-xs", unread > 0 && !quiet ? "text-foreground" : "text-muted-foreground")}>{preview}</span>
+            {unread > 0 && <UnreadBadge count={unread} muted={quiet} className="shrink-0" />}
             {marked && (
               <span className="size-2.5 shrink-0 rounded-full bg-primary" role="img" aria-label={t("markedUnreadLabel")} data-testid="chat-marked-unread" />
             )}
           </div>
         </div>
       </button>
+      <button
+        type="button"
+        aria-label={t("notifyMenu", { name: roomTitle(room) })}
+        aria-haspopup="menu"
+        data-testid="chat-room-menu"
+        onClick={(e) => notifyMenu.openAt(e.currentTarget)}
+        className="absolute right-1 top-1/2 hidden -translate-y-1/2 rounded bg-background p-1 text-muted-foreground shadow-sm hover:bg-accent hover:text-foreground group-hover:block"
+      >
+        <MoreVertical className="size-4" aria-hidden />
+      </button>
+      {notifyMenu.menu}
     </li>
   );
 }

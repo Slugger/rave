@@ -1,4 +1,5 @@
 import { fireEvent, render, screen, within } from "@testing-library/react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { describe, expect, it, vi } from "vitest";
 import { RoomList } from "../RoomList";
 import type { ChatRoom } from "@/types/chat";
@@ -28,7 +29,11 @@ const ROOMS: ChatRoom[] = [
 const names = () => screen.getAllByTestId("chat-room-row").map((r) => r.querySelector("span.truncate")?.textContent);
 
 function renderList(onOpen = vi.fn()) {
-  render(<RoomList rooms={ROOMS} loading={false} error={false} activeId={null} onOpen={onOpen} />);
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <RoomList rooms={ROOMS} loading={false} error={false} activeId={null} onOpen={onOpen} />
+    </QueryClientProvider>,
+  );
   return onOpen;
 }
 
@@ -84,20 +89,22 @@ describe("RoomList", () => {
     const r = (id: string, last: ChatRoom["last"]) => room({ id, name: id, network: "whatsapp", last });
     const base = { sender: "bob", sender_name: "Bob", own: false };
     render(
-      <RoomList
-        rooms={[
-          r("photo", { ...base, kind: "media", msgtype: "m.image", filename: "IMG_1.jpg", body: null }),
-          r("captioned", { ...base, kind: "media", msgtype: "m.image", filename: "IMG_2.jpg", body: "the view", own: true }),
-          r("file", { ...base, kind: "media", msgtype: "m.file", filename: "report.pdf", body: null }),
-          r("sticker", { ...base, kind: "sticker", body: "thumbs up" }),
-          r("utd", { ...base, kind: "utd", body: null }),
-          r("call", { ...base, kind: "call", body: null }),
-        ]}
-        loading={false}
-        error={false}
-        activeId={null}
-        onOpen={vi.fn()}
-      />,
+      <QueryClientProvider client={new QueryClient()}>
+        <RoomList
+          rooms={[
+            r("photo", { ...base, kind: "media", msgtype: "m.image", filename: "IMG_1.jpg", body: null }),
+            r("captioned", { ...base, kind: "media", msgtype: "m.image", filename: "IMG_2.jpg", body: "the view", own: true }),
+            r("file", { ...base, kind: "media", msgtype: "m.file", filename: "report.pdf", body: null }),
+            r("sticker", { ...base, kind: "sticker", body: "thumbs up" }),
+            r("utd", { ...base, kind: "utd", body: null }),
+            r("call", { ...base, kind: "call", body: null }),
+          ]}
+          loading={false}
+          error={false}
+          activeId={null}
+          onOpen={vi.fn()}
+        />
+      </QueryClientProvider>,
     );
     const previews = screen.getAllByTestId("chat-room-row").map((row) => row.querySelectorAll("span.truncate")[1]?.textContent);
     expect(previews).toEqual(["Photo", "You: Photo: the view", "File: report.pdf", "Sticker", "This message could not be decrypted", "Call"]);

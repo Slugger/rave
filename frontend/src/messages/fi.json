@@ -2003,7 +2003,13 @@
       "cookiesSecurity": "Nämä arvot kirjautuvat sinuna. Ne menevät tämän palvelimen {network}-sillalle, joka säilyttää ne pysyäkseen yhteydessä; palvelimen ylläpitäjä voisi käyttää niitä.",
       "flowNoteSlackEmail": "Slack pyytää tässä yleensä captchaa, jota ei voi ratkaista Ravessa. Käytä sen sijaan vaihtoehtoa ”Auth token & cookie”.",
       "flowNoteSlackApp": "Kirjautuu luomasi Slack-sovelluksen bottina, ei sinuna: mukaan tulevat vain kanavat, joille botti on kutsuttu, ja kirjoittamasi viestit lähtevät botin nimissä. Käytä omalle tilillesi vaihtoehtoa ”Auth token & cookie”.",
-      "captchaNotSupported": "{network} pyytää captchaa, jota ei voi ratkaista Ravessa. Valitse toinen kirjautumistapa, esimerkiksi token ja eväste."
+      "captchaNotSupported": "{network} pyytää captchaa, jota ei voi ratkaista Ravessa. Valitse toinen kirjautumistapa, esimerkiksi token ja eväste.",
+      "notifyLogin": "Ilmoitukset tililtä {name} ({network})",
+      "mutedTitle": "Mykistetyt keskustelut",
+      "mutedDescription": "Keskustelut, jotka asetit vain maininnoille ja vastauksille, poistit käytöstä tai mykistit hetkeksi (keskustelun valikosta: oikea napsautus tai pitkä painallus). Muut Matrix-sovellukset näkevät samat asetukset.",
+      "mutedNone": "Ei mykistettyjä keskusteluja.",
+      "unmute": "Poista mykistys",
+      "unmuteNamed": "Poista mykistys: {name}"
     },
     "chatMatrix": {
       "title": "Matrix-tilisi",
@@ -3708,6 +3714,21 @@
     "deleteDescription": "Se poistetaan kaikilta keskustelussa. Tätä ei voi perua.",
     "delete": "Poista",
     "deleteFailed": "Poisto epäonnistui: {error}",
-    "messageNotFound": "Viestiä ei löytynyt tästä keskustelusta"
+    "messageNotFound": "Viestiä ei löytynyt tästä keskustelusta",
+    "notifyAll": "Kaikki viestit",
+    "notifyMentions": "Vain maininnat ja vastaukset",
+    "notifyOff": "Pois",
+    "snoozeHour": "Mykistä 1 tunniksi",
+    "snoozeEight": "Mykistä 8 tunniksi",
+    "snoozeMorning": "Mykistä huomiseen klo 08:00 asti",
+    "snoozeWeek": "Mykistä viikoksi",
+    "snoozedUntil": "Mykistetty {time} asti",
+    "unsnooze": "Poista mykistys nyt",
+    "notifyFailed": "Keskustelun ilmoituksia ei voitu muuttaa: {error}",
+    "notifyMenu": "Ilmoitukset: {name}",
+    "notifyButton": "Ilmoitukset: {state}",
+    "notifyOffLabel": "Ilmoitukset pois",
+    "notifyMentionsLabel": "Vain maininnat ja vastaukset",
+    "notifySnoozedLabel": "Mykistetty hetkeksi"
   }
 }

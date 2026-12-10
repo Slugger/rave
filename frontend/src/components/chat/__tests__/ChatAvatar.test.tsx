@@ -1,3 +1,4 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen, within } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 import { ChatAvatar, chatAvatarUrl } from "../ChatAvatar";
@@ -37,7 +38,11 @@ describe("ChatAvatar", () => {
       id: "!a:example.com", name: "Anna", network: "whatsapp", is_group: false, direct: true,
       unread: 0, notifications: 0, ts: null, last: null, avatar: PATH,
     };
-    render(<RoomList rooms={[room]} loading={false} error={false} activeId={null} onOpen={() => {}} />);
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <RoomList rooms={[room]} loading={false} error={false} activeId={null} onOpen={() => {}} />
+      </QueryClientProvider>,
+    );
     const img = within(screen.getByTestId("chat-room-avatar")).getByTestId("chat-avatar-image") as HTMLImageElement;
     expect(img.src).toContain(`${PATH}&size=96`);
   });

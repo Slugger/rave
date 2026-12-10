@@ -1,15 +1,40 @@
 import type { ChatRoom } from "@/types/chat";
 
+/** A room's notification level: its `notify`, or for older servers `off` when muted. */
+export function roomNotify(r: Pick<ChatRoom, "notify" | "muted">): "all" | "mentions" | "off" {
+  return r.notify ?? (r.muted ? "off" : "all");
+}
+
+/**
+ * Whether a room's network or network logins have their notifications off
+ * (Settings → Chat): its network is muted (`matrix` is a room not bridged), or
+ * it is in at least one of the user's logins and all of them are muted (a group
+ * both WhatsApp numbers are in still notifies when one is on).
+ */
+export function chatSourceMuted(network: string | null, logins: string[] | undefined, mutedNetworks: string[], mutedLogins: string[] = []): boolean {
+  if (mutedNetworks.includes((network ?? "matrix").toLowerCase())) return true;
+  return !!logins && logins.length > 0 && logins.every((l) => mutedLogins.includes(l.toLowerCase()));
+}
+
 /**
  * Unread chat messages on the Chat icon (and in the tab title and app badge):
- * the sum of what the rooms' rows show (the larger of unread and
- * notifications), leaving out rooms muted in Matrix, low-priority rooms and
- * rooms on a network whose notifications are off (Settings → Chat; `matrix`
- * is a room not bridged). The server counts the same for push payloads
- * (backend/src/unread_badge.rs; both tested against chatBadge.cases.json).
+ * per room what its row shows (the larger of unread and notifications); for a
+ * room set to "mentions and replies" only what notifies (`notifications`);
+ * nothing for rooms that are off or snoozed, low-priority rooms and rooms on a
+ * network or login whose notifications are off (Settings → Chat). The server
+ * counts the same for push payloads (backend/src/unread_badge.rs; both tested
+ * against chatBadge.cases.json).
  */
-export function chatUnread(rooms: Pick<ChatRoom, "network" | "unread" | "notifications" | "muted" | "low_priority">[], mutedNetworks: string[]): number {
-  return rooms
-    .filter((r) => !r.muted && !r.low_priority && !mutedNetworks.includes((r.network ?? "matrix").toLowerCase()))
-    .reduce((sum, r) => sum + Math.max(0, r.unread, r.notifications), 0);
+export function chatUnread(
+  rooms: Pick<ChatRoom, "network" | "unread" | "notifications" | "muted" | "notify" | "low_priority" | "logins">[],
+  mutedNetworks: string[],
+  mutedLogins: string[] = [],
+): number {
+  return rooms.reduce((sum, r) => {
+    if (r.low_priority || chatSourceMuted(r.network, r.logins, mutedNetworks, mutedLogins)) return sum;
+    const level = roomNotify(r);
+    if (level === "off") return sum;
+    if (level === "mentions") return sum + Math.max(0, r.notifications);
+    return sum + Math.max(0, r.unread, r.notifications);
+  }, 0);
 }

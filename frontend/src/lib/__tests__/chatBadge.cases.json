@@ -5,9 +5,21 @@
       "why": "each room counts what its row shows (the larger of unread and notifications)",
       "muted_networks": [],
       "rooms": [
-        { "network": null, "unread": 3, "notifications": 1 },
-        { "network": "whatsapp", "unread": 0, "notifications": 2 },
-        { "network": "signal", "unread": 0, "notifications": 0 }
+        {
+          "network": null,
+          "unread": 3,
+          "notifications": 1
+        },
+        {
+          "network": "whatsapp",
+          "unread": 0,
+          "notifications": 2
+        },
+        {
+          "network": "signal",
+          "unread": 0,
+          "notifications": 0
+        }
       ],
       "unread": 5
     },
@@ -15,20 +27,124 @@
       "why": "rooms muted in Matrix and low-priority rooms do not count",
       "muted_networks": [],
       "rooms": [
-        { "network": null, "unread": 3, "notifications": 0, "muted": true },
-        { "network": "whatsapp", "unread": 4, "notifications": 4, "low_priority": true },
-        { "network": "signal", "unread": 1, "notifications": 1 }
+        {
+          "network": null,
+          "unread": 3,
+          "notifications": 0,
+          "muted": true
+        },
+        {
+          "network": "whatsapp",
+          "unread": 4,
+          "notifications": 4,
+          "low_priority": true
+        },
+        {
+          "network": "signal",
+          "unread": 1,
+          "notifications": 1
+        }
       ],
       "unread": 1
     },
     {
-      "why": "networks whose notifications are off do not count; matrix is a room not bridged (or an external account's)",
-      "muted_networks": ["whatsapp", "matrix"],
+      "why": "a room's level: off counts nothing, mentions only what notifies (mentions), all what the row shows; older lists say muted only",
+      "muted_networks": [],
       "rooms": [
-        { "network": "WhatsApp", "unread": 5, "notifications": 5 },
-        { "network": null, "unread": 2, "notifications": 0 },
-        { "network": "matrix", "unread": 2, "notifications": 0 },
-        { "network": "signal", "unread": 7, "notifications": 0 }
+        {
+          "network": "whatsapp",
+          "unread": 9,
+          "notifications": 9,
+          "notify": "off"
+        },
+        {
+          "network": "whatsapp",
+          "unread": 12,
+          "notifications": 2,
+          "notify": "mentions"
+        },
+        {
+          "network": "signal",
+          "unread": 3,
+          "notifications": 0,
+          "notify": "all"
+        },
+        {
+          "network": null,
+          "unread": 4,
+          "notifications": 4,
+          "muted": true
+        }
+      ],
+      "unread": 5
+    },
+    {
+      "why": "networks whose notifications are off do not count; matrix is a room not bridged (or an external account's)",
+      "muted_networks": [
+        "whatsapp",
+        "matrix"
+      ],
+      "rooms": [
+        {
+          "network": "WhatsApp",
+          "unread": 5,
+          "notifications": 5
+        },
+        {
+          "network": null,
+          "unread": 2,
+          "notifications": 0
+        },
+        {
+          "network": "matrix",
+          "unread": 2,
+          "notifications": 0
+        },
+        {
+          "network": "signal",
+          "unread": 7,
+          "notifications": 0
+        }
+      ],
+      "unread": 7
+    },
+    {
+      "why": "a network login whose notifications are off: its rooms do not count; a room in two logins counts while one of them is on; rooms with no known login count",
+      "muted_networks": [],
+      "muted_logins": [
+        "slack:t1-u1"
+      ],
+      "rooms": [
+        {
+          "network": "slack",
+          "unread": 5,
+          "notifications": 5,
+          "logins": [
+            "slack:t1-u1"
+          ]
+        },
+        {
+          "network": "slack",
+          "unread": 2,
+          "notifications": 0,
+          "logins": [
+            "slack:T2-U2"
+          ]
+        },
+        {
+          "network": "slack",
+          "unread": 1,
+          "notifications": 1,
+          "logins": [
+            "slack:t1-u1",
+            "slack:t2-u2"
+          ]
+        },
+        {
+          "network": "slack",
+          "unread": 4,
+          "notifications": 0
+        }
       ],
       "unread": 7
     }

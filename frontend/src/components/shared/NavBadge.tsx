@@ -48,6 +48,8 @@ export interface NavMenuItem {
   label: string;
   icon?: ReactNode;
   disabled?: boolean;
+  /** One of a choice (a radio item): whether it is the one chosen. */
+  checked?: boolean;
   onSelect: () => void;
 }
 
@@ -74,6 +76,8 @@ export function useNavItemMenu(items: NavMenuItem[] | undefined): {
   triggerProps: NavMenuTriggerProps;
   menu: ReactNode;
   consumeLongPress: () => boolean;
+  /** Open the menu by an element (a button of its own, such as ⋮). */
+  openAt: (el: HTMLElement) => void;
 } {
   const [pos, setPos] = useState<{ x: number; y: number } | null>(null);
   const ref = useRef<HTMLDivElement>(null);
@@ -105,13 +109,13 @@ export function useNavItemMenu(items: NavMenuItem[] | undefined): {
     return true;
   }, [longPress]);
 
-  if (!items || items.length === 0) return { triggerProps: {}, menu: null, consumeLongPress };
-
   const openAtElement = (el: HTMLElement) => {
     trigger.current = el;
     const r = el.getBoundingClientRect();
     setPos({ x: r.right, y: r.top });
   };
+  if (!items || items.length === 0) return { triggerProps: {}, menu: null, consumeLongPress, openAt: () => {} };
+
   const triggerProps: NavMenuTriggerProps = {
     "aria-haspopup": "menu",
     "aria-keyshortcuts": "Shift+F10",
@@ -151,7 +155,8 @@ export function useNavItemMenu(items: NavMenuItem[] | undefined): {
               <button
                 key={item.key}
                 type="button"
-                role="menuitem"
+                role={item.checked === undefined ? "menuitem" : "menuitemradio"}
+                aria-checked={item.checked}
                 data-menu-item
                 disabled={item.disabled}
                 onClick={() => {
@@ -168,7 +173,7 @@ export function useNavItemMenu(items: NavMenuItem[] | undefined): {
           document.body,
         )
       : null;
-  return { triggerProps, menu, consumeLongPress };
+  return { triggerProps, menu, consumeLongPress, openAt: openAtElement };
 }
 
 interface ConfirmReadDialogProps {

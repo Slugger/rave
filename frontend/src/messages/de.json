@@ -2003,7 +2003,13 @@
       "cookiesSecurity": "Diese Werte melden dich an. Sie gehen an die {network}-Bridge auf diesem Server, die sie behält, um verbunden zu bleiben; wer diesen Server betreibt, könnte sie nutzen.",
       "flowNoteSlackEmail": "Slack verlangt an dieser Stelle meist ein Captcha, das sich in Rave nicht lösen lässt. Verwende stattdessen „Auth token & cookie“.",
       "flowNoteSlackApp": "Meldet sich als Bot einer Slack-App an, die du erstellst, nicht als du: Es kommen nur Kanäle, in die der Bot eingeladen ist, und was du schreibst, wird als Bot gesendet. Für dein eigenes Konto verwende „Auth token & cookie“.",
-      "captchaNotSupported": "{network} verlangt ein Captcha, das sich in Rave nicht lösen lässt. Wähle eine andere Anmeldeart, etwa mit Token und Cookie."
+      "captchaNotSupported": "{network} verlangt ein Captcha, das sich in Rave nicht lösen lässt. Wähle eine andere Anmeldeart, etwa mit Token und Cookie.",
+      "notifyLogin": "Benachrichtigungen von {name} ({network})",
+      "mutedTitle": "Stummgeschaltete Chats",
+      "mutedDescription": "Chats, die du auf Erwähnungen und Antworten beschränkt, ausgeschaltet oder vorübergehend stummgeschaltet hast (im Menü des Chats: Rechtsklick oder langes Drücken). Andere Matrix-Apps sehen dieselben Einstellungen.",
+      "mutedNone": "Keine stummgeschalteten Chats.",
+      "unmute": "Einschalten",
+      "unmuteNamed": "{name} wieder einschalten"
     },
     "chatMatrix": {
       "title": "Ihr Matrix-Konto",
@@ -3708,6 +3714,21 @@
     "deleteDescription": "Sie wird für alle im Chat gelöscht. Das kann nicht rückgängig gemacht werden.",
     "delete": "Löschen",
     "deleteFailed": "Löschen fehlgeschlagen: {error}",
-    "messageNotFound": "Die Nachricht wurde in diesem Chat nicht gefunden"
+    "messageNotFound": "Die Nachricht wurde in diesem Chat nicht gefunden",
+    "notifyAll": "Alle Nachrichten",
+    "notifyMentions": "Nur Erwähnungen und Antworten",
+    "notifyOff": "Aus",
+    "snoozeHour": "1 Stunde stummschalten",
+    "snoozeEight": "8 Stunden stummschalten",
+    "snoozeMorning": "Bis morgen 08:00 stummschalten",
+    "snoozeWeek": "Eine Woche stummschalten",
+    "snoozedUntil": "Stumm bis {time}",
+    "unsnooze": "Jetzt wieder einschalten",
+    "notifyFailed": "Benachrichtigungen des Chats konnten nicht geändert werden: {error}",
+    "notifyMenu": "Benachrichtigungen für {name}",
+    "notifyButton": "Benachrichtigungen: {state}",
+    "notifyOffLabel": "Benachrichtigungen aus",
+    "notifyMentionsLabel": "Nur Erwähnungen und Antworten",
+    "notifySnoozedLabel": "Vorübergehend stumm"
   }
 }

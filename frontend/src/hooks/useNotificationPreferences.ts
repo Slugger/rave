@@ -12,6 +12,8 @@ export interface NotificationPreferences {
   chat_enabled?: boolean;
   /** Networks whose chats do not notify (`matrix`: rooms not bridged). */
   chat_muted_networks?: string[];
+  /** Network logins whose chats do not notify: `<network>:<login id>`, lower case. */
+  chat_muted_logins?: string[];
 }
 
 interface UpdateNotificationPreferences {
@@ -20,6 +22,7 @@ interface UpdateNotificationPreferences {
   folders?: string[];
   chat_enabled?: boolean;
   chat_muted_networks?: string[];
+  chat_muted_logins?: string[];
 }
 
 export function useNotificationPreferences() {
