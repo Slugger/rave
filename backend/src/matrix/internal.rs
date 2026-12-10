@@ -61,6 +61,17 @@ impl InternalConfig {
         Ok(Some((Self { homeserver, server_name, registration_token, bridges }, updates)))
     }
 
+    /// Internal mode against a test homeserver and test bridges.
+    #[cfg(test)]
+    pub fn for_tests(homeserver: &str, server_name: &str, bridges: Arc<BridgeLogins>) -> Self {
+        Self {
+            homeserver: homeserver.to_string(),
+            server_name: server_name.to_string(),
+            registration_token: "test-token".to_string(),
+            bridges,
+        }
+    }
+
     pub fn registration_token(&self) -> &str {
         &self.registration_token
     }

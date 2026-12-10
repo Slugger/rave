@@ -14,6 +14,7 @@
 //!   (as signing out of the last session does), and revokes their app tokens
 //!   (open badge streams end with the event bus channel below);
 //! - stops the sync, outbox, IDLE and fetch tasks and waits for them;
+//! - stops their chat clients (feature `matrix`), keeping their chat data;
 //! - closes the event bus channel (open WebSockets end), the IMAP
 //!   connections kept for their login, the search index;
 //! - drops their database pool once its connections are back, closing the file.
@@ -44,6 +45,15 @@ use crate::search::engine::SearchEngine;
 /// How long each step waits for work still running (a sync cycle's database
 /// call, an index commit) before going on without it.
 const WAIT: Duration = Duration::from_secs(10);
+
+/// How long a deletion waits for chat to be logged out of the bridges and
+/// homeservers before it goes on without.
+#[cfg(feature = "matrix")]
+const CHAT_REMOVE_WAIT: Duration = Duration::from_secs(60);
+
+/// In a data directory moved to another name: the name it had, which its
+/// chat secrets stay bound to (see `matrix::MatrixManager`).
+pub const CHAT_OWNER_FILE: &str = "matrix-owner";
 
 /// The services that hold per-user state. The background watch, Web Push and
 /// the image proxy are process-wide singletons, reached through their `global()`.
@@ -149,6 +159,12 @@ pub async fn shutdown_user(ctx: &UserServices, user_hash: &str) -> ShutdownRepor
     if tokio::time::timeout(WAIT, futures::future::join_all(tasks)).await.is_err() {
         report.timed_out.push("tasks");
     }
+    #[cfg(feature = "matrix")]
+    if let Some(m) = crate::matrix::global()
+        && tokio::time::timeout(WAIT, m.stop_user(user_hash)).await.is_err()
+    {
+        report.timed_out.push("chat");
+    }
 
     ctx.event_bus.drop_user(user_hash).await;
     for login in &logins {
@@ -227,6 +243,15 @@ pub async fn delete_user_data(ctx: &UserServices, user_hash: &str) -> Result<Shu
     if !db::pool::valid_user_hash(user_hash) {
         return Err("Not a user".to_string());
     }
+    // Chat first, while its stored sessions are there: logged out of the
+    // bridges and homeservers (bounded; a failure does not stop the delete).
+    #[cfg(feature = "matrix")]
+    if let Some(m) = crate::matrix::global() {
+        ctx.db_pool_manager.gate().close(user_hash);
+        if tokio::time::timeout(CHAT_REMOVE_WAIT, m.remove_user(user_hash)).await.is_err() {
+            tracing::warn!("Removing a deleted user's chat timed out; deleting their data anyway");
+        }
+    }
     // The shutdown still needs the database (stored logins, session records).
     let report = shutdown_user(ctx, user_hash).await;
 
@@ -299,7 +324,22 @@ pub(crate) fn rename_user_dir(data_dir: &Path, from: &str, to: &str) -> Result<(
     if std::fs::symlink_metadata(&dst).is_ok() {
         return Err("The new directory exists already".to_string());
     }
-    std::fs::rename(&src, &dst).map_err(|e| format!("Cannot move the user's directory: {e}"))
+    std::fs::rename(&src, &dst).map_err(|e| format!("Cannot move the user's directory: {e}"))?;
+    note_chat_owner(&dst, from);
+    Ok(())
+}
+
+/// After a move: chat data in `dir` keeps working under the old name its
+/// secrets are bound to ([`CHAT_OWNER_FILE`]; kept if moved before).
+fn note_chat_owner(dir: &Path, from: &str) {
+    let has_chat = ["matrix", "matrix-ext", "matrix-account.bin"].iter().any(|f| dir.join(f).exists());
+    let owner = dir.join(CHAT_OWNER_FILE);
+    if !has_chat || owner.exists() {
+        return;
+    }
+    if let Err(e) = std::fs::write(&owner, from) {
+        tracing::warn!(error = %e, "Could not note the moved directory's chat owner; chat must be connected again");
+    }
 }
 
 #[cfg(test)]
@@ -557,5 +597,22 @@ pub(crate) mod tests {
         assert!(outside.path().join("keep").exists());
         // A user who never signed in has nothing to delete.
         assert!(delete_user_data(&ctx, &hash_email("dora@example.com")).await.is_ok());
+    }
+
+    #[test]
+    fn a_moved_directory_keeps_its_chat_owner() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (a, b, c) = (hash_email("Erik@example.com"), hash_email("erik@example.com"), hash_email("erik2@example.com"));
+        std::fs::create_dir_all(tmp.path().join(&a).join("matrix")).unwrap();
+        rename_user_dir(tmp.path(), &a, &b).unwrap();
+        assert_eq!(std::fs::read_to_string(tmp.path().join(&b).join(CHAT_OWNER_FILE)).unwrap(), a);
+        // Moved again: still the first name.
+        rename_user_dir(tmp.path(), &b, &c).unwrap();
+        assert_eq!(std::fs::read_to_string(tmp.path().join(&c).join(CHAT_OWNER_FILE)).unwrap(), a);
+        // Without chat data no file is written.
+        let (d, e) = (hash_email("Dora@example.com"), hash_email("dora@example.com"));
+        std::fs::create_dir_all(tmp.path().join(&d)).unwrap();
+        rename_user_dir(tmp.path(), &d, &e).unwrap();
+        assert!(!tmp.path().join(&e).join(CHAT_OWNER_FILE).exists());
     }
 }

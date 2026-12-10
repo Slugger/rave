@@ -667,6 +667,11 @@ pub async fn passkey_login_complete(
     if !db_pool_manager.gate().reopen(&user_hash) {
         return service_unavailable("This account is being removed");
     }
+    // Chat stopped by a shutdown (or not started at boot) starts again.
+    #[cfg(feature = "matrix")]
+    if let Some(m) = crate::matrix::global() {
+        m.resume(&user_hash);
+    }
     if let Err(e) = user_data::provision_user_data(&config.data_dir, &user_hash) {
         tracing::error!(error = %e, "passkey/login/complete: failed to provision user data");
         return internal_error();
