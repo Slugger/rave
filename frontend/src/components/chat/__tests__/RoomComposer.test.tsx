@@ -3,6 +3,8 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { RoomView } from "../RoomView";
 import { json, stubChatServer } from "@/test/chatServer";
+import { fakeViewport, resetViewport } from "@/test/viewport";
+import { refreshLayout } from "@/lib/layout";
 import type { ChatMessage, ChatRoom } from "@/types/chat";
 
 vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
@@ -34,7 +36,7 @@ const msg = (n: number, over: Partial<ChatMessage> = {}): ChatMessage => ({
   ...over,
 });
 
-function setup(messages: ChatMessage[], room: ChatRoom = ROOM) {
+function setup(messages: ChatMessage[], room: ChatRoom = ROOM, extra: Parameters<typeof stubChatServer>[0] = {}) {
   const sent: Record<string, unknown>[] = [];
   const fetchMock = stubChatServer({
     [`GET /chat/rooms/${enc}/timeline?back=50`]: () => json(200, { messages, utd: 0, prev_available: false }),
@@ -51,6 +53,7 @@ function setup(messages: ChatMessage[], room: ChatRoom = ROOM) {
       }),
     [`POST /chat/rooms/${enc}/read`]: () => json(200, { status: "ok" }),
     "POST /chat/viewing": () => json(200, { status: "ok" }),
+    ...extra,
   });
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   render(
@@ -63,7 +66,11 @@ function setup(messages: ChatMessage[], room: ChatRoom = ROOM) {
 
 const box = () => screen.getByLabelText("Write a message") as HTMLTextAreaElement;
 
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => {
+  vi.unstubAllGlobals();
+  resetViewport();
+  refreshLayout();
+});
 
 describe("chat composer", () => {
   it("formats the selection from the Aa bar and sends HTML with the text as typed", async () => {
@@ -71,7 +78,8 @@ describe("chat composer", () => {
     await screen.findByText("message 1");
     fireEvent.change(box(), { target: { value: "hello world" } });
     box().setSelectionRange(6, 11);
-    fireEvent.click(screen.getByTestId("chat-format-toggle"));
+    // On a computer the bar is always there, without the Aa toggle.
+    expect(screen.queryByTestId("chat-format-toggle")).toBeNull();
     fireEvent.click(within(screen.getByTestId("chat-format-bar")).getByLabelText("Bold"));
     expect(box().value).toBe("hello *world*");
     fireEvent.click(screen.getByTestId("chat-send"));
@@ -79,10 +87,46 @@ describe("chat composer", () => {
     expect(sent[0]).toMatchObject({ body: "hello *world*", formatted: "hello <strong>world</strong>", plain: false, mentions: [] });
   });
 
+  it("keeps the Aa toggle for the formatting bar on a phone", async () => {
+    fakeViewport(390, 800);
+    setup([msg(1)]);
+    await screen.findByText("message 1");
+    fireEvent.focus(box());
+    expect(screen.queryByTestId("chat-format-bar")).toBeNull();
+    fireEvent.click(screen.getByTestId("chat-format-toggle"));
+    expect(screen.getByTestId("chat-format-bar")).toBeTruthy();
+  });
+
+  it("finds members by name or Matrix ID part however typed, with their pictures, and asks the server in big rooms", async () => {
+    setup([msg(1)], ROOM, {
+      [`GET /chat/rooms/${enc}/members`]: () =>
+        json(200, {
+          members: [
+            { user_id: "@slack_u1:chat.example.com", name: "Ålbin", avatar: "/chat/avatar?account=main&mxc=mxc%3A%2F%2Fexample.com%2Fa" },
+            { user_id: "@carol:chat.example.com", name: "Carol", avatar: null },
+          ],
+          truncated: true,
+        }),
+      [`GET /chat/rooms/${enc}/members?q=dave`]: () =>
+        json(200, { members: [{ user_id: "@dave:chat.example.com", name: "Dave", avatar: null }] }),
+    });
+    await screen.findByText("message 1");
+    fireEvent.focus(box());
+    fireEvent.change(box(), { target: { value: "@albi", selectionStart: 5 } });
+    let list = await screen.findByTestId("chat-mention-list");
+    await within(list).findByText("Ålbin");
+    expect((list.querySelector("img") as HTMLImageElement).src).toContain("/api/chat/avatar?account=main&mxc=mxc%3A%2F%2Fexample.com%2Fa&size=48");
+    fireEvent.change(box(), { target: { value: "@slack_u", selectionStart: 8 } });
+    list = await screen.findByTestId("chat-mention-list");
+    await within(list).findByText("Ålbin");
+    fireEvent.change(box(), { target: { value: "@dave", selectionStart: 5 } });
+    list = await screen.findByTestId("chat-mention-list");
+    await within(list).findByText("Dave");
+  });
+
   it("greys out what the network does not take", async () => {
     setup([msg(1)], { ...ROOM, network: "whatsapp", features: { formatting: { bold: 2, italic: 2, strikethrough: 2, inline_code: 2, code_block: 2 }, reply: 2 } });
     await screen.findByText("message 1");
-    fireEvent.click(screen.getByTestId("chat-format-toggle"));
     const bar = screen.getByTestId("chat-format-bar");
     expect((within(bar).getByTestId("chat-format-bold") as HTMLButtonElement).disabled).toBe(false);
     expect((within(bar).getByTestId("chat-format-link") as HTMLButtonElement).disabled).toBe(true);

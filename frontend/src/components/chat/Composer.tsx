@@ -27,7 +27,7 @@ import {
   X,
 } from "lucide-react";
 import { toast } from "sonner";
-import { useChatMembers, type ChatSendText } from "@/hooks/useChat";
+import { useChatMemberSearch, useChatMembers, type ChatSendText } from "@/hooks/useChat";
 import { useIsMobile } from "@/hooks/useIsMobile";
 import { isNativeApp } from "@/lib/nativeBridge";
 import { useVoiceRecorder, voiceRecordingSupported, type VoiceClip } from "@/hooks/useVoiceRecorder";
@@ -43,11 +43,12 @@ import {
   type Mention,
   type TextEdit,
 } from "@/lib/chatFormat";
-import { roomTitle } from "@/lib/chat";
+import { foldName, mentionMatches, roomTitle } from "@/lib/chat";
 import { formatFileSize } from "@/lib/i18n/format";
 import { useTranslations } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
 import type { ChatMember, ChatMessage, ChatRoom } from "@/types/chat";
+import { ChatAvatar } from "./ChatAvatar";
 import { pastedFiles } from "./ChatFiles";
 import { useShownLabel } from "./useShownLabel";
 
@@ -59,7 +60,6 @@ export interface ComposerSend {
   files: File[];
 }
 
-const fold = (s: string) => s.toLowerCase().normalize("NFD").replace(/\p{M}/gu, "");
 
 const clock = (ms: number) => {
   const s = Math.floor(ms / 1000);
@@ -179,10 +179,13 @@ function MentionList({
             onMouseDown={(e) => e.preventDefault()}
             onMouseEnter={() => onHover(i)}
             onClick={() => onPick(m)}
-            className={cn("flex w-full min-w-0 flex-col items-start rounded px-2 py-1 text-left", i === active && "bg-accent")}
+            className={cn("flex w-full min-w-0 items-center gap-2 rounded px-2 py-1 text-left", i === active && "bg-accent")}
           >
-            <span className="w-full truncate text-sm">{m.name}</span>
-            <span className="w-full truncate text-[11px] text-muted-foreground">{m.user_id}</span>
+            <ChatAvatar avatar={m.avatar} name={m.name} seed={m.user_id} thumb={48} className="size-6 text-[11px]" />
+            <span className="flex min-w-0 flex-1 flex-col">
+              <span className="w-full truncate text-sm">{m.name}</span>
+              <span className="w-full truncate text-[11px] text-muted-foreground">{m.user_id}</span>
+            </span>
           </button>
         ))
       )}
@@ -416,16 +419,20 @@ export function Composer({
     if (autoFocus || replyTo) area.current?.focus();
   }, [autoFocus, replyTo]);
 
-  const expanded = !mobile || focused || text !== "" || staged.length > 0 || formatBar || !!replyTo || !!thread;
+  const expanded = !mobile || focused || text !== "" || staged.length > 0 || formatBar || emojiOpen || !!replyTo || !!thread;
+  // On a computer the formatting bar is always there (as in Slack); a phone opens it with "Aa".
+  const showFormatBar = !mobile || formatBar;
 
   const typing = mentionAt(text, cursor);
   const mentionOpen = !!typing && focused && mentionDismissed !== typing.start;
   const members = useChatMembers(room.id, mentionOpen);
-  const matches = useMemo(() => {
-    if (!typing) return [];
-    const q = fold(typing.query);
-    return (members.data ?? []).filter((m) => !q || fold(m.name).includes(q) || m.user_id.toLowerCase().includes(q)).slice(0, 8);
-  }, [members.data, typing]);
+  const query = typing ? foldName(typing.query) : "";
+  // A room with more members than the server lists at once: it searches them too.
+  const searched = useChatMemberSearch(room.id, query, mentionOpen && members.data?.truncated === true);
+  const matches = useMemo(
+    () => (typing ? mentionMatches(members.data?.members ?? [], searched.data ?? [], query) : []),
+    [members.data, searched.data, typing, query],
+  );
 
   /** Change the text and put the selection where the edit says (after React has rendered it). */
   const edit = (e: TextEdit) => {
@@ -572,7 +579,7 @@ export function Composer({
           canRecord={canRecord}
         />
       )}
-      {mentionOpen && <MentionList members={matches} loading={members.isLoading} active={Math.min(mentionIdx, Math.max(0, matches.length - 1))} onPick={pickMention} onHover={setMentionIdx} />}
+      {mentionOpen && <MentionList members={matches} loading={members.isLoading || searched.isFetching} active={Math.min(mentionIdx, Math.max(0, matches.length - 1))} onPick={pickMention} onHover={setMentionIdx} />}
 
       {replyTo && (
         <div className="mx-2 mt-2 flex items-start gap-2 rounded-md border-l-2 border-primary bg-muted/60 px-2 py-1 text-xs" data-testid="chat-reply-preview">
@@ -601,7 +608,7 @@ export function Composer({
         </div>
       )}
 
-      {expanded && formatBar && (
+      {expanded && showFormatBar && anyFormat && (
         <div className="flex items-center gap-0.5 overflow-x-auto px-2 pt-1.5" role="toolbar" aria-label={t("formatting")} data-testid="chat-format-bar">
           {FORMAT_BUTTONS.map(({ kind, icon: Icon }) => (
             <ToolButton
@@ -651,15 +658,17 @@ export function Composer({
       {expanded && (
         <div className="flex items-center gap-0.5 px-2 pb-2 pt-1" data-testid="chat-toolbar">
           {plusButton}
-          <ToolButton label={t("formatting")} onClick={() => setFormatBar((o) => !o)} active={formatBar} disabled={!anyFormat} testId="chat-format-toggle">
-            <Type className="size-4" />
-          </ToolButton>
+          {mobile && (
+            <ToolButton label={t("formatting")} onClick={() => setFormatBar((o) => !o)} active={formatBar} disabled={!anyFormat} testId="chat-format-toggle">
+              <Type className="size-4" />
+            </ToolButton>
+          )}
           <span ref={emojiAnchor} className="inline-flex">
             <ToolButton label={t("emoji")} onClick={() => setEmojiOpen((o) => !o)} active={emojiOpen} testId="chat-emoji">
               <Smile className="size-4" />
             </ToolButton>
           </span>
-          {emojiOpen && <EmojiPicker anchor={emojiAnchor} onPick={(emoji) => insert(emoji)} onClose={() => setEmojiOpen(false)} />}
+          {emojiOpen && <EmojiPicker anchor={emojiAnchor} prefer="above" onPick={(emoji) => insert(emoji)} onClose={() => setEmojiOpen(false)} />}
           <ToolButton
             label={t("mention")}
             testId="chat-mention"

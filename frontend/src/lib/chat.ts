@@ -1,5 +1,5 @@
 /** Chat helpers: room order, the list's filters, network names, layout. */
-import type { ChatRoom, ChatShown } from "@/types/chat";
+import type { ChatMember, ChatRoom, ChatShown } from "@/types/chat";
 
 /** The network key of a room: its bridge's network, or "matrix" for a plain Matrix room. */
 export function roomNetwork(room: Pick<ChatRoom, "network">): string {
@@ -121,4 +121,41 @@ export function shownLabel(m: ChatShown): ShownLabel | null {
     default:
       return { key: "unsupported" };
   }
+}
+
+/** Look-alike letters people use in nicknames ("upside-down" text), as the plain letter. */
+const LOOKALIKES: Record<string, string> = {
+  ɐ: "a", ɑ: "a", ɔ: "c", ǝ: "e", ə: "e", ɛ: "e", ɟ: "f", ƃ: "g", ɡ: "g", ɥ: "h", ı: "i", ɾ: "j", ʞ: "k",
+  ɯ: "m", ɹ: "r", ʇ: "t", ʌ: "v", ʍ: "w", ʎ: "y", ø: "o", ł: "l", đ: "d", ß: "ss",
+};
+
+/**
+ * Text folded for matching: compatibility forms (full-width, ligatures, styled letters) made plain,
+ * lower case, accents dropped, common look-alike letters as the letter they look like.
+ */
+export const foldName = (s: string) =>
+  s
+    .normalize("NFKD")
+    .toLowerCase()
+    .replace(/\p{M}/gu, "")
+    .replace(/[\u0080-\uffff]/g, (c) => LOOKALIKES[c] ?? c);
+
+/** Whether a member matches a folded @-query: their name or their Matrix ID's local part. */
+export function memberMatches(m: ChatMember, q: string): boolean {
+  if (!q) return true;
+  const local = m.user_id.replace(/^@/, "").split(":")[0];
+  return foldName(m.name).includes(q) || foldName(local).includes(q);
+}
+
+/** The members to offer: the server's search first (big rooms), then the loaded ones, each once. */
+export function mentionMatches(loaded: ChatMember[], searched: ChatMember[], q: string, max = 8): ChatMember[] {
+  const seen = new Set<string>();
+  const out: ChatMember[] = [];
+  for (const m of [...searched, ...loaded]) {
+    if (seen.has(m.user_id) || !memberMatches(m, q)) continue;
+    seen.add(m.user_id);
+    out.push(m);
+    if (out.length >= max) break;
+  }
+  return out;
 }
