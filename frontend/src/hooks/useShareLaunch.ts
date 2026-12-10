@@ -6,6 +6,7 @@ import { fetchAccounts } from "@/lib/api";
 import { uploadDraftFiles } from "@/lib/draftUpload";
 import { translate } from "@/lib/i18n";
 import { textToHtml } from "@/lib/mailto";
+import { chatShareText, offerShare } from "@/lib/chatShare";
 import {
   SHARE_PENDING_EVENT,
   clearPendingShare,
@@ -48,7 +49,8 @@ function openShared(content: SharedContent): void {
 /**
  * Opened from Android's share sheet (manifest share_target, received by the
  * service worker): start a new message with the shared title as subject, the
- * text and link as body and the files as attachments. The share waits in
+ * text and link as body and the files as attachments; with chat on, the
+ * person first chooses between a new mail and a chat (lib/chatShare). The share waits in
  * session storage (stashed by the auth layout too) until the session is
  * confirmed, and its stored files are deleted once used.
  */
@@ -77,17 +79,22 @@ export function useShareLaunch() {
               toast.error(t("shareFailed"));
               return;
             }
-            openShared(content);
             if (content.rejected.length > 0) {
               toast.warning(t("shareSkipped", { names: content.rejected.map((r) => r.name).join(", ") }));
             }
-            if (content.files.length > 0) {
-              try {
-                await attachSharedFiles(content.files);
-              } catch (e) {
-                toast.error(t("uploadFailed", { error: e instanceof Error ? e.message : String(e) }));
+            const shared = content;
+            const toMail = async () => {
+              openShared(shared);
+              if (shared.files.length > 0) {
+                try {
+                  await attachSharedFiles(shared.files);
+                } catch (e) {
+                  toast.error(t("uploadFailed", { error: e instanceof Error ? e.message : String(e) }));
+                }
               }
-            }
+            };
+            // The files are read already: the stored share can go either way.
+            await offerShare({ text: chatShareText(shared.title, shared.text, shared.url), files: shared.files }, () => void toMail());
           } finally {
             if (share.kind === "stored") await discardShare(share.id);
           }
