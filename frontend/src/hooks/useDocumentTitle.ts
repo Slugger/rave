@@ -9,14 +9,17 @@ import { useUiStore } from "@/stores/useUiStore";
 import { setFaviconBadge, totalUnread } from "@/lib/unreadBadge";
 import { useTranslations } from "@/lib/i18n";
 import { reportUnreadToApp } from "@/lib/nativeBridge";
+import { useChatUnread } from "@/hooks/useChatBadge";
 
 /**
- * Window title: open folder and owner. Shows the unread count of all subscribed folders (except spam and trash) in the
- * tab title, as a badge on the favicon and on the installed app's icon.
+ * Window title: open folder and owner. Shows the unread count of all subscribed folders (except spam, trash, drafts and sent),
+ * plus unread chat messages as the Chat icon counts them, as one number in the tab title, as a badge on the favicon and on
+ * the installed app's icon (the server's push payloads count the same).
  */
 export function useDocumentTitle() {
   const { data } = useFolders();
   const { data: identities } = useIdentities();
+  const chatUnread = useChatUnread();
   const accountEmail = useAuthStore((s) => s.activeAccount()?.email);
   const viewMode = useUiStore((s) => s.viewMode);
   const listTitle = useListTitle();
@@ -30,7 +33,7 @@ export function useDocumentTitle() {
   const place = viewMode === "mail" ? listTitle : tn(viewMode);
 
   useEffect(() => {
-    const unread = data ? totalUnread(data.folders) : 0;
+    const unread = (data ? totalUnread(data.folders) : 0) + chatUnread;
     document.title = `${unread > 0 ? `(${unread}) ` : ""}${place} – ${owner}`;
     setFaviconBadge(unread);
     // Count on the installed app's icon, where the platform supports it
@@ -43,5 +46,5 @@ export function useDocumentTitle() {
     else nav.clearAppBadge?.().catch(() => {});
     // The Android app badges its icon from this (only once the folders are loaded).
     if (data) reportUnreadToApp(unread);
-  }, [data, place, owner]);
+  }, [data, chatUnread, place, owner]);
 }

@@ -1,11 +1,12 @@
 import type { Folder } from "@/types/folder";
 
-const SKIP_ATTRIBUTES = ["\\junk", "\\trash"];
+const SKIP_ATTRIBUTES = ["\\junk", "\\trash", "\\drafts", "\\sent"];
 const SKIP_NAMES = ["spam", "junk", "trash"];
 
 /**
- * Unread messages to show in the tab: every subscribed folder except spam and trash
- * (by special-use attribute, or by name for servers without one).
+ * Unread messages to show in the tab and on the Mail icon: every subscribed folder
+ * except spam and trash (by special-use attribute, or by name for servers without
+ * one), drafts and sent (by special-use attribute).
  */
 export function totalUnread(folders: Folder[]): number {
   return folders

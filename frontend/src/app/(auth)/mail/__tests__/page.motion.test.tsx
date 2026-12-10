@@ -34,6 +34,10 @@ vi.mock("@/hooks/useFolders", () => ({
   useFolders: () => ({ data: { folders: [] }, status: "success" }),
 }));
 
+vi.mock("@/hooks/useChatBadge", () => ({
+  useChatUnread: () => 0,
+}));
+
 vi.mock("@/hooks/useWebSocket", () => ({
   useWebSocket: vi.fn(() => ({ status: "connected", failCount: 0 })),
 }));

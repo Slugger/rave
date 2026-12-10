@@ -35,10 +35,10 @@
 //!   `{id, name, encrypted, direct, is_group, network (null for the internal
 //!   account's plain Matrix rooms, `matrix` for an external account's),
 //!   account ("main"|"external"), homeserver (the external account's server
-//!   name, else null), unread, notifications, ts, last, avatar (the room's
-//!   picture, else in a chat with one person theirs: a path under `/api`,
-//!   `/chat/avatar?account=…&mxc=…`, to which the web app adds `&size=48|96`;
-//!   or null),
+//!   name, else null), unread, notifications, muted, low_priority, ts, last,
+//!   avatar (the room's picture, else in a chat with one person theirs: a
+//!   path under `/api`, `/chat/avatar?account=…&mxc=…`, to which the web app
+//!   adds `&size=48|96`; or null),
 //!   features (the bridge's `com.beeper.room_features` content or null)}`;
 //!   `last` = `{sender, sender_name, own, kind, body, formatted, msgtype,
 //!   filename, type}` for the newest event with something to show (kinds as
@@ -90,6 +90,8 @@
 //!   account's client; see [`super::chat_media::avatar`].
 //! - `POST /rooms/{id}/read` `{event_id}` → `{status: "ok"}`: read receipt
 //!   and read marker up to that event.
+//! - `POST /read-all` → `{rooms, failed}`: the same for every joined room
+//!   with unread messages (all accounts), up to its newest event.
 //! - `POST /viewing` `{room, open}` → `{status: "ok"}`: a window shows the
 //!   room in front (repeated at least every minute) or stopped; no push for
 //!   its messages while it does.
@@ -731,6 +733,61 @@ pub async fn read(
     let receipts = Receipts::new().fully_read_marker(event_id.clone()).public_read_receipt(event_id);
     room.send_multiple_receipts(receipts).await.map_err(|e| AppError::InternalError(format!("read receipt: {e}")))?;
     Ok(Json(json!({ "status": "ok" })).into_response())
+}
+
+/// The newest event of a room that a read receipt can point at: the newest
+/// in the room's loaded events, else the SDK's latest event.
+async fn newest_event(room: &Room) -> Option<OwnedEventId> {
+    if let Some(cache) = room.client().event_cache()
+        && let Ok((cache, _handles)) = cache.room(room.room_id()).await
+        && let Ok(Some(id)) = cache.rfind_map_event_in_memory_by(|e| e.event_id().map(ToOwned::to_owned)).await
+    {
+        return Some(id);
+    }
+    match room.latest_event() {
+        matrix_sdk::latest_events::LatestEventValue::Remote(ev) => ev.event_id().map(ToOwned::to_owned),
+        _ => None,
+    }
+}
+
+/// Rooms whose receipts are sent at once by `read_all`.
+const READ_ALL_PARALLEL: usize = 4;
+
+/// `POST /api/chat/read-all` → `{rooms, failed}`: "mark all chats as read".
+/// Every joined room of all the user's accounts with unread messages gets a
+/// read receipt and read marker up to its newest event (as `read`), a few
+/// rooms at a time; the counts clear at the next sync. `rooms` is how many
+/// were marked, `failed` how many could not be (no event known, or the
+/// homeserver refused); all failing is an error.
+pub async fn read_all(Extension(session): Extension<SessionState>) -> Result<Response, AppError> {
+    use futures::StreamExt;
+    let clients = manager()?.all(&session.user_hash).await;
+    if clients.is_empty() {
+        return Err(AppError::NotFound("Matrix is not connected".to_string()));
+    }
+    let rooms: Vec<Room> = clients
+        .iter()
+        .flat_map(|c| c.client.joined_rooms())
+        .filter(|r| r.num_unread_messages() > 0 || r.num_unread_notifications() > 0)
+        .collect();
+    let results: Vec<bool> = futures::stream::iter(rooms)
+        .map(|room| async move {
+            let Some(event_id) = newest_event(&room).await else { return false };
+            let receipts = Receipts::new().fully_read_marker(event_id.clone()).public_read_receipt(event_id);
+            room.send_multiple_receipts(receipts)
+                .await
+                .inspect_err(|e| tracing::debug!(error = %e, "Matrix: read receipt for mark all read"))
+                .is_ok()
+        })
+        .buffer_unordered(READ_ALL_PARALLEL)
+        .collect()
+        .await;
+    let marked = results.iter().filter(|ok| **ok).count();
+    let failed = results.len() - marked;
+    if failed > 0 && marked == 0 {
+        return Err(AppError::ServiceUnavailable("Could not mark the chats as read".to_string()));
+    }
+    Ok(Json(json!({ "rooms": marked, "failed": failed })).into_response())
 }
 
 #[derive(Deserialize)]

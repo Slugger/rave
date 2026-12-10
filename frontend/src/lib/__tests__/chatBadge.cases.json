@@ -1,0 +1,36 @@
+{
+  "_comment": "The Chat icon's unread rule, shared: frontend/src/lib/chatBadge.ts (Chat icon, tab title, app badge) and backend/src/unread_badge.rs (the push payloads' unread) are both tested against these cases.",
+  "cases": [
+    {
+      "why": "each room counts what its row shows (the larger of unread and notifications)",
+      "muted_networks": [],
+      "rooms": [
+        { "network": null, "unread": 3, "notifications": 1 },
+        { "network": "whatsapp", "unread": 0, "notifications": 2 },
+        { "network": "signal", "unread": 0, "notifications": 0 }
+      ],
+      "unread": 5
+    },
+    {
+      "why": "rooms muted in Matrix and low-priority rooms do not count",
+      "muted_networks": [],
+      "rooms": [
+        { "network": null, "unread": 3, "notifications": 0, "muted": true },
+        { "network": "whatsapp", "unread": 4, "notifications": 4, "low_priority": true },
+        { "network": "signal", "unread": 1, "notifications": 1 }
+      ],
+      "unread": 1
+    },
+    {
+      "why": "networks whose notifications are off do not count; matrix is a room not bridged (or an external account's)",
+      "muted_networks": ["whatsapp", "matrix"],
+      "rooms": [
+        { "network": "WhatsApp", "unread": 5, "notifications": 5 },
+        { "network": null, "unread": 2, "notifications": 0 },
+        { "network": "matrix", "unread": 2, "notifications": 0 },
+        { "network": "signal", "unread": 7, "notifications": 0 }
+      ],
+      "unread": 7
+    }
+  ]
+}

@@ -9,6 +9,17 @@ import { useIsCompactDesktop } from "@/hooks/useMediaQuery";
 import { cn } from "@/lib/utils";
 import { useTranslations } from "@/lib/i18n";
 import { useChatConnected } from "@/hooks/useChat";
+import { NavBadge, useNavItemMenu, type NavMenuItem } from "@/components/shared/NavBadge";
+import { useChatNavBadge, useMailNavBadge } from "@/components/shared/NavMarkRead";
+import { CalendarDot, useCalendarNavBadge } from "@/components/shared/CalendarNavBadge";
+
+/** What a tab shows beyond its icon and name: its label then, unread count, dot and menu. */
+interface TabExtras {
+  label: string;
+  unread?: number;
+  dot?: "now" | "soon" | null;
+  items: NavMenuItem[];
+}
 
 const OPTIONAL_TAB_ORDER = ["calendar", "contacts", "tasks", "search", "compose"] as const;
 
@@ -66,6 +77,51 @@ export function useBottomTabs(): string[] {
   return visibleTabs;
 }
 
+/** A tab of the bottom bar, with its unread badge and menu when it has them. */
+function Tab({
+  icon,
+  label,
+  active,
+  badge,
+  onClick,
+}: {
+  icon: React.ReactNode;
+  label: string;
+  active: boolean;
+  badge?: TabExtras;
+  onClick: () => void;
+}) {
+  const itemMenu = useNavItemMenu(badge?.items);
+  // The menu is a sibling, not a child: its clicks must not bubble (through the portal) to the tab.
+  return (
+    <>
+    <button
+      type="button"
+      {...itemMenu.triggerProps}
+      aria-label={badge?.label ?? label}
+      onClick={() => {
+        if (itemMenu.consumeLongPress()) return;
+        onClick();
+      }}
+      className={cn(
+        "flex flex-1 flex-col items-center justify-center gap-0.5 py-2 text-[10px] font-medium transition-colors",
+        active ? "text-primary" : "text-muted-foreground hover:text-foreground",
+      )}
+      // A long press opens the tab's menu, not the browser's.
+      style={badge?.items.length ? { WebkitTouchCallout: "none", userSelect: "none" } : undefined}
+    >
+      <span className="relative">
+        {icon}
+        {badge && <NavBadge count={badge.unread ?? 0} className="ring-background" />}
+        {badge && <CalendarDot state={badge.dot ?? null} bar />}
+      </span>
+      <span>{label}</span>
+    </button>
+    {itemMenu.menu}
+    </>
+  );
+}
+
 export function BottomTabBar() {
   const t = useTranslations("nav");
   const tabLabel = (tab: string) => (tab in TAB_LABELS ? t(TAB_LABELS[tab as keyof typeof TAB_LABELS]) : tab);
@@ -76,6 +132,10 @@ export function BottomTabBar() {
   const openCompose = useComposeStore((s) => s.openCompose);
 
   const visibleTabs = useBottomTabs();
+  const mail = useMailNavBadge();
+  const calendar = useCalendarNavBadge();
+  const chat = useChatNavBadge();
+  const badges: Record<string, TabExtras | undefined> = { mail, chat, calendar: { ...calendar, dot: calendar.state } };
 
   const handleTab = (tab: string) => {
     switch (tab) {
@@ -125,22 +185,17 @@ export function BottomTabBar() {
       aria-label={t("bottomNavigation")}
     >
       {visibleTabs.map((tab) => (
-        <button
+        <Tab
           key={tab}
-          type="button"
-          aria-label={tabLabel(tab)}
+          icon={tabIcon(tab)}
+          label={tabLabel(tab)}
+          active={isActive(tab)}
+          badge={badges[tab]}
           onClick={() => handleTab(tab)}
-          className={cn(
-            "flex flex-1 flex-col items-center justify-center gap-0.5 py-2 text-[10px] font-medium transition-colors",
-            isActive(tab)
-              ? "text-primary"
-              : "text-muted-foreground hover:text-foreground",
-          )}
-        >
-          {tabIcon(tab)}
-          <span>{tabLabel(tab)}</span>
-        </button>
+        />
       ))}
+      {mail.dialog}
+      {visibleTabs.includes("chat") && chat.dialog}
     </nav>
   );
 }

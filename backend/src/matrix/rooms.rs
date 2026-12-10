@@ -699,6 +699,10 @@ impl RoomMeta {
             "homeserver": self.external,
             "unread": room.num_unread_messages(),
             "notifications": room.num_unread_notifications(),
+            // Muted in Matrix (push rules), or tagged low priority: left out
+            // of the Chat icon's count (`crate::unread_badge::chat_room_counts`).
+            "muted": matches!(room.user_defined_notification_mode().await, Some(matrix_sdk::notification_settings::RoomNotificationMode::Mute)),
+            "low_priority": room.is_low_priority(),
             // When the last message was sent (see `last`); null without one.
             "ts": ts,
             "last": last,

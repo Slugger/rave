@@ -738,6 +738,7 @@ pub fn create_router(svc: AppServices) -> Router {
         .route("/folders/{folder}/messages", get(messages::list_messages))
         .route("/folders/{folder}/years", get(messages::list_folder_years))
         .route("/folders/{folder}/sources", get(messages::list_folder_sources))
+        .route("/folders/mark-all-read", post(messages::mark_all_folders_read))
         .route("/folders/{folder}/mark-all-read", post(messages::mark_all_read))
         .route("/folders/{folder}/empty", post(messages::empty_folder))
         .route("/messages/by-message-id", post(messages::get_message_by_message_id))
@@ -1129,6 +1130,7 @@ pub fn create_router(svc: AppServices) -> Router {
                     .layer(axum::extract::DefaultBodyLimit::max(crate::matrix::media::MAX_UPLOAD + crate::matrix::media::MAX_THUMBNAIL + 256 * 1024)),
             )
             .route("/chat/viewing", post(chat::viewing))
+            .route("/chat/read-all", post(chat::read_all))
             .route("/chat/debug", get(chat::debug))
             .route("/chat/connect/discover", post(chat::connect_discover))
             .route("/chat/connect/oauth/start", post(chat::connect_oauth_start))
