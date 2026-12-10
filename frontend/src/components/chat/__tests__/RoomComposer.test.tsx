@@ -67,6 +67,7 @@ function setup(messages: ChatMessage[], room: ChatRoom = ROOM, extra: Parameters
 const box = () => screen.getByLabelText("Write a message") as HTMLTextAreaElement;
 
 afterEach(() => {
+  localStorage.removeItem("rave.chat.formatBar");
   vi.unstubAllGlobals();
   resetViewport();
   refreshLayout();
@@ -78,8 +79,9 @@ describe("chat composer", () => {
     await screen.findByText("message 1");
     fireEvent.change(box(), { target: { value: "hello world" } });
     box().setSelectionRange(6, 11);
-    // On a computer the bar is always there, without the Aa toggle.
-    expect(screen.queryByTestId("chat-format-toggle")).toBeNull();
+    // Closed until Aa opens it, on a computer too (as in Slack).
+    expect(screen.queryByTestId("chat-format-bar")).toBeNull();
+    fireEvent.click(screen.getByTestId("chat-format-toggle"));
     fireEvent.click(within(screen.getByTestId("chat-format-bar")).getByLabelText("Bold"));
     expect(box().value).toBe("hello *world*");
     fireEvent.click(screen.getByTestId("chat-send"));
@@ -115,6 +117,35 @@ describe("chat composer", () => {
     fireEvent.click(screen.getByTestId("chat-send"));
     await waitFor(() => expect(sent).toHaveLength(1));
     expect(sent[0]).toMatchObject({ body: "*hello* world" });
+  });
+
+  it("remembers the open Aa bar, and with it open selected text gets no floating bar", async () => {
+    setup([msg(1)]);
+    await screen.findByText("message 1");
+    fireEvent.click(screen.getByTestId("chat-format-toggle"));
+    expect(localStorage.getItem("rave.chat.formatBar")).toBe("1");
+    const el = box();
+    el.focus();
+    fireEvent.change(el, { target: { value: "hello world" } });
+    el.setSelectionRange(6, 11);
+    fireEvent.select(el);
+    expect(screen.getByTestId("chat-format-bar")).toBeTruthy();
+    expect(screen.queryByTestId("chat-selection-format-bar")).toBeNull();
+    // Closed again: remembered too, and the floating bar is back.
+    fireEvent.click(screen.getByTestId("chat-format-toggle"));
+    expect(localStorage.getItem("rave.chat.formatBar")).toBe("0");
+    expect(screen.queryByTestId("chat-format-bar")).toBeNull();
+    el.focus();
+    el.setSelectionRange(6, 11);
+    fireEvent.select(el);
+    expect(screen.getByTestId("chat-selection-format-bar")).toBeTruthy();
+  });
+
+  it("opens the bar at once when it was left open", async () => {
+    localStorage.setItem("rave.chat.formatBar", "1");
+    setup([msg(1)]);
+    await screen.findByText("message 1");
+    expect(screen.getByTestId("chat-format-bar")).toBeTruthy();
   });
 
   it("keeps the Aa toggle for the formatting bar on a phone", async () => {
@@ -157,6 +188,7 @@ describe("chat composer", () => {
   it("greys out what the network does not take", async () => {
     setup([msg(1)], { ...ROOM, network: "whatsapp", features: { formatting: { bold: 2, italic: 2, strikethrough: 2, inline_code: 2, code_block: 2 }, reply: 2 } });
     await screen.findByText("message 1");
+    fireEvent.click(screen.getByTestId("chat-format-toggle"));
     const bar = screen.getByTestId("chat-format-bar");
     expect((within(bar).getByTestId("chat-format-bold") as HTMLButtonElement).disabled).toBe(false);
     expect((within(bar).getByTestId("chat-format-link") as HTMLButtonElement).disabled).toBe(true);

@@ -110,6 +110,16 @@ function ToolButton({
   );
 }
 
+/** Whether the formatting bar is open ("Aa"), kept between visits. */
+const FORMAT_BAR_KEY = "rave.chat.formatBar";
+function readFormatBar(): boolean {
+  try {
+    return localStorage.getItem(FORMAT_BAR_KEY) === "1";
+  } catch {
+    return false;
+  }
+}
+
 const FORMAT_BUTTONS: { kind: FormatKind; icon: typeof Bold }[] = [
   { kind: "bold", icon: Bold },
   { kind: "italic", icon: Italic },
@@ -444,7 +454,17 @@ export function Composer({
   const [text, setText] = useState(initialText ?? "");
   const [mentions, setMentions] = useState<Mention[]>(initialMentions ?? []);
   const [focused, setFocused] = useState(false);
-  const [formatBar, setFormatBar] = useState(false);
+  const [formatBar, setFormatBarState] = useState(readFormatBar);
+  const setFormatBar = (f: (open: boolean) => boolean) =>
+    setFormatBarState((open) => {
+      const next = f(open);
+      try {
+        localStorage.setItem(FORMAT_BAR_KEY, next ? "1" : "0");
+      } catch {
+        // Storage off (private mode): the choice lasts this page only.
+      }
+      return next;
+    });
   const [emojiOpen, setEmojiOpen] = useState(false);
   const [addOpen, setAddOpen] = useState(false);
   const [cursor, setCursor] = useState(0);
@@ -471,8 +491,9 @@ export function Composer({
   }, [autoFocus, replyTo]);
 
   const expanded = !mobile || focused || text !== "" || staged.length > 0 || formatBar || emojiOpen || !!replyTo || !!thread || !!editMode;
-  // On a computer the formatting bar is always there (as in Slack); a phone opens it with "Aa".
-  const showFormatBar = !mobile || formatBar;
+  // As in Slack: "Aa" opens the formatting bar (remembered between visits);
+  // while it is closed, selected text gets the floating bar instead.
+  const showFormatBar = formatBar;
 
   const typing = mentionAt(text, cursor);
   const mentionOpen = !!typing && focused && mentionDismissed !== typing.start;
@@ -543,7 +564,7 @@ export function Composer({
   const trackSelection = (dismissed: string | null = selDismissed) => {
     const el = area.current;
     const kinds = FORMAT_BUTTONS.filter((b) => allowed.has(b.kind));
-    if (!el || kinds.length === 0 || document.activeElement !== el || el.selectionStart === el.selectionEnd) {
+    if (!el || formatBar || kinds.length === 0 || document.activeElement !== el || el.selectionStart === el.selectionEnd) {
       setSelBar(null);
       return;
     }
@@ -664,7 +685,7 @@ export function Composer({
           canRecord={canRecord}
         />
       )}
-      {selBar && !mentionOpen && <SelectionFormatBar pos={selBar} kinds={floatKinds} onFormat={format} />}
+      {selBar && !formatBar && !mentionOpen && <SelectionFormatBar pos={selBar} kinds={floatKinds} onFormat={format} />}
       {mentionOpen && <MentionList members={matches} loading={members.isLoading || searched.isFetching} active={Math.min(mentionIdx, Math.max(0, matches.length - 1))} onPick={pickMention} onHover={setMentionIdx} />}
 
       {replyTo && (
@@ -754,11 +775,18 @@ export function Composer({
       {expanded && (
         <div className="flex items-center gap-0.5 px-2 pb-2 pt-1" data-testid="chat-toolbar">
           {!editMode && plusButton}
-          {mobile && (
-            <ToolButton label={t("formatting")} onClick={() => setFormatBar((o) => !o)} active={formatBar} disabled={!anyFormat} testId="chat-format-toggle">
-              <Type className="size-4" />
-            </ToolButton>
-          )}
+          <ToolButton
+            label={t("formatting")}
+            onClick={() => {
+              setSelBar(null);
+              setFormatBar((o) => !o);
+            }}
+            active={formatBar}
+            disabled={!anyFormat}
+            testId="chat-format-toggle"
+          >
+            <Type className="size-4" />
+          </ToolButton>
           <span ref={emojiAnchor} className="inline-flex">
             <ToolButton label={t("emoji")} onClick={() => setEmojiOpen((o) => !o)} active={emojiOpen} testId="chat-emoji">
               <Smile className="size-4" />
