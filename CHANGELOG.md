@@ -253,6 +253,14 @@ version may change configuration or behaviour. Details of each change are in
   history only by being made again.
 - Discord is not included.
 
+### Thanks
+
+Thanks to @Slugger (#24, #28) and @meiser79 (#27) for their contributions to this release.
+
+If Rave is useful to you, the best help is telling someone who might need it, or opening an issue
+when something doesn't work for you. Bug reports from setups other than mine are what make it
+better.
+
 ## [0.11.0] – 2026-12-09
 
 ### Upgrading
