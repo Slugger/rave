@@ -6,6 +6,24 @@ version may change configuration or behaviour. Details of each change are in
 
 ## [Unreleased]
 
+### Added
+
+- **Chat (beta) with the bridges on the Proxmox LXC / Debian install.** `rave-admin chat enable
+  [bridges]` installs the internal Matrix homeserver (Continuwuity) and the chosen mautrix bridges
+  (`whatsapp,signal` by default; the same ten as the stack) from their release binaries, at the
+  versions of the stack's images and checked against SHA-256 sums pinned in `rave-admin`, as
+  systemd services, each under its own user with the same sandbox as Rave and on localhost only.
+  The configuration, registrations and secrets come from the stack's own `chat/init.sh` and
+  `chat/bridge-start.sh`, which now also take the paths and addresses of a machine without
+  Docker (the stack's defaults are unchanged). It sets `MATRIX_MODE=internal` and `CHAT_BRIDGES`
+  in `rave.env` and restarts Rave; run again to add or take out a bridge or apply changed
+  `CHAT_*` settings. `rave-admin chat disable` stops it and keeps the data (`--purge` removes it),
+  `rave-admin chat status` shows the services, `rave-admin update` brings the release's
+  homeserver and bridge versions, and `rave-admin backup` copies chat's data as `chat.tar.gz`.
+  `RAVE_CHAT=1` (or a list of bridges) turns it on from `install.sh` and `proxmox-rave.sh`, which
+  then gives the container 512 MB more. See the
+  [LXC guide](deploy/lxc/README.md#chat-beta) and [docs/chat.md](docs/chat.md#turning-chat-on).
+
 ## [0.12.0] – 2026-12-10
 
 ### Upgrading
@@ -231,9 +249,10 @@ version may change configuration or behaviour. Details of each change are in
 
 ### Known limits (chat beta)
 
-- Only the Docker stack runs the internal homeserver and the bridges (`chat` profile). Other
-  installs (LXC, CasaOS, Umbrel, Synology, Unraid, TrueNAS, the all-in-one image) can connect
-  only users' own Matrix accounts, with `MATRIX_EXTERNAL=on`.
+- Only the Docker stack runs the internal homeserver and the bridges (`chat` profile); the LXC
+  install has them since the next release (above). Other installs (CasaOS, Umbrel, Synology,
+  Unraid, TrueNAS, the all-in-one image) can connect only users' own Matrix accounts, with
+  `MATRIX_EXTERNAL=on`.
 - Own Matrix accounts need a homeserver with simplified sliding sync (matrix.org has it).
 - At most 20 chat accounts run per server (`MATRIX_MAX_CLIENTS`); a user's internal account and
   own Matrix account count as two.

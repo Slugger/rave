@@ -27,6 +27,7 @@ framework splits a script in three files; this is what goes where.
 | Tika jar download with a pinned SHA-512 | Plain `curl` + `sha512sum -c` (no helper for Maven/Apache downloads). |
 | Writing `dovecot.conf`, `tika-config.xml`, `rave.env`, the units | Unchanged (heredocs). Their style puts each step between `msg_info`/`msg_ok`. |
 | `rave-admin` (separate file) | Must be written by the install script (a heredoc) or downloaded from this repository; they do not ship extra files. |
+| Chat (`RAVE_CHAT`, `rave-admin chat enable`) | Leave it out of the install script: it downloads more release binaries (Continuwuity, mautrix bridges, yq; SHA-256 pinned in `rave-admin`) and the stack's `chat/*.sh` from this repository's tag. A note in `rave.json` (`rave-admin chat enable` for WhatsApp, Signal ...) is enough; `update_script()` keeps it current through `rave-admin update`. |
 | Summary | `motd_ssh`, `customize`, `cleanup_lxc` at the end. |
 
 ## `frontend/public/json/rave.json`
@@ -66,6 +67,7 @@ framework splits a script in three files; this is what goes where.
 ## Things their review will look at
 
 - Only Debian packages plus two downloads: the Rave release (SHA-256 checked) and the Tika jar
-  (SHA-512 pinned).
+  (SHA-512 pinned). Chat, if an administrator turns it on later, adds pinned release binaries
+  from Continuwuity's Forgejo and the mautrix and yq GitHub releases, and Debian's `ffmpeg`.
 - Nothing listens publicly except Rave (and Caddy/IMAPS when chosen).
 - `nesting=1`, no `keyctl`, unprivileged.

@@ -18,6 +18,8 @@
 #   RAVE_DOMAIN RAVE_HTTPS(caddy|proxy|none) RAVE_VERSION RAVE_OCR(0|1)
 #   RAVE_OCR_LANGS RAVE_IMAPS(0|1) RAVE_ADMIN_USER RAVE_ADMIN_PASSWORD
 #   RAVE_ADMIN_REQUIRE_2FA(true|false)
+#   RAVE_CHAT        chat (beta) with the internal homeserver and bridges: 1, or
+#                    the bridges (whatsapp,signal,slack); not asked
 #   RAVE_INSTALL_REF  git ref the installer is taken from (default: the
 #                     release tag if it has deploy/lxc, else main)
 #   MODE=default|advanced   DRY_RUN=1   NONINTERACTIVE=1
@@ -187,6 +189,8 @@ ask RAVE_ADMIN_REQUIRE_2FA "Administrators must use two-step verification (app o
 ask RAVE_VERSION "Rave version (latest: the newest release)" latest '^(latest|v?[0-9]+\.[0-9]+\.[0-9]+.*)$'
 DEFAULT_RAM=2048
 [[ $RAVE_OCR == 1 ]] && DEFAULT_RAM=3072
+# The homeserver and bridges: about 150 MB with two bridges, more as they fill.
+[[ -n ${RAVE_CHAT:-} && ${RAVE_CHAT:-} != 0 ]] && DEFAULT_RAM=$((DEFAULT_RAM + 512))
 echo
 echo "   ${BOLD}Resources and network${CL}"
 ask RAM_SIZE "Memory in MB" "$DEFAULT_RAM" '^[0-9]+$'
@@ -325,7 +329,7 @@ chmod 0600 "$envfile"
 trap 'rm -f "$envfile"' EXIT
 {
   for v in RAVE_DOMAIN RAVE_HTTPS RAVE_VERSION RAVE_OCR RAVE_OCR_LANGS RAVE_IMAPS RAVE_ADMIN_USER \
-    RAVE_ADMIN_PASSWORD RAVE_ADMIN_REQUIRE_2FA; do
+    RAVE_ADMIN_PASSWORD RAVE_ADMIN_REQUIRE_2FA RAVE_CHAT; do
     [[ -n ${!v:-} ]] && printf '%s=%q\n' "$v" "${!v}"
   done
   printf 'RAVE_SOURCE=%q\n' "$RAW/$RAVE_INSTALL_REF/deploy/lxc"

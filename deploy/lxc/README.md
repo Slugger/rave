@@ -35,6 +35,7 @@ environment (the list is at the top of `install.sh`):
 | `RAVE_ADMIN_USER`, `RAVE_ADMIN_PASSWORD` | none | A first user who is an administrator. Without a password a random one is printed once. |
 | `RAVE_ADMIN_REQUIRE_2FA` | `true` | Administrators need two-step verification before Administration opens. |
 | `RAVE_TIKA` | `1` | `0` leaves Tika out (attachment names are indexed, not their text). |
+| `RAVE_CHAT` | none | `1` (WhatsApp and Signal) or a list of bridges (`whatsapp,signal,slack`): turns on [chat with the bridges](#chat-beta) at the end, with `rave-admin chat enable`. Not remembered: later it is `rave-admin chat enable` / `disable`. |
 | `RAVE_PORT`, `RAVE_TRUSTED_PROXIES` | `3001`, private ranges | Rave's port, and whose `X-Forwarded-For` it believes. Set it to your proxy's address (`10.0.0.5/32`): anything listed may claim any client address, so with all private ranges a LAN machine that reaches Rave directly can escape the per-source sign-in limits. |
 
 The answers are kept in `/etc/rave/install.conf`; running `install.sh` again (with changed
@@ -49,6 +50,8 @@ settings.
 | Dovecot 2.4 | Debian (`dovecot-core`, `-imapd`, `-lmtpd`, `-sieve`, `-managesieved`) | IMAP 143, LMTP 24, ManageSieve 4190, doveadm API 8080, all on localhost; IMAPS 993 if asked | mail as `vmail` |
 | Apache Tika 3.4.0 | `tika-server-standard` jar from Apache (SHA-512 pinned), Debian's Java 21 | `127.0.0.1:9998` | `tika` |
 | Caddy (optional) | Debian | 80, 443 | `caddy` |
+| Continuwuity 26.11.1 (chat, optional) | static release binary, SHA-256 pinned, `/opt/rave-chat` | `127.0.0.1:8008` | `continuwuity` |
+| mautrix bridges (chat, optional) | release binaries, SHA-256 pinned, `/opt/rave-chat` | `127.0.0.1:<the bridge's port>` | `mautrix-<bridge>` |
 
 Files:
 
@@ -92,7 +95,67 @@ that unit with a drop-in and says so.
 | `rave-admin status` | Services, versions, health, users, disk use. |
 | `rave-admin mailhomes --fix` | Makes existing homes group-readable (after copying mail in by hand). |
 | `rave-admin reset-mail <login>` | Rave forgets its copy of the login's mail and the search index (after its mailbox changed, e.g. with `MAIL_PROXY_*`); read again at the next sign-in. |
+| `rave-admin chat enable [bridges]` / `disable [--purge]` / `status` | Chat (beta) with the internal homeserver and bridges ([below](#chat-beta)). |
 | `rave-admin mail-proxy` | Applies `MAIL_PROXY_*` from `rave.env`: one login whose mailbox stays on another IMAP server ([configuration.md](../../docs/configuration.md#keeping-one-logins-mail-on-another-server-mail_proxy_)). |
+
+## Chat (beta)
+
+Chat with WhatsApp, Signal, Slack and the other networks needs the internal Matrix homeserver
+and the bridges, as the Docker stack's `chat` profile runs them. What users get, how they sign in
+to each network and the known limits: [docs/chat.md](../../docs/chat.md).
+
+```bash
+rave-admin chat enable                          # WhatsApp and Signal
+rave-admin chat enable whatsapp,signal,slack    # the bridges you want
+```
+
+The bridges: `whatsapp`, `signal`, `telegram`, `gmessages` (Google Messages), `slack`, `facebook`
+(Messenger), `instagram`, `linkedin`, `bluesky` and `twitter` (X). Telegram needs
+`TELEGRAM_API_ID` and `TELEGRAM_API_HASH` from [my.telegram.org/apps](https://my.telegram.org/apps)
+in `rave.env` first.
+
+`chat enable` downloads [Continuwuity](https://continuwuity.org) (its static build) and each
+chosen [mautrix](https://docs.mau.fi/bridges/) bridge from their releases (the same versions as
+the stack's images, each checked against a SHA-256 pinned in `rave-admin`), plus
+[yq](https://github.com/mikefarah/yq), which the bridges' start script uses, and installs Debian's
+`ffmpeg` (voice messages and GIFs, as in the bridges' images). It writes a systemd unit for the
+homeserver (`rave-chat-matrix`) and one template for the bridges (`rave-chat-bridge@<bridge>`),
+each running as a user of its own with the same sandbox as Rave's unit; the homeserver may reach
+nothing but localhost, the bridges reach their networks. Everything listens on `127.0.0.1` only.
+Before each start of the homeserver, `rave-admin chat prepare` runs the stack's own
+`chat/init.sh` with this machine's paths: the homeserver's configuration (server name
+`chat.internal`, not federated), the bridges' appservice registrations with the double-puppeting
+one, the `@_rave_admin` account and all tokens, made once and kept. Each bridge starts through the
+stack's `chat/bridge-start.sh`, which applies the same settings to its `config.yaml`. Then the
+command adds a block at the end of `rave.env` (`MATRIX_MODE=internal`, the homeserver's address,
+`CHAT_BRIDGES`) and restarts Rave. Each user then turns chat on under Settings → Chat.
+
+Run it again with another list to add or take out a bridge (one taken out stops and keeps its
+data and sign-ins), or without one to apply changed settings: `CHAT_BACKFILL_MESSAGES`,
+`CHAT_BACKFILL_<BRIDGE>`, `CHAT_BRIDGE_ADMINS`, `CHAT_CONTACT_NAMES` and `TELEGRAM_API_*` go with
+your settings in `rave.env`, and the bridges get only those lines. `rave-admin chat disable` stops
+and disables the services and removes the block (users can still connect their own Matrix account
+with `MATRIX_EXTERNAL=on`); the data stays, so `chat enable` brings everything back. `chat disable
+--purge` removes it too: the homeserver's database, the bridges' data (every network sign-in), the
+binaries and the users.
+
+| Path | Holds |
+|---|---|
+| `/var/lib/rave-chat/config` | The homeserver's configuration, the registrations and, in `secrets/` (root only), every token and the admin account's password. As the stack's `chat-config` volume. |
+| `/var/lib/rave-chat/secrets` | What Rave reads (`registration_token`, `bridges.json`), group `rave`. |
+| `/var/lib/continuwuity` | The homeserver's database. |
+| `/var/lib/mautrix-<bridge>` | Each bridge's `config.yaml` (its own settings may be changed there; the wiring is set again at each start) and database with the network sign-ins. |
+| `/opt/rave-chat`, `/usr/local/lib/rave/chat` | The binaries, and the stack's two scripts of the installed release. |
+
+Idle memory: about 60–80 MB for the homeserver and 15–30 MB per bridge (measured with two and three
+bridges); give the container 512 MB more than without chat (`proxmox-rave.sh` does with
+`RAVE_CHAT`). The downloads take about 140 MB on disk with three bridges, `ffmpeg` with its
+libraries a few hundred MB.
+
+`rave-admin update` keeps chat current: the new release's `rave-admin` brings that release's
+versions and scripts, installs the ones that changed (old binaries are removed) and restarts the
+homeserver and bridges if anything did. `rave-admin rollback` leaves chat as it is (bridges only
+migrate their databases forward). `rave-admin backup` copies chat too ([Backups](#backups)).
 
 Passwords go through Rave's own user directory helper (`rav-email-server user-directory
 passwd-file`, run as `rave`): the same ARGON2ID parameters as `doveadm pw`, and the same lock
@@ -161,14 +224,19 @@ before that update (Rave's migrations only go forward; settings changed since th
 lost, mail is not: it is in Dovecot). An older version is never installed by `update` unless
 you add `--yes`.
 
-Debian's packages (Dovecot, Java, Caddy) update with `apt upgrade` as usual. Tika is pinned in
-`install.sh` (`TIKA_VERSION`, `TIKA_SHA512`); a newer `install.sh` brings a newer one.
+Debian's packages (Dovecot, Java, Caddy, ffmpeg) update with `apt upgrade` as usual. Tika is pinned in
+`install.sh` (`TIKA_VERSION`, `TIKA_SHA512`); a newer `install.sh` brings a newer one. With chat
+on, the homeserver and bridges are pinned in `rave-admin` and updated with Rave
+([Chat](#chat-beta)).
 
 ## Backups
 
 `rave-admin backup /backups` writes `rave-backup-<time>/` with `dovecot-auth.tar.gz`,
-`mail.tar.gz`, `rave-data.tar.gz` and `etc-rave.tar.gz`. Keep it as private as the mail: the
-Rave data holds the keys that decrypt every user's stored account logins. On Proxmox, a
+`mail.tar.gz`, `rave-data.tar.gz` and `etc-rave.tar.gz`, and with chat `chat.tar.gz` (the
+homeserver's database, each bridge's data and the chat configuration with its tokens; the chat
+services are stopped while it copies). Keep it as private as the mail: the Rave data holds the
+keys that decrypt every user's stored account logins, and the chat copy the bridges' network
+sessions. On Proxmox, a
 `vzdump` snapshot of the container (Datacenter → Backup) covers everything too.
 
 Restoring into a fresh install (same domain):
@@ -179,6 +247,17 @@ tar -C /etc/dovecot/auth -xzf dovecot-auth.tar.gz && chown -R rave:rave /etc/dov
 tar -C /srv/vmail -xzf mail.tar.gz && chown -R vmail:vmail /srv/vmail
 tar -C /var/lib/rave -xzf rave-data.tar.gz && chown -R rave:rave /var/lib/rave
 systemctl restart dovecot && systemctl start rave
+```
+
+With chat: `rave-admin chat enable <the same bridges>` on the new install first (it makes the
+users and services), then:
+
+```bash
+rave-admin chat disable
+tar -C / -xzf chat.tar.gz
+chown -R continuwuity:continuwuity /var/lib/continuwuity
+for d in /var/lib/mautrix-*; do chown -R "${d##*/}:${d##*/}" "$d"; done
+rave-admin chat enable
 ```
 
 ## How it differs from the Docker stack
@@ -196,11 +275,11 @@ systemctl restart dovecot && systemctl start rave
   (`IPAddressDeny=any` in its unit), like the stack's network without a way out.
 - **Same data.** The passwd-file, Maildir layout and Rave data are the same as the stack's, so
   `rave-stack export` / `rave-admin export` archives move between the two.
-- **Chat (beta): your own Matrix account only.** With `MATRIX_EXTERNAL=on` in `rave.env` (new
-  installs have it; add it to an older one and `systemctl restart rave`), users can connect their
-  own Matrix account (matrix.org or another homeserver) under Settings → Chat. The internal
-  homeserver and the WhatsApp, Signal and other bridges run only in the Docker stack
-  ([docs/chat.md](../../docs/chat.md)).
+- **Chat (beta) from release binaries.** The internal homeserver and the bridges are the same
+  versions as the stack's images, run as systemd services (`rave-admin chat enable`,
+  [above](#chat-beta)) instead of the `chat` profile; the configuration comes from the same
+  scripts. Users' own Matrix accounts need only `MATRIX_EXTERNAL=on` in `rave.env` (new installs
+  have it; add it to an older one and `systemctl restart rave`).
 
 ## Testing
 
@@ -213,5 +292,12 @@ a refused tarball with a wrong checksum, rollback with the databases restored; a
 `install.sh`. `./test.sh` (offline, no root) checks the configuration changes against a scratch
 directory: added once, nothing else in an edited `dovecot.conf` changed, the old file back when
 Dovecot refuses it, and `update` replacing `rave-admin` with the release's and running it; and
-that `install.sh` and `rave-admin` write the same block and script. `proxmox-rave.sh` has a dry run: `DRY_RUN=1 bash proxmox-rave.sh` prints the
+that `install.sh` and `rave-admin` write the same block and script. The chat part was tested in an unprivileged Proxmox container with nesting, amd64: a fresh
+install, then `chat enable` with WhatsApp, Signal and Slack (each bridge's bot answers in a
+management room; Settings → Chat turns chat on and lists the bridges; WhatsApp's sign-in shows its
+QR code, Slack's its token form), restarts and a reboot, `backup`, an `update --file` that brought
+a newer bridge, `rollback`, a bridge taken out, `disable`, `enable` again with the same account,
+`disable --purge`, and `install.sh` with `RAVE_CHAT=1` and run again. `./test.sh` also checks the
+pinned versions against the stack's images and runs the stack's chat scripts as `chat prepare`
+does (and as the stack does, unchanged). `proxmox-rave.sh` has a dry run: `DRY_RUN=1 bash proxmox-rave.sh` prints the
 `pveam`/`pct` commands without a Proxmox host.

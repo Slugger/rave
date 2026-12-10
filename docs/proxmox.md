@@ -48,6 +48,7 @@ host; `RAVE_LXC_LOG` picks another path) and keeps the container so you can look
 | Rave | 3001 | The webmail. With `caddy`, only on localhost behind Caddy on 80/443. |
 | Dovecot 2.4 | localhost only (IMAPS 993 if chosen) | The mailboxes, `/srv/vmail`. |
 | Apache Tika | localhost only | Reads PDF and Office attachments (and scans, with OCR) for search. No internet access. |
+| Chat (optional) | localhost only | The internal Matrix homeserver and the WhatsApp, Signal and other bridges, after `rave-admin chat enable` (or `RAVE_CHAT=1` for the script). |
 
 Settings are in `/etc/rave/rave.env`. Details, file locations and the sandboxing of the
 services: [deploy/lxc/README.md](../deploy/lxc/README.md).
@@ -57,7 +58,7 @@ services: [deploy/lxc/README.md](../deploy/lxc/README.md).
 | | Default | |
 |---|---|---|
 | CPU | 2 cores | Busy while a large mailbox is read for the first time. |
-| RAM | 2 GB, 3 GB with OCR | Rave 150–500 MB, Dovecot 50–200 MB, Tika up to 1.5 GB (2.5 GB with OCR). |
+| RAM | 2 GB, 3 GB with OCR, 512 MB more with chat | Rave 150–500 MB, Dovecot 50–200 MB, Tika up to 1.5 GB (2.5 GB with OCR); chat's homeserver about 80 MB and each bridge 15–30 MB idle. |
 | Disk | 16 GB | The mail, plus Rave's cache and search index (about as large again). Grow it with `pct resize <id> rootfs +20G`. |
 
 ## Users
@@ -115,10 +116,10 @@ account logins.
 - **Services separated by Unix users and systemd sandboxing** instead of containers and an
   internal network: give Rave a container of its own.
 - Users, mail and Rave's data have the same format, so per-user exports move between the two.
-- **Chat (beta): your own Matrix account only.** With `MATRIX_EXTERNAL=on` in `rave.env` (new
-  installs have it), users can connect their own Matrix account (matrix.org or another homeserver)
-  under Settings → Chat. The bridges (WhatsApp, Signal, ...) need the Docker stack
-  ([docs/chat.md](chat.md)).
+- **Chat (beta)**: `pct exec <id> -- rave-admin chat enable whatsapp,signal` installs the
+  internal homeserver and the bridges as services in the container (release binaries, the same
+  versions as the stack's images; [docs/chat.md](chat.md#on-the-lxc-install-proxmox-debian-without-docker)).
+  Users' own Matrix accounts need only `MATRIX_EXTERNAL=on` in `rave.env` (new installs have it).
 
 ## Without Proxmox
 

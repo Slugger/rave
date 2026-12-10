@@ -160,7 +160,7 @@ printf '{"op":"set_password","username":"anna","password":"new password here"}' 
 - **Chat (beta): your own Matrix account only.** With `MATRIX_EXTERNAL` set to `on` (the app's
   default; `off` under *Custom variables* turns it off), users can connect their own Matrix account
   (matrix.org or another homeserver) under Settings → Chat. The bridges (WhatsApp, Signal, ...)
-  need the Docker stack ([docs/chat.md](chat.md)).
+  need the Docker stack or the LXC install ([docs/chat.md](chat.md)).
 
 ## Getting Rave into the App Store
 

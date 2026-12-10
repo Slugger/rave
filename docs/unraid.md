@@ -67,7 +67,7 @@ with the new settings; the data folder stays.
 **Chat (beta):** *Chat: own Matrix account* (advanced view; `MATRIX_EXTERNAL`) `on` means users can
 connect their own Matrix account (matrix.org or another homeserver) under Settings → Chat. A
 container set up before the field existed has it off until you add it. The internal homeserver and
-the bridges (WhatsApp, Signal, ...) need the Docker stack ([docs/chat.md](chat.md)).
+the bridges (WhatsApp, Signal, ...) need the Docker stack or the LXC install ([docs/chat.md](chat.md)).
 
 Updates: Unraid marks the container when a new image is out (*Check for Updates* on the *Docker*
 tab). *Apply update* pulls it and recreates the container; database migrations run at start. Read

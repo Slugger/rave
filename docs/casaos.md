@@ -137,4 +137,4 @@ Or from the host's shell, with `docker exec -i rave` in front of `/app/rav-email
 - **Chat (beta): your own Matrix account only.** With `MATRIX_EXTERNAL` set to `on` (the app's
   default; `off` turns it off), users can connect their own Matrix account (matrix.org or another
   homeserver) under Settings → Chat. The bridges (WhatsApp, Signal, ...) need the Docker stack
-  ([docs/chat.md](chat.md)).
+  or the LXC install ([docs/chat.md](chat.md)).

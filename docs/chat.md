@@ -17,13 +17,14 @@ changes, and read the [known limits](#known-limits) first.
 Chat in Rave is a [Matrix](https://matrix.org) client that runs on your Rave server. Each user can
 have two kinds of chat account:
 
-- **The internal account.** The stack's optional `chat` profile runs a small Matrix homeserver
+- **The internal account.** The stack's optional `chat` profile (or `rave-admin chat enable` on
+  the LXC install) runs a small Matrix homeserver
   ([Continuwuity](https://continuwuity.org)) that only Rave and the bridges can reach, and
   [mautrix](https://docs.mau.fi/bridges/) bridges for the networks you choose. Rave creates each
   user's account on it when they turn chat on, and the user signs in to WhatsApp, Signal, Slack
   and the rest from Settings → Chat. The bridges turn each conversation into a Matrix room.
 - **Your own Matrix account** on matrix.org or another homeserver, connected in Settings → Chat →
-  Your Matrix account. This works without the `chat` profile, on every kind of install, when the
+  Your Matrix account. This works without the internal homeserver, on every kind of install, when the
   administrator has turned it on (`MATRIX_EXTERNAL=on`); Rave only needs a way out to that
   homeserver.
 
@@ -134,9 +135,10 @@ Chat is in the published Rave images; until an administrator sets it up, users s
 There are two parts, and a server can have either or both:
 
 - **The internal homeserver and bridges** (WhatsApp, Signal, Slack and the other networks): the
-  Docker stack's `chat` profile, below. Only the [Docker stack](../deploy/stack/README.md#chat-beta)
-  runs them; the other installs (LXC, CasaOS, Umbrel, Synology, Unraid, TrueNAS, the all-in-one
-  image) have no bridges.
+  [Docker stack](../deploy/stack/README.md#chat-beta)'s `chat` profile, or `rave-admin chat
+  enable` on the [Proxmox LXC / Debian install](../deploy/lxc/README.md#chat-beta), below. The
+  other installs (CasaOS, Umbrel, Synology, Unraid, TrueNAS, the all-in-one image) have no
+  bridges.
 - **Users' own Matrix accounts**: `MATRIX_EXTERNAL=on` in the server's settings, on any install.
   The templates for new installs set it; a server set up before chat came has it off until the
   line is added (then restart Rave). See [Your own Matrix account](#your-own-matrix-account).
@@ -186,6 +188,23 @@ not set up under Settings → Chat → *More networks*, with what the administra
 
 The [stack guide](../deploy/stack/README.md#chat-beta) has the details: the services, the
 volumes, memory use, media limits and how to turn chat off again.
+
+### On the LXC install (Proxmox, Debian without Docker)
+
+```bash
+rave-admin chat enable                          # WhatsApp and Signal
+rave-admin chat enable whatsapp,signal,slack    # the bridges you want
+```
+
+It installs the homeserver and the chosen bridges from their release binaries (the same versions
+as the stack's) as systemd services on localhost, sets them up as the stack's `chat` profile does,
+adds `MATRIX_MODE=internal` and `CHAT_BRIDGES` to `/etc/rave/rave.env` and restarts Rave. The
+bridges are the same as above; Telegram's `TELEGRAM_API_ID` and `TELEGRAM_API_HASH` go in
+`rave.env` before `chat enable telegram`. Run it again with another list to add or take out a
+bridge, or without one after changing the settings below in `rave.env`. `rave-admin chat disable`
+turns it off and keeps the data. A new container can get it at once: `RAVE_CHAT=1` (or a list of
+bridges) for `proxmox-rave.sh` or `install.sh`. Details, files and memory use are in the
+[LXC guide](../deploy/lxc/README.md#chat-beta).
 
 ### Each user
 
@@ -292,7 +311,8 @@ CHAT_BACKFILL_MESSAGES=1000
 CHAT_BACKFILL_SLACK=5000
 ```
 
-followed by `docker compose up -d`. The setting applies to chats the bridge makes from then on. A
+followed by `docker compose up -d` (LXC: the same lines in `rave.env`, then `rave-admin chat
+enable`). The setting applies to chats the bridge makes from then on. A
 chat that already exists cannot take older messages before its first one, so it only gets more
 history by being made again. WhatsApp's history comes from the phone, about three months of it;
 Signal's history transfer is untested. After a bridge has been down, up to 500 missed messages
@@ -300,7 +320,8 @@ per chat are caught up.
 
 **Making a chat again with more history.** This needs a bridge administrator: Matrix IDs listed in
 `CHAT_BRIDGE_ADMINS` in `.env` (comma-separated; each user's ID is shown in Settings → Chat as
-"Chat is on as …"), then `docker compose up -d`. In the chat, a bridge administrator sends the
+"Chat is on as …"), then `docker compose up -d` (LXC: in `rave.env`, then `rave-admin chat
+enable`). In the chat, a bridge administrator sends the
 bridge's command, for Slack:
 
 ```text
@@ -347,13 +368,15 @@ administrators are in the [stack guide](../deploy/stack/README.md#chat-beta).
 - **Bridge administrators** (`CHAT_BRIDGE_ADMINS`) can run the bridges' admin commands, which
   affect other users' chats and sign-ins on that bridge, not only `delete-portal`.
 - **Backups.** `./rave-stack backup` copies the chat volumes with the rest (see the
-  [stack guide](../deploy/stack/README.md#backup-and-restore)). A per-user export holds the user's
+  [stack guide](../deploy/stack/README.md#backup-and-restore)), and `rave-admin backup` the chat
+  data on the LXC install ([LXC guide](../deploy/lxc/README.md#backups)). A per-user export holds the user's
   chat store sealed with this server's key: it cannot be moved to another server with its chat.
 
 ## Known limits
 
-- Only the Docker stack runs the internal homeserver and the bridges. Other installs can connect
-  only users' own Matrix accounts.
+- Only the Docker stack and the LXC install run the internal homeserver and the bridges. Other
+  installs (CasaOS, Umbrel, Synology, Unraid, TrueNAS, the all-in-one image) can connect only
+  users' own Matrix accounts.
 - Own Matrix accounts need a homeserver with simplified sliding sync (matrix.org has it; Rave
   says when a server does not). "Sign in with your server" needs Rave on https; over plain http
   only a code or a password is offered.
