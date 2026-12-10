@@ -230,6 +230,9 @@ pub struct RoomMeta {
     /// The bridge ghosts of the user's own network accounts: messages they
     /// send from the phone come from these.
     own_ghosts: Mutex<HashSet<String>>,
+    /// Global display names of senders whose room membership has none (a
+    /// bridge ghost that joined before the bridge named it), for the run.
+    profiles: Mutex<HashMap<String, Option<String>>>,
     /// The user's contacts, for names that are phone numbers.
     names: Option<std::sync::Arc<super::names::ContactNames>>,
     /// An external account: its homeserver's name (shown with its rooms).
@@ -248,6 +251,7 @@ impl RoomMeta {
             bots,
             bridged: Mutex::new(HashMap::new()),
             own_ghosts: Mutex::new(HashSet::new()),
+            profiles: Mutex::new(HashMap::new()),
             names,
             external: None,
             paginated: Mutex::new(HashMap::new()),
@@ -301,8 +305,26 @@ impl RoomMeta {
             Ok(Some(m)) => Some(m),
             _ => room.get_member(id).await.ok().flatten(),
         };
-        let name = member.and_then(|m| m.display_name().map(str::to_string)).unwrap_or_else(|| sender.to_string());
+        let name = match member.and_then(|m| m.display_name().map(str::to_string)) {
+            Some(n) => n,
+            None => self.profile_name(id).await.unwrap_or_else(|| sender.to_string()),
+        };
         self.contact_name(name).await
+    }
+
+    /// The sender's global display name, asked once per run: a bridge ghost
+    /// can join a room before the bridge sets its name, and the homeserver
+    /// need not copy the later name into the room.
+    async fn profile_name(&self, id: &UserId) -> Option<String> {
+        if let Some(known) = self.profiles.lock().unwrap().get(id.as_str()) {
+            return known.clone();
+        }
+        let name = match self.client.account().fetch_user_profile_of(id).await {
+            Ok(p) => p.get("displayname").and_then(|v| v.as_str()).filter(|s| !s.is_empty()).map(str::to_string),
+            Err(_) => return None,
+        };
+        self.profiles.lock().unwrap().insert(id.as_str().to_string(), name.clone());
+        name
     }
 
     /// The room's bridge state, from the synced state, else (internal mode)
