@@ -3781,6 +3781,8 @@
     "snoozedUntil": "Tystad till {time}",
     "unsnooze": "Slå på ljudet nu",
     "notifyFailed": "Kunde inte ändra chattens aviseringar: {error}",
+    "directFailed": "Kunde inte öppna en chatt med personen: {error}",
+    "directUnsupported": "Rave kan inte starta en chatt med den här personen",
     "notifyMenu": "Aviseringar för {name}",
     "notifyButton": "Aviseringar: {state}",
     "notifyOffLabel": "Aviseringar av",

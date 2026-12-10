@@ -1,6 +1,6 @@
 "use client";
 
-import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { AtSign, Bell, BellOff, ChevronLeft, File, Film, Image as ImageIcon, Loader2, MessageSquareText, Music, X } from "lucide-react";
 import { ChatAvatar } from "./ChatAvatar";
 import { ChatMediaView, LinkPreviewCard } from "./ChatMedia";
@@ -11,7 +11,16 @@ import { dropHandlers, useChatFiles, type PendingFile } from "./ChatFiles";
 import { Composer, type ComposerSend } from "./Composer";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
-import { TIMELINE_PAGE, useChatTimeline, useChatViewing, useMarkChatRead, useSendChatMessage, type ChatSendText } from "@/hooks/useChat";
+import {
+  TIMELINE_PAGE,
+  useChatTimeline,
+  useChatViewing,
+  useMarkChatRead,
+  useOpenDirectChat,
+  useSendChatMessage,
+  type ChatSendText,
+} from "@/hooks/useChat";
+import { ApiRequestError } from "@/lib/apiErrors";
 import { useIsMobile } from "@/hooks/useIsMobile";
 import type { VoiceClip } from "@/hooks/useVoiceRecorder";
 import { quoteLine, roomSupports } from "@/lib/chatFormat";
@@ -22,7 +31,7 @@ import { formatDayLabel, formatTime } from "@/lib/i18n/format";
 import { useTranslations } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
 import type { ChatMessage, ChatRoom } from "@/types/chat";
-import { MessageBody } from "./MessageBody";
+import { MentionContext, MessageBody } from "./MessageBody";
 import { NetworkBadge, RoomAvatar } from "./RoomList";
 import { useShownLabel } from "./useShownLabel";
 import { useRoomNotifyMenu } from "./RoomNotifyMenu";
@@ -563,6 +572,29 @@ function RoomNotifyButton({ room }: { room: ChatRoom }) {
   );
 }
 
+/** A click on a mention in `room`: the chat with that person, or a toast saying why not (nothing for the user themselves). */
+function useMentionOpener(room: string) {
+  const t = useTranslations("chat");
+  const { mutate, isPending } = useOpenDirectChat();
+  return useCallback(
+    (userId: string) => {
+      if (isPending) return;
+      mutate(
+        { userId, room },
+        {
+          onError: (err) => {
+            const code = err instanceof ApiRequestError ? err.code : undefined;
+            if (code === "CHAT_DIRECT_OWN") return;
+            if (code === "CHAT_DIRECT_UNSUPPORTED") toast.error(t("directUnsupported"));
+            else toast.error(t("directFailed", { error: err.message }));
+          },
+        },
+      );
+    },
+    [isPending, mutate, room, t],
+  );
+}
+
 export function RoomView({ room, onBack }: { room: ChatRoom; onBack?: () => void }) {
   const t = useTranslations("chat");
   const mobile = useIsMobile();
@@ -574,6 +606,7 @@ export function RoomView({ room, onBack }: { room: ChatRoom; onBack?: () => void
   const send = useSendChatMessage(room.id);
   const markRead = useMarkChatRead();
   useChatViewing(room.id);
+  const onMention = useMentionOpener(room.id);
   const [pending, setPending] = useState<Pending[]>([]);
   const [staged, setStaged] = useState<File[]>([]);
   const [replyTo, setReplyTo] = useState<ChatMessage | null>(null);
@@ -743,7 +776,7 @@ export function RoomView({ room, onBack }: { room: ChatRoom; onBack?: () => void
 
   const dropProps = dropHandlers(files.setDragging, (f) => setStaged((s) => [...s, ...files.accept(f)]));
 
-  return (
+  const view = (
     <div className="relative flex min-h-0 min-w-0 flex-1">
       <section
         className="relative flex min-h-0 min-w-0 flex-1 flex-col"
@@ -879,4 +912,5 @@ export function RoomView({ room, onBack }: { room: ChatRoom; onBack?: () => void
       {actions.dialogs}
     </div>
   );
+  return <MentionContext.Provider value={onMention}>{view}</MentionContext.Provider>;
 }

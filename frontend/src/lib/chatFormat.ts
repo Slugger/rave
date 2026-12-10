@@ -66,6 +66,22 @@ const SAFE_URL = /^(?:https?:\/\/|mailto:)[^\s"<>]+$/i;
 
 export const mentionLink = (userId: string) => `https://matrix.to/#/${encodeURIComponent(userId).replace(/%40/g, "@").replace(/%3A/gi, ":")}`;
 
+const MENTION_HREF = /^https:\/\/matrix\.to\/#\/([^/?#]+)(?:\?[^#]*)?$/i;
+const USER_ID = /^@[^\s:]+:[^\s/]+$/;
+
+/** The Matrix user a mention link (`https://matrix.to/#/@user:server`) points at, else null (rooms, events, other links). */
+export function mentionTarget(href: string | null | undefined): string | null {
+  const m = href ? MENTION_HREF.exec(href.trim()) : null;
+  if (!m) return null;
+  let id: string;
+  try {
+    id = decodeURIComponent(m[1]);
+  } catch {
+    return null;
+  }
+  return USER_ID.test(id) ? id : null;
+}
+
 /** Placeholder characters (private use) that keep finished HTML out of later rules. */
 const PH_OPEN = "";
 const PH_CLOSE = "";

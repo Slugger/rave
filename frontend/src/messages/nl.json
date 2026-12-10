@@ -3781,6 +3781,8 @@
     "snoozedUntil": "Gedempt tot {time}",
     "unsnooze": "Nu weer aanzetten",
     "notifyFailed": "Meldingen van de chat konden niet worden gewijzigd: {error}",
+    "directFailed": "Kon geen chat met deze persoon openen: {error}",
+    "directUnsupported": "Rave kan geen chat met deze persoon beginnen",
     "notifyMenu": "Meldingen voor {name}",
     "notifyButton": "Meldingen: {state}",
     "notifyOffLabel": "Meldingen uit",

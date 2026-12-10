@@ -788,6 +788,11 @@ impl RoomMeta {
         self.bridge(room).await.features
     }
 
+    /// The bridge's room type (`dm`, `group_dm`, ...), if it gives one.
+    pub async fn room_type(&self, room: &Room) -> Option<String> {
+        self.bridge(room).await.info.and_then(|i| i.room_type)
+    }
+
     /// The network a room is bridged to (`whatsapp`, ...); `matrix` for a
     /// plain room of an external account, else `None`.
     pub async fn network(&self, room: &Room) -> Option<String> {
