@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 // pdf.js is mocked: a document of `pages` pages, each 600x800 pt, whose
@@ -87,7 +87,11 @@ beforeEach(() => {
   Object.defineProperty(window, "devicePixelRatio", { value: 2, configurable: true });
 });
 
-afterEach(() => {
+afterEach(async () => {
+  // The previewer's dialog (Radix FocusScope) moves focus back in a zero timeout after it unmounts;
+  // let that run now, not after the file's jsdom is gone (an unhandled error in CI otherwise).
+  cleanup();
+  await new Promise((resolve) => setTimeout(resolve, 0));
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
 });
