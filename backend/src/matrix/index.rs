@@ -1,0 +1,776 @@
+//! Chat search: decrypted chat messages and the text of files posted in
+//! chats into the user's chat index ([`crate::search::chat`]), for every
+//! account a user has (main and external), encrypted rooms included.
+//!
+//! - **Live:** every timeline event sync delivers (after the SDK decrypted
+//!   it) is indexed; an edit replaces the message's text, a redaction
+//!   deletes it. Writes are batched (a second, or 500 events).
+//! - **Not decryptable yet:** noted in `chat_index_utd` with its Megolm
+//!   session; when a room key for that session arrives (from another
+//!   device, or the key backup) the event is fetched again and indexed.
+//!   Due ones are also retried with backoff. Ciphertext is never indexed.
+//! - **History:** a background job pages backwards through every joined
+//!   room (newest activity first) to the start of its history, storing the
+//!   next page's token in `chat_index_rooms` after each page, so it resumes
+//!   after a restart. At most [`BACKFILL_SLOTS`] pages are read at once over
+//!   all users, with a pause between pages, so live sync and mail go first.
+//! - **Files:** files whose type and size Tika takes (the mail attachment
+//!   rules, images only with OCR) are noted in `chat_index_files`,
+//!   downloaded (and decrypted) and read by Tika one at a time, with the
+//!   same backoff as mail attachments; while Tika is down they wait.
+
+use std::collections::HashMap;
+use std::sync::{Arc, LazyLock, OnceLock};
+use std::time::Duration;
+
+use futures::StreamExt;
+use matrix_sdk::event_handler::RawEvent;
+use matrix_sdk::media::{MediaFormat, MediaRequestParameters};
+use matrix_sdk::room::MessagesOptions;
+use matrix_sdk::ruma::api::error::ErrorKind;
+use matrix_sdk::ruma::events::AnySyncTimelineEvent;
+use matrix_sdk::ruma::{EventId, RoomId};
+use matrix_sdk::{Client, Room, RoomState};
+use serde_json::Value;
+use tokio::sync::{mpsc, Notify, Semaphore};
+
+use super::rooms::{self, RoomMeta};
+use super::{short, Account};
+use crate::db::{self, chat_index};
+use crate::search::chat::{ChatDoc, MAX_BODY};
+use crate::search::engine::SearchEngine;
+
+/// Pages of history read at once, over all users.
+const BACKFILL_SLOTS: usize = 2;
+/// Events asked for per page.
+const PAGE_SIZE: u32 = 100;
+/// Pause between two pages of one user.
+const PAGE_PAUSE: Duration = Duration::from_millis(500);
+/// When every room is done: look for new rooms this often.
+const ROOM_SWEEP: Duration = Duration::from_secs(120);
+/// Longest wait for one page or one event.
+const REQUEST_TIMEOUT: Duration = Duration::from_secs(60);
+/// Most events written in one commit, and longest wait to gather them.
+const BATCH_MAX: usize = 500;
+const BATCH_WAIT: Duration = Duration::from_secs(1);
+/// Undecrypted messages and files are looked at again this often.
+const RETRY_SWEEP: Duration = Duration::from_secs(15 * 60);
+/// Longest wait for a file download.
+const DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(120);
+
+static ENGINE: OnceLock<Arc<SearchEngine>> = OnceLock::new();
+static DB: OnceLock<Arc<db::pool::DbPoolManager>> = OnceLock::new();
+static SLOTS: LazyLock<Semaphore> = LazyLock::new(|| Semaphore::new(BACKFILL_SLOTS));
+
+/// Set at startup (main), before clients start.
+pub fn init(engine: Arc<SearchEngine>, db: Arc<db::pool::DbPoolManager>) {
+    let _ = ENGINE.set(engine);
+    let _ = DB.set(db);
+}
+
+fn now_secs() -> i64 {
+    (super::now_ms() / 1000) as i64
+}
+
+/// What an event means for the index.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Parsed {
+    Message(Message),
+    /// Delete this message (redacted, or the target of a redaction).
+    Delete(String),
+    /// Could not be decrypted (yet).
+    Utd { event_id: String, session_id: String },
+    Skip,
+}
+
+/// A message's facts, before the room's names are looked up.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Message {
+    /// The message's event ID (an edit's target).
+    pub event_id: String,
+    pub sender: String,
+    pub ts: i64,
+    pub msgtype: String,
+    pub body: String,
+    pub filename: String,
+    pub is_edit: bool,
+    /// A file for Tika: (mimetype, size).
+    pub file: Option<(String, u64)>,
+}
+
+/// `<mx-reply>…</mx-reply>` (the quoted message of a reply) taken out.
+fn strip_mx_reply(html: &str) -> String {
+    match (html.find("<mx-reply>"), html.find("</mx-reply>")) {
+        (Some(s), Some(e)) if e > s => format!("{}{}", &html[..s], &html[e + "</mx-reply>".len()..]),
+        _ => html.to_string(),
+    }
+}
+
+/// A reply's plain-text fallback (`> <@who> quoted` lines, then a blank
+/// line) taken out.
+fn strip_reply_fallback(body: &str) -> String {
+    if !body.starts_with("> ") {
+        return body.to_string();
+    }
+    let rest: Vec<&str> = body.lines().skip_while(|l| l.starts_with('>')).collect();
+    rest.join("\n").trim_start_matches('\n').to_string()
+}
+
+/// The text of a message content: the formatted body as text when there
+/// is one, else `body`; reply quotes left out.
+pub fn plain_text(content: &Value) -> String {
+    let (body, _, formatted) = rooms::content_fields(content);
+    if let Some(html) = formatted {
+        let text = crate::snippet::html_to_text(&strip_mx_reply(&html));
+        let text = text.trim();
+        if !text.is_empty() {
+            return rooms::cap(text, MAX_BODY);
+        }
+    }
+    let body = body.unwrap_or_default();
+    if content["m.relates_to"]["m.in_reply_to"].is_object() { strip_reply_fallback(&body) } else { body }
+}
+
+/// What an event (as JSON, decrypted when it could be) means for the index.
+pub fn parse_event(ev: &Value) -> Parsed {
+    let event_id = ev["event_id"].as_str().unwrap_or_default().to_string();
+    if event_id.is_empty() {
+        return Parsed::Skip;
+    }
+    match ev["type"].as_str().unwrap_or_default() {
+        "m.room.encrypted" => Parsed::Utd { event_id, session_id: ev["content"]["session_id"].as_str().unwrap_or_default().to_string() },
+        "m.room.redaction" => {
+            match ev["redacts"].as_str().or_else(|| ev["content"]["redacts"].as_str()) {
+                Some(target) => Parsed::Delete(target.to_string()),
+                None => Parsed::Skip,
+            }
+        }
+        "m.room.message" => {
+            if ev["unsigned"]["redacted_because"].is_object() {
+                return Parsed::Delete(event_id);
+            }
+            let content = &ev["content"];
+            let relates = &content["m.relates_to"];
+            let (target, shown_content, is_edit) = if relates["rel_type"] == "m.replace" {
+                match relates["event_id"].as_str() {
+                    Some(t) => (t.to_string(), &content["m.new_content"], true),
+                    None => return Parsed::Skip,
+                }
+            } else {
+                (event_id, content, false)
+            };
+            let Some(shown) = rooms::message_shown(shown_content) else {
+                // No msgtype: redacted (or a verification request).
+                return if is_edit { Parsed::Skip } else { Parsed::Delete(target) };
+            };
+            let msgtype = shown.msgtype.clone().unwrap_or_default();
+            let body = match shown.kind {
+                "media" => shown.body.map(|_| plain_text(shown_content)).unwrap_or_default(),
+                _ => plain_text(shown_content),
+            };
+            let file = (shown.kind == "media" && !is_edit).then(|| {
+                let info = &shown_content["info"];
+                (info["mimetype"].as_str().unwrap_or_default().to_string(), info["size"].as_u64().unwrap_or(0))
+            });
+            Parsed::Message(Message {
+                event_id: target,
+                sender: ev["sender"].as_str().unwrap_or_default().to_string(),
+                ts: ev["origin_server_ts"].as_i64().unwrap_or(0),
+                msgtype,
+                body,
+                filename: shown.filename.unwrap_or_default(),
+                is_edit,
+                file,
+            })
+        }
+        _ => Parsed::Skip,
+    }
+}
+
+/// One change for the index.
+enum Op {
+    Upsert { doc: Box<ChatDoc>, file: Option<(String, u64)> },
+    Delete(String),
+    Utd { room: String, event_id: String, session_id: String },
+}
+
+/// One account's indexer.
+struct Indexer {
+    user: String,
+    account: Account,
+    client: Client,
+    meta: Arc<RoomMeta>,
+    engine: Arc<SearchEngine>,
+    db: Arc<db::pool::DbPoolManager>,
+    files_wake: Notify,
+}
+
+/// Start indexing one client: event handlers on it and the background
+/// tasks (to abort when the client stops).
+pub fn spawn(client: &Client, meta: Arc<RoomMeta>, user: &str, account: Account) -> Vec<tokio::task::JoinHandle<()>> {
+    let (Some(engine), Some(db)) = (ENGINE.get().cloned(), DB.get().cloned()) else {
+        return Vec::new();
+    };
+    let ix = Arc::new(Indexer {
+        user: user.to_string(),
+        account,
+        client: client.clone(),
+        meta,
+        engine,
+        db,
+        files_wake: Notify::new(),
+    });
+    let (tx, rx) = mpsc::unbounded_channel::<(Option<Room>, Parsed)>();
+    {
+        let tx = tx.clone();
+        client.add_event_handler(move |_ev: AnySyncTimelineEvent, room: Room, raw: RawEvent| {
+            let tx = tx.clone();
+            async move {
+                let Ok(v) = serde_json::from_str::<Value>(raw.get()) else { return };
+                let parsed = parse_event(&v);
+                if parsed != Parsed::Skip {
+                    let _ = tx.send((Some(room), parsed));
+                }
+            }
+        });
+    }
+    let mut tasks = Vec::new();
+    {
+        let ix = ix.clone();
+        tasks.push(tokio::spawn(async move { ix.live(rx).await }));
+    }
+    {
+        let ix = ix.clone();
+        tasks.push(tokio::spawn(async move { ix.backfill().await }));
+    }
+    {
+        let ix = ix.clone();
+        tasks.push(tokio::spawn(async move { ix.retry_undecrypted().await }));
+    }
+    {
+        let ix = ix.clone();
+        tasks.push(tokio::spawn(async move { ix.files().await }));
+    }
+    tasks
+}
+
+impl Indexer {
+    fn acct(&self) -> &'static str {
+        self.account.as_str()
+    }
+
+    /// Live events, written in batches.
+    async fn live(&self, mut rx: mpsc::UnboundedReceiver<(Option<Room>, Parsed)>) {
+        loop {
+            let Some(first) = rx.recv().await else { return };
+            let mut batch = vec![first];
+            let until = tokio::time::Instant::now() + BATCH_WAIT;
+            while batch.len() < BATCH_MAX {
+                match tokio::time::timeout_at(until, rx.recv()).await {
+                    Ok(Some(item)) => batch.push(item),
+                    _ => break,
+                }
+            }
+            let mut names = Names::default();
+            let mut ops = Vec::new();
+            for (room, parsed) in batch {
+                if let Some(room) = room
+                    && let Some(op) = self.op(&room, parsed, &mut names).await
+                {
+                    ops.push(op);
+                }
+            }
+            if let Err(e) = self.write(ops).await {
+                tracing::warn!(user = %short(&self.user), error = %e, "Chat index: could not write new messages");
+            }
+        }
+    }
+
+    /// The change a parsed event makes, with the room's names looked up.
+    async fn op(&self, room: &Room, parsed: Parsed, names: &mut Names) -> Option<Op> {
+        let room_id = room.room_id().to_string();
+        match parsed {
+            Parsed::Skip => None,
+            Parsed::Delete(id) => Some(Op::Delete(id)),
+            Parsed::Utd { event_id, session_id } => Some(Op::Utd { room: room_id, event_id, session_id }),
+            Parsed::Message(m) => {
+                let (room_name, network) = names.room(&self.meta, room).await;
+                let sender_name = if m.is_edit { String::new() } else { names.sender(&self.meta, room, &m.sender).await };
+                let doc = ChatDoc {
+                    account: self.acct().to_string(),
+                    room: room_id,
+                    room_name,
+                    network,
+                    event_id: m.event_id,
+                    own: self.meta.is_own(&m.sender),
+                    sender: m.sender,
+                    sender_name,
+                    ts: m.ts,
+                    msgtype: m.msgtype,
+                    body: m.body,
+                    filename: m.filename,
+                    file_text: None,
+                    content_ts: m.ts,
+                    is_edit: m.is_edit,
+                };
+                Some(Op::Upsert { doc: Box::new(doc), file: m.file })
+            }
+        }
+    }
+
+    /// Write changes to the index, then note undecrypted messages and files
+    /// for Tika (a message indexed now is no longer undecrypted).
+    async fn write(&self, ops: Vec<Op>) -> Result<(), String> {
+        if ops.is_empty() {
+            return Ok(());
+        }
+        let tika = crate::search::tika::global().cloned();
+        let mut upserts = Vec::new();
+        let mut deletes = Vec::new();
+        let mut utds = Vec::new();
+        let mut files = Vec::new();
+        let mut resolved = Vec::new();
+        for op in ops {
+            match op {
+                Op::Upsert { doc, file } => {
+                    if let (Some(t), Some((mime, size))) = (&tika, &file) {
+                        let ct = crate::search::tika::effective_type(mime, Some(&doc.filename));
+                        if t.allows(&ct, *size) {
+                            files.push((doc.room.clone(), doc.event_id.clone(), doc.ts));
+                        }
+                    }
+                    resolved.push(doc.event_id.clone());
+                    upserts.push(*doc);
+                }
+                Op::Delete(id) => deletes.push((self.acct().to_string(), id)),
+                Op::Utd { room, event_id, session_id } => utds.push((room, event_id, session_id)),
+            }
+        }
+        if !upserts.is_empty() || !deletes.is_empty() {
+            let (engine, user) = (self.engine.clone(), self.user.clone());
+            tokio::task::spawn_blocking(move || engine.open_chat_index(&user)?.apply(upserts, &deletes))
+                .await
+                .map_err(|e| e.to_string())??;
+        }
+        if utds.is_empty() && files.is_empty() && resolved.is_empty() {
+            return Ok(());
+        }
+        let account = self.acct();
+        let now = now_secs();
+        let new_files = db::pool::with_user_db(&self.db, &self.user, move |c| {
+            for (room, ev, session) in &utds {
+                chat_index::add_utd(c, account, room, ev, session, now)?;
+            }
+            for ev in &resolved {
+                chat_index::utd_resolved(c, account, ev)?;
+            }
+            let mut added = false;
+            for (room, ev, ts) in &files {
+                added |= chat_index::add_file(c, account, room, ev, *ts)?;
+            }
+            Ok(added)
+        })
+        .await?;
+        if new_files {
+            self.files_wake.notify_one();
+        }
+        Ok(())
+    }
+
+    /// Read every joined room's history backwards, newest rooms first.
+    async fn backfill(&self) {
+        let account = self.acct();
+        let mut failures: u32 = 0;
+        // Let the first sync settle.
+        tokio::time::sleep(Duration::from_secs(10)).await;
+        loop {
+            let rooms: Vec<(String, i64)> = self
+                .client
+                .joined_rooms()
+                .iter()
+                .map(|r| (r.room_id().to_string(), r.latest_event_timestamp().map_or(0, |t| u64::from(t.0) as i64)))
+                .collect();
+            let next = db::pool::with_user_db(&self.db, &self.user, move |c| {
+                chat_index::add_rooms(c, account, &rooms)?;
+                chat_index::next_room(c, account)
+            })
+            .await;
+            let (room_id, token) = match next {
+                Ok(Some(n)) => n,
+                Ok(None) => {
+                    tokio::time::sleep(ROOM_SWEEP).await;
+                    continue;
+                }
+                Err(e) => {
+                    tracing::warn!(user = %short(&self.user), error = %e, "Chat index: backfill state unreadable");
+                    tokio::time::sleep(ROOM_SWEEP).await;
+                    continue;
+                }
+            };
+            let room = <&RoomId>::try_from(room_id.as_str())
+                .ok()
+                .and_then(|id| self.client.get_room(id))
+                .filter(|r| r.state() == RoomState::Joined);
+            let Some(room) = room else {
+                // Left meanwhile: nothing more to read.
+                let rid = room_id.clone();
+                let _ = db::pool::with_user_db(&self.db, &self.user, move |c| chat_index::page_read(c, account, &rid, None, 0, now_secs())).await;
+                continue;
+            };
+            match self.page(&room, token.clone()).await {
+                Ok((next, count)) => {
+                    failures = 0;
+                    let rid = room_id.clone();
+                    let _ = db::pool::with_user_db(&self.db, &self.user, move |c| {
+                        chat_index::page_read(c, account, &rid, next.as_deref(), count, now_secs())
+                    })
+                    .await;
+                    tokio::time::sleep(PAGE_PAUSE).await;
+                }
+                Err(PageError::BadToken) => {
+                    tracing::info!(user = %short(&self.user), "Chat index: history token no longer valid; reading the room from the newest again");
+                    let rid = room_id.clone();
+                    let _ = db::pool::with_user_db(&self.db, &self.user, move |c| chat_index::restart_room(c, account, &rid)).await;
+                }
+                Err(PageError::Failed(e)) => {
+                    failures += 1;
+                    let wait = (Duration::from_secs(30) * 2u32.saturating_pow(failures.min(5) - 1)).min(Duration::from_secs(900));
+                    tracing::info!(user = %short(&self.user), error = %e, retry_s = wait.as_secs(), "Chat index: could not read history");
+                    tokio::time::sleep(wait).await;
+                }
+            }
+        }
+    }
+
+    /// Read and index one page of a room's history from `token` backwards:
+    /// the next page's token (`None` at the start of history) and how many
+    /// events it held.
+    async fn page(&self, room: &Room, token: Option<String>) -> Result<(Option<String>, i64), PageError> {
+        let _slot = SLOTS.acquire().await.map_err(|e| PageError::Failed(e.to_string()))?;
+        let mut opts = MessagesOptions::backward();
+        opts.from = token.clone();
+        opts.limit = PAGE_SIZE.into();
+        let page = match tokio::time::timeout(REQUEST_TIMEOUT, room.messages(opts)).await {
+            Err(_) => return Err(PageError::Failed("timed out".into())),
+            Ok(Err(e)) => {
+                let bad = token.is_some()
+                    && matches!(e.client_api_error_kind(), Some(ErrorKind::InvalidParam | ErrorKind::BadJson | ErrorKind::NotFound | ErrorKind::Unrecognized));
+                return Err(if bad { PageError::BadToken } else { PageError::Failed(e.to_string()) });
+            }
+            Ok(Ok(p)) => p,
+        };
+        let count = page.chunk.len() as i64;
+        let mut names = Names::default();
+        let mut ops = Vec::new();
+        for ev in &page.chunk {
+            let parsed = match serde_json::from_str::<Value>(ev.raw().json().get()) {
+                Ok(v) => parse_event(&v),
+                Err(_) => continue,
+            };
+            if let Some(op) = self.op(room, parsed, &mut names).await {
+                ops.push(op);
+            }
+        }
+        self.write(ops).await.map_err(PageError::Failed)?;
+        // No more: no end token, an empty page, or the same token again.
+        let next = page.end.filter(|end| count > 0 && Some(end) != token.as_ref());
+        Ok((next, count))
+    }
+
+    /// Undecrypted messages: when keys for their session arrive, and due
+    /// ones on a timer.
+    async fn retry_undecrypted(&self) {
+        let account = self.acct();
+        let mut keys = self.client.encryption().room_keys_received_stream().await.map(Box::pin);
+        let mut sweep = tokio::time::interval(RETRY_SWEEP);
+        sweep.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        loop {
+            // Which messages to try: those of sessions whose keys arrived,
+            // or (timer, missed key updates) those due.
+            let wake = tokio::select! {
+                got = async {
+                    match keys.as_mut() {
+                        Some(s) => s.next().await,
+                        None => std::future::pending().await,
+                    }
+                } => match got {
+                    Some(Ok(infos)) => Wake::Sessions(infos.into_iter().map(|i| i.session_id).collect()),
+                    Some(Err(_)) => Wake::Due,
+                    None => Wake::StreamEnded,
+                },
+                _ = sweep.tick() => Wake::Due,
+            };
+            let (rows, timed) = match wake {
+                Wake::StreamEnded => {
+                    keys = None;
+                    continue;
+                }
+                Wake::Sessions(sessions) => {
+                    (db::pool::with_user_db(&self.db, &self.user, move |c| chat_index::utd_for_sessions(c, account, &sessions)).await, false)
+                }
+                Wake::Due => (db::pool::with_user_db(&self.db, &self.user, move |c| chat_index::utd_due(c, account, now_secs(), 200)).await, true),
+            };
+            let Ok(rows) = rows else { continue };
+            if rows.is_empty() {
+                continue;
+            }
+            let mut names = Names::default();
+            let mut ops = Vec::new();
+            let mut still = Vec::new();
+            for (room_id, event_id) in rows {
+                let (Ok(rid), Ok(eid)) = (<&RoomId>::try_from(room_id.as_str()), <&EventId>::try_from(event_id.as_str())) else { continue };
+                let Some(room) = self.client.get_room(rid) else { continue };
+                match tokio::time::timeout(REQUEST_TIMEOUT, room.event(eid, None)).await {
+                    Ok(Ok(ev)) if !ev.kind.is_utd() => {
+                        let parsed = serde_json::from_str::<Value>(ev.raw().json().get()).map(|v| parse_event(&v)).unwrap_or(Parsed::Skip);
+                        match self.op(&room, parsed, &mut names).await {
+                            Some(op) => ops.push(op),
+                            // Nothing to index (an edit of nothing, ...): forget it.
+                            None => still.push((event_id, true)),
+                        }
+                    }
+                    _ => still.push((event_id, false)),
+                }
+            }
+            let indexed = ops.len();
+            if let Err(e) = self.write(ops).await {
+                tracing::warn!(user = %short(&self.user), error = %e, "Chat index: could not write decrypted messages");
+            }
+            let now = now_secs();
+            let _ = db::pool::with_user_db(&self.db, &self.user, move |c| {
+                for (ev, gone) in &still {
+                    if *gone {
+                        chat_index::utd_resolved(c, account, ev)?;
+                    } else if timed {
+                        chat_index::utd_failed(c, account, ev, now)?;
+                    }
+                }
+                Ok(())
+            })
+            .await;
+            if indexed > 0 {
+                tracing::info!(user = %short(&self.user), indexed, "Chat index: messages decrypted later indexed");
+            }
+        }
+    }
+
+    /// Files for Tika, one at a time.
+    async fn files(&self) {
+        let account = self.acct();
+        loop {
+            tokio::select! {
+                _ = self.files_wake.notified() => {}
+                _ = tokio::time::sleep(RETRY_SWEEP) => {}
+            }
+            let Some(tika) = crate::search::tika::global().cloned() else { continue };
+            loop {
+                if tika.paused() {
+                    break;
+                }
+                let due = db::pool::with_user_db(&self.db, &self.user, move |c| chat_index::files_due(c, account, now_secs(), 20)).await;
+                let Ok(due) = due else { break };
+                if due.is_empty() {
+                    break;
+                }
+                let mut stop = false;
+                for (room_id, event_id) in due {
+                    let outcome = self.read_file(&tika, &room_id, &event_id).await;
+                    let ev = event_id.clone();
+                    let now = now_secs();
+                    let _ = db::pool::with_user_db(&self.db, &self.user, move |c| match outcome {
+                        FileOutcome::Done => chat_index::file_done(c, account, &ev),
+                        FileOutcome::Retry => chat_index::file_failed(c, account, &ev, now),
+                        FileOutcome::Later => Ok(()),
+                    })
+                    .await;
+                    if outcome == FileOutcome::Later {
+                        stop = true;
+                        break;
+                    }
+                    tokio::time::sleep(Duration::from_millis(200)).await;
+                }
+                if stop {
+                    break;
+                }
+            }
+        }
+    }
+
+    /// Download (and decrypt) one file and index its text.
+    async fn read_file(&self, tika: &crate::search::tika::Tika, room_id: &str, event_id: &str) -> FileOutcome {
+        use crate::search::tika::{effective_type, TikaError};
+        let (Ok(rid), Ok(eid)) = (<&RoomId>::try_from(room_id), <&EventId>::try_from(event_id)) else { return FileOutcome::Done };
+        let Some(room) = self.client.get_room(rid) else { return FileOutcome::Done };
+        let ev = match tokio::time::timeout(REQUEST_TIMEOUT, room.load_or_fetch_event(eid, None)).await {
+            Ok(Ok(ev)) if !ev.kind.is_utd() => ev,
+            Ok(Ok(_)) => return FileOutcome::Retry,
+            Ok(Err(e)) if matches!(e.client_api_error_kind(), Some(ErrorKind::NotFound)) => return FileOutcome::Done,
+            _ => return FileOutcome::Retry,
+        };
+        let Ok(v) = serde_json::from_str::<Value>(ev.raw().json().get()) else { return FileOutcome::Done };
+        let Parsed::Message(m) = parse_event(&v) else { return FileOutcome::Done };
+        let Some((mime, size)) = m.file else { return FileOutcome::Done };
+        let ct = effective_type(&mime, Some(&m.filename));
+        if !tika.allows(&ct, size) {
+            return FileOutcome::Done;
+        }
+        let Some(source) = super::media::source(&v["content"]) else { return FileOutcome::Done };
+        let req = MediaRequestParameters { source, format: MediaFormat::File };
+        let data = match tokio::time::timeout(DOWNLOAD_TIMEOUT, self.client.media().get_media_content(&req, false)).await {
+            Ok(Ok(d)) => d,
+            Ok(Err(e)) => {
+                tracing::info!(user = %short(&self.user), error = %e, "Chat index: could not download a file");
+                return FileOutcome::Retry;
+            }
+            Err(_) => return FileOutcome::Retry,
+        };
+        if !tika.allows(&ct, data.len() as u64) {
+            return FileOutcome::Done;
+        }
+        match tika.extract(&data, &ct, crate::search::attachments::MAX_TEXT_PER_MESSAGE).await {
+            Ok(text) => {
+                if text.trim().is_empty() {
+                    return FileOutcome::Done;
+                }
+                let (engine, user, account, ev) = (self.engine.clone(), self.user.clone(), self.acct(), m.event_id.clone());
+                match tokio::task::spawn_blocking(move || engine.open_chat_index(&user)?.set_file_text(account, &ev, text)).await {
+                    Ok(Ok(_)) => FileOutcome::Done,
+                    _ => FileOutcome::Retry,
+                }
+            }
+            Err(TikaError::Down(_)) => FileOutcome::Later,
+            Err(TikaError::Unreadable(_)) => FileOutcome::Done,
+            Err(e) => {
+                tracing::info!(user = %short(&self.user), error = %e, "Chat index: file text extraction failed; will retry");
+                FileOutcome::Retry
+            }
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum FileOutcome {
+    Done,
+    Retry,
+    /// Tika is down: not the file's fault, nothing recorded.
+    Later,
+}
+
+enum Wake {
+    Sessions(Vec<String>),
+    Due,
+    StreamEnded,
+}
+
+enum PageError {
+    /// The stored token is not accepted: start the room again.
+    BadToken,
+    Failed(String),
+}
+
+/// Room and sender names looked up once per batch.
+#[derive(Default)]
+struct Names {
+    rooms: HashMap<String, (String, String)>,
+    senders: HashMap<(String, String), String>,
+}
+
+impl Names {
+    async fn room(&mut self, meta: &RoomMeta, room: &Room) -> (String, String) {
+        let id = room.room_id().to_string();
+        if let Some(v) = self.rooms.get(&id) {
+            return v.clone();
+        }
+        let v = (meta.room_name(room).await.unwrap_or_default(), meta.network(room).await.unwrap_or_default());
+        self.rooms.insert(id, v.clone());
+        v
+    }
+
+    async fn sender(&mut self, meta: &RoomMeta, room: &Room, sender: &str) -> String {
+        let key = (room.room_id().to_string(), sender.to_string());
+        if let Some(v) = self.senders.get(&key) {
+            return v.clone();
+        }
+        let v = meta.sender_name(room, sender).await;
+        self.senders.insert(key, v.clone());
+        v
+    }
+}
+
+/// The user disconnected an account: its messages leave the index and its
+/// progress is forgotten; with no account left the index goes as a whole.
+pub async fn forget(user: &str, account: Account, other_connected: bool) {
+    let (Some(engine), Some(db)) = (ENGINE.get().cloned(), DB.get().cloned()) else { return };
+    let (u, a) = (user.to_string(), account.as_str());
+    let removed = tokio::task::spawn_blocking(move || {
+        if other_connected {
+            if !engine.has_chat_index(&u) {
+                return Ok(());
+            }
+            engine.open_chat_index(&u)?.delete_account(a)
+        } else {
+            engine.remove_chat_index(&u)
+        }
+    })
+    .await;
+    if !matches!(removed, Ok(Ok(()))) {
+        tracing::warn!(user = %short(user), "Chat index: could not remove a disconnected account's messages");
+    }
+    if let Err(e) = db::pool::with_user_db(&db, user, move |c| chat_index::clear_account(c, a)).await {
+        tracing::warn!(user = %short(user), error = %e, "Chat index: could not clear its state");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn events_become_index_changes() {
+        let text = json!({"type": "m.room.message", "event_id": "$1", "sender": "@anna:example.com", "origin_server_ts": 5,
+            "content": {"msgtype": "m.text", "body": "hello **there**", "format": "org.matrix.custom.html", "formatted_body": "hello <b>there</b>"}});
+        let Parsed::Message(m) = parse_event(&text) else { panic!() };
+        assert_eq!((m.event_id.as_str(), m.body.as_str(), m.ts, m.is_edit, m.file.is_none()), ("$1", "hello there", 5, false, true));
+
+        let edit = json!({"type": "m.room.message", "event_id": "$2", "sender": "@anna:example.com", "origin_server_ts": 9,
+            "content": {"msgtype": "m.text", "body": "* fixed", "m.new_content": {"msgtype": "m.text", "body": "fixed"},
+                "m.relates_to": {"rel_type": "m.replace", "event_id": "$1"}}});
+        let Parsed::Message(e) = parse_event(&edit) else { panic!() };
+        assert_eq!((e.event_id.as_str(), e.body.as_str(), e.is_edit), ("$1", "fixed", true));
+
+        let reply = json!({"type": "m.room.message", "event_id": "$3", "sender": "@bob:example.com", "origin_server_ts": 1,
+            "content": {"msgtype": "m.text", "body": "> <@anna:example.com> hello\n\nyes indeed",
+                "format": "org.matrix.custom.html",
+                "formatted_body": "<mx-reply><blockquote>hello</blockquote></mx-reply>yes indeed",
+                "m.relates_to": {"m.in_reply_to": {"event_id": "$1"}}}});
+        let Parsed::Message(r) = parse_event(&reply) else { panic!() };
+        assert_eq!(r.body, "yes indeed");
+        let mut plain_reply = reply.clone();
+        plain_reply["content"].as_object_mut().unwrap().remove("formatted_body");
+        let Parsed::Message(r) = parse_event(&plain_reply) else { panic!() };
+        assert_eq!(r.body, "yes indeed");
+
+        let file = json!({"type": "m.room.message", "event_id": "$4", "sender": "@anna:example.com", "origin_server_ts": 2,
+            "content": {"msgtype": "m.file", "body": "offer.pdf", "info": {"mimetype": "application/pdf", "size": 1234},
+                "file": {"url": "mxc://example.com/f"}}});
+        let Parsed::Message(f) = parse_event(&file) else { panic!() };
+        assert_eq!((f.filename.as_str(), f.body.as_str()), ("offer.pdf", ""));
+        assert_eq!(f.file, Some(("application/pdf".into(), 1234)));
+
+        let redaction = json!({"type": "m.room.redaction", "event_id": "$5", "redacts": "$1", "content": {}});
+        assert_eq!(parse_event(&redaction), Parsed::Delete("$1".into()));
+        let redaction_v11 = json!({"type": "m.room.redaction", "event_id": "$6", "content": {"redacts": "$4"}});
+        assert_eq!(parse_event(&redaction_v11), Parsed::Delete("$4".into()));
+        let redacted = json!({"type": "m.room.message", "event_id": "$7", "content": {}, "unsigned": {"redacted_because": {}}});
+        assert_eq!(parse_event(&redacted), Parsed::Delete("$7".into()));
+
+        let utd = json!({"type": "m.room.encrypted", "event_id": "$8", "content": {"algorithm": "m.megolm.v1.aes-sha2", "session_id": "S", "ciphertext": "x"}});
+        assert_eq!(parse_event(&utd), Parsed::Utd { event_id: "$8".into(), session_id: "S".into() });
+
+        let state = json!({"type": "m.room.member", "event_id": "$9", "state_key": "@a:example.com", "content": {}});
+        assert_eq!(parse_event(&state), Parsed::Skip);
+        let verify = json!({"type": "m.room.message", "event_id": "$10", "content": {"msgtype": "m.key.verification.request", "body": "x"}});
+        assert_eq!(parse_event(&verify), Parsed::Delete("$10".into()));
+    }
+}

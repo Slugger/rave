@@ -10,6 +10,8 @@ pub mod chat_actions;
 pub mod chat_compose;
 #[cfg(feature = "matrix")]
 pub mod chat_media;
+#[cfg(feature = "matrix")]
+pub mod chat_search;
 pub mod auth;
 pub mod avatars;
 pub mod mfa;
@@ -1151,6 +1153,8 @@ pub fn create_router(svc: AppServices) -> Router {
             .route("/chat/saved", get(chat_actions::saved).put(chat_actions::save).delete(chat_actions::unsave))
             .route("/chat/rooms/{id}/join", post(chat::join))
             .route("/chat/rooms/{id}/leave", post(chat::leave))
+            .route("/chat/search", get(chat_search::search))
+            .route("/chat/search/status", get(chat_search::status))
             .layer(middleware::from_fn(auth_guard))
             .layer(middleware::from_fn(csrf_protection)),
     );
