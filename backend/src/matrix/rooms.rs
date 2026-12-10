@@ -100,15 +100,17 @@ fn features(event_json: &str) -> Option<Value> {
 }
 
 /// Whether a room is a group chat: the bridge's room type when it gives one,
-/// else not when the room is marked direct, else more than two joined
-/// members besides the bridge bots.
-pub fn is_group(room_type: Option<&str>, direct: bool, joined: u64, bots_joined: u64) -> bool {
+/// else not when the room is marked direct, else when it has a name of its
+/// own (a Matrix room with an `m.room.name`; the member count can be unknown
+/// before members are loaded) or more than two joined members besides the
+/// bridge bots.
+pub fn is_group(room_type: Option<&str>, direct: bool, named: bool, joined: u64, bots_joined: u64) -> bool {
     match room_type {
         Some("dm") => return false,
         Some("group_dm") | Some("group") => return true,
         _ => {}
     }
-    !direct && joined.saturating_sub(bots_joined) > 2
+    !direct && (named || joined.saturating_sub(bots_joined) > 2)
 }
 
 /// `s` cut to at most `max` bytes on a character boundary.
@@ -511,7 +513,7 @@ impl RoomMeta {
             "name": self.room_name(room).await,
             "encrypted": room.latest_encryption_state().await.map(|s| s.is_encrypted()).unwrap_or(false),
             "direct": direct,
-            "is_group": is_group(room_type, direct, room.joined_members_count(), bots_joined),
+            "is_group": is_group(room_type, direct, room.name().is_some_and(|n| !n.is_empty()), room.joined_members_count(), bots_joined),
             // The bridged network (`whatsapp`, `signal`, ...); `matrix` for an
             // external account's own rooms, null for the internal account's.
             "network": bridge.info.as_ref().map(|i| i.network.as_str()).or(self.external.as_ref().map(|_| "matrix")),
@@ -589,17 +591,21 @@ mod tests {
     #[test]
     fn group_or_not() {
         // The bridge's room type wins.
-        assert!(!is_group(Some("dm"), false, 5, 1));
-        assert!(is_group(Some("group_dm"), true, 2, 0));
+        assert!(!is_group(Some("dm"), false, false, 5, 1));
+        assert!(is_group(Some("group_dm"), true, false, 2, 0));
         // A room marked direct is not a group, even with the user's own
         // ghost and the bot joined.
-        assert!(!is_group(None, true, 4, 1));
+        assert!(!is_group(None, true, false, 4, 1));
         // Otherwise: more than two members besides the bots.
-        assert!(!is_group(None, false, 3, 1));
-        assert!(is_group(None, false, 4, 1));
-        assert!(is_group(None, false, 3, 0));
-        assert!(!is_group(Some("default"), false, 2, 0));
-        assert!(!is_group(None, false, 0, 1));
+        assert!(!is_group(None, false, false, 3, 1));
+        assert!(is_group(None, false, false, 4, 1));
+        assert!(is_group(None, false, false, 3, 0));
+        assert!(!is_group(Some("default"), false, false, 2, 0));
+        assert!(!is_group(None, false, false, 0, 1));
+        // A named Matrix room is a group even before its members are counted.
+        assert!(is_group(None, false, true, 0, 0));
+        assert!(!is_group(None, true, true, 2, 0));
+        assert!(!is_group(Some("dm"), false, true, 2, 1));
     }
 
     #[test]
