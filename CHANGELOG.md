@@ -6,6 +6,8 @@ version may change configuration or behaviour. Details of each change are in
 
 ## [Unreleased]
 
+## [0.12.1] – 2026-12-10
+
 ### Added
 
 - **Chat (beta) with the bridges on the Proxmox LXC / Debian install.** `rave-admin chat enable
