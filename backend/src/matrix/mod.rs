@@ -611,9 +611,12 @@ impl MatrixManager {
         }
         let meta = Arc::new(meta);
         let refresh_own = Arc::new(Notify::new());
+        // Rooms the user was removed from without sync telling (the
+        // internal server's sliding sync; other servers say so).
+        if main && self.internal.is_some() {
+            tasks.push(gone::spawn(client.clone(), self.event_bus.clone(), user.to_string()));
+        }
         // Snoozed rooms: back to their level when the time is up.
-        // Rooms the user was removed from without sync telling.
-        tasks.push(gone::spawn(client.clone(), self.event_bus.clone(), user.to_string()));
         tasks.push(mute::spawn_task(meta.clone(), client.clone(), self.event_bus.clone(), self.db.clone(), user.to_string(), account));
 
         // Another of the user's devices asks to verify this one.
@@ -1218,6 +1221,7 @@ async fn notify(
     }
     let matrix_sdk::deserialized_responses::RawAnySyncOrStrippedTimelineEvent::Sync(raw) = &n.event else { return };
     let Ok(ev) = raw.deserialize() else { return };
+    meta.learn_own(ev.sender().as_str()).await;
     if ev.origin_server_ts() < connected_at || meta.is_own(ev.sender().as_str()) {
         return;
     }
@@ -1243,6 +1247,7 @@ async fn notify_mentions_mode(
 ) {
     let Ok(v) = serde_json::from_str::<serde_json::Value>(raw.get()) else { return };
     let sender = v["sender"].as_str().unwrap_or_default();
+    meta.learn_own(sender).await;
     if v["origin_server_ts"].as_u64().is_none_or(|ts| ts < u64::from(connected_at.0)) || meta.is_own(sender) {
         return;
     }

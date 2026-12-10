@@ -699,7 +699,7 @@ pub async fn timeline(
             (Some(n), _) => n.clone(),
             // The user: their name on the room's network (RoomMeta::sender_name).
             (None, _) if ev.is_own() => c.meta.sender_name(&room, sender).await,
-            (None, TimelineDetails::Ready(p)) if p.display_name.is_some() => c.meta.contact_name(p.display_name.clone().unwrap_or_default()).await,
+            (None, TimelineDetails::Ready(p)) if p.display_name.is_some() => c.meta.contact_name(p.display_name.clone().unwrap_or_default(), Some(sender)).await,
             (None, _) => c.meta.sender_name(&room, sender).await,
         };
         names.insert(sender.to_string(), sender_name.clone());

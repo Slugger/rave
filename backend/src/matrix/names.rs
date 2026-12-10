@@ -51,6 +51,14 @@ fn same(a: &Number, b: &Number) -> bool {
     short.len() >= MIN_SUFFIX && long.ends_with(short)
 }
 
+/// The phone number a bridge ghost is named after (`@whatsapp_46701234567:…`,
+/// international without `+`), if its ID's local part is one.
+fn ghost_number(id: &str) -> Option<Number> {
+    let local = id.strip_prefix('@')?.split(':').next()?;
+    let digits = local.rsplit('_').next()?;
+    (digits.len() >= MIN_SUFFIX && digits.chars().all(|c| c.is_ascii_digit())).then(|| Number { digits: digits.to_string(), intl: true })
+}
+
 /// The contact name for `name` when it is a phone number one of `contacts`
 /// has; the first such contact (they come sorted by name).
 fn lookup(contacts: &[(Number, String)], name: &str) -> Option<String> {
@@ -96,8 +104,17 @@ impl ContactNames {
     }
 
     /// `name`, or the user's contact name for it when it is a phone number.
-    pub async fn resolve(&self, name: String) -> String {
-        if number(&name).is_none() {
+    /// `who` is the Matrix ID the name belongs to, when known: a bridge ghost
+    /// named after a phone number (`@whatsapp_46701234567:…`) gets a contact
+    /// name only when its display name is that same number, as the display
+    /// name is the sender's own choice (a stranger naming themselves after
+    /// a contact's number must not show as that contact). Ghosts not named
+    /// after a number (WhatsApp LIDs, Signal UUIDs) are taken by their name.
+    pub async fn resolve(&self, name: String, who: Option<&str>) -> String {
+        let Some(n) = number(&name) else { return name };
+        if let Some(id) = who.and_then(ghost_number)
+            && !same(&id, &n)
+        {
             return name;
         }
         lookup(&self.contacts().await, &name).unwrap_or(name)
@@ -132,5 +149,17 @@ mod tests {
         assert_eq!(lookup(&contacts, "+44 555 010 0002"), None);
         assert_eq!(lookup(&contacts, "+46 70 000 00 09"), None);
         assert_eq!(lookup(&contacts, "Anna"), None);
+    }
+
+    #[test]
+    fn a_ghost_named_after_a_number_must_carry_that_number() {
+        let id = ghost_number("@whatsapp_46700000001:chat.example.com").unwrap();
+        assert!(same(&id, &number("+46 70 000 00 01").unwrap()));
+        // A stranger whose own name is someone else's number.
+        assert!(!same(&ghost_number("@whatsapp_46700000009:chat.example.com").unwrap(), &number("+46 70 000 00 01").unwrap()));
+        // Not named after a number: no check possible.
+        assert!(ghost_number("@whatsapp_lid-123456789012:chat.example.com").is_none());
+        assert!(ghost_number("@signal_0f0e7a3c-1b2d-4e5f-8a9b-0c1d2e3f4a5b:chat.example.com").is_none());
+        assert!(ghost_number("@anna:example.com").is_none());
     }
 }

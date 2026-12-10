@@ -27,6 +27,8 @@ BRIDGE_UPPER=$(echo "$BRIDGE" | tr '[:lower:]-' '[:upper:]_')
 BACKFILL=$(eval echo "\${CHAT_BACKFILL_$BRIDGE_UPPER:-}")
 BACKFILL=${BACKFILL:-${CHAT_BACKFILL_MESSAGES:-1000}}
 case "$BACKFILL" in *[!0-9]*|'') echo "mautrix-$BRIDGE: CHAT_BACKFILL is not a number: $BACKFILL" >&2; exit 1 ;; esac
+# Leading zeros would make it octal in $(( )).
+BACKFILL=$(echo "$BACKFILL" | sed 's/^0*//'); BACKFILL=${BACKFILL:-0}
 # Threads: a tenth of it, at least 50.
 THREAD_BACKFILL=$((BACKFILL / 10 > 50 ? BACKFILL / 10 : 50))
 # Bridge admins (CHAT_BRIDGE_ADMINS, comma-separated Matrix IDs, e.g.
@@ -75,9 +77,15 @@ yq -I4 e -i '
   .backfill.threads.max_initial_messages = (strenv(THREAD_BACKFILL) | tonumber) |
   .backfill.queue.enabled = false
 ' /data/config.yaml
+set -f
 for ADMIN in $(echo "$CHAT_BRIDGE_ADMINS" | tr ',' ' '); do
+  case "$ADMIN" in
+    @?*:?*) ;;
+    *) echo "mautrix-$BRIDGE: CHAT_BRIDGE_ADMINS: not a Matrix ID, skipped: $ADMIN" >&2; continue ;;
+  esac
   ADMIN="$ADMIN" yq -I4 e -i '.bridge.permissions[strenv(ADMIN)] = "admin"' /data/config.yaml
 done
+set +f
 
 # Per network: the name the other side shows for this device, how many
 # conversations become rooms at once after a login (about 100, like

@@ -37,6 +37,11 @@ pub const MAX_SNOOZE: Duration = Duration::from_secs(8 * 24 * 3600);
 /// A snooze whose end could not be applied (homeserver away) is tried again
 /// this much later.
 const RESTORE_RETRY: Duration = Duration::from_secs(60);
+/// How long a snooze of a room the client does not know is kept (the room
+/// may come with the first sync); then it is forgotten.
+const GIVE_UP_UNKNOWN: Duration = Duration::from_secs(24 * 3600);
+/// How long the snooze task waits for the first sync's rooms at start.
+const FIRST_SYNC_WAIT: Duration = Duration::from_secs(120);
 
 /// How a room notifies.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -92,7 +97,10 @@ pub fn login_key(network: &str, login_id: &str) -> String {
 
 #[derive(Clone, Debug)]
 struct Snoozed {
+    /// When to end it next (moved on by a retry).
     until_ms: i64,
+    /// When it was set to end.
+    ends_ms: i64,
     previous: String,
 }
 
@@ -165,7 +173,7 @@ impl Mute {
         let mut map = self.snoozes.lock().unwrap();
         for s in list {
             if let Ok(id) = OwnedRoomId::try_from(s.room_id.as_str()) {
-                map.insert(id, Snoozed { until_ms: s.until_ms, previous: s.previous });
+                map.insert(id, Snoozed { until_ms: s.until_ms, ends_ms: s.until_ms, previous: s.previous });
             }
         }
     }
@@ -177,6 +185,11 @@ impl Mute {
 
     fn next_due(&self) -> Option<i64> {
         self.snoozes.lock().unwrap().values().map(|s| s.until_ms).min()
+    }
+
+    /// Whether a snooze should have ended more than `by` ago.
+    fn overdue_by(&self, room: &RoomId, now: i64, by: Duration) -> bool {
+        self.snoozes.lock().unwrap().get(room).is_none_or(|s| now - s.ends_ms > by.as_millis() as i64)
     }
 
     fn postpone(&self, room: &RoomId, until_ms: i64) {
@@ -206,7 +219,7 @@ pub async fn snooze(meta: &RoomMeta, pool: &db::pool::DbPoolManager, user: &str,
         }
         return Err(e);
     }
-    meta.mute.snoozes.lock().unwrap().insert(id, Snoozed { until_ms, previous });
+    meta.mute.snoozes.lock().unwrap().insert(id, Snoozed { until_ms, ends_ms: until_ms, previous });
     meta.mute.wake.notify_one();
     Ok(())
 }
@@ -258,6 +271,14 @@ pub fn spawn_task(
             Ok(list) => meta.mute.load(list),
             Err(e) => tracing::warn!(user = %short(user), error = %e, "Matrix: could not load chat snoozes"),
         }
+        // Snoozes that ran out while the client was away wait for the first
+        // sync: before it the push rules read as empty and no room is known,
+        // so ending them would drop the record and leave the room muted.
+        let synced_by = tokio::time::Instant::now() + FIRST_SYNC_WAIT;
+        while client.joined_rooms().is_empty() && tokio::time::Instant::now() < synced_by {
+            tokio::time::sleep(Duration::from_secs(2)).await;
+        }
+        tokio::time::sleep(Duration::from_secs(5)).await;
         let mut changes = meta.mute.settings().await.subscribe_to_changes();
         let mut levels: HashMap<OwnedRoomId, (Level, bool)> = HashMap::new();
         for room in client.joined_rooms() {
@@ -294,8 +315,15 @@ pub fn spawn_task(
 /// meanwhile, in another client), and the chat list hears of it.
 async fn end_due(cx: &Ctx, room: &RoomId, previous: &str) {
     let (meta, user) = (&cx.meta, cx.user.as_str());
+    let known = cx.client.get_room(room);
+    if known.is_none() && !meta.mute.overdue_by(room, now_ms() as i64, GIVE_UP_UNKNOWN) {
+        // Not synced yet (or the store is new): try again later instead of
+        // forgetting the snooze with the room still muted.
+        meta.mute.postpone(room, now_ms() as i64 + RESTORE_RETRY.as_millis() as i64);
+        return;
+    }
     let still_muted = matches!(meta.mute.settings().await.get_user_defined_room_notification_mode(room).await, Some(RoomNotificationMode::Mute));
-    let joined = cx.client.get_room(room).filter(|r| r.state() == RoomState::Joined);
+    let joined = known.filter(|r| r.state() == RoomState::Joined);
     if still_muted
         && joined.is_some()
         && let Err(e) = meta.mute.apply(room, previous).await

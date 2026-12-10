@@ -185,7 +185,7 @@ pub async fn relations_json(c: &UserClient, room: &Room, ev: &EventTimelineItem)
                 let shown = embedded_shown(&e.content);
                 let sender = e.sender.as_str();
                 let name = match &e.sender_profile {
-                    TimelineDetails::Ready(p) if p.display_name.is_some() => c.meta.contact_name(p.display_name.clone().unwrap_or_default()).await,
+                    TimelineDetails::Ready(p) if p.display_name.is_some() => c.meta.contact_name(p.display_name.clone().unwrap_or_default(), Some(sender)).await,
                     _ => c.meta.sender_name(room, sender).await,
                 };
                 json!({
@@ -330,9 +330,9 @@ pub async fn members(
         let uid = m.user_id().as_str();
         let profile = profiles.get(m.user_id()).cloned().flatten();
         let name = match m.display_name().filter(|n| !n.trim().is_empty()) {
-            Some(n) => c.meta.contact_name(n.to_string()).await,
+            Some(n) => c.meta.contact_name(n.to_string(), Some(uid)).await,
             None => match profile.as_ref().and_then(|p| p.0.clone()) {
-                Some(n) => c.meta.contact_name(n).await,
+                Some(n) => c.meta.contact_name(n, Some(uid)).await,
                 None => m.user_id().localpart().to_string(),
             },
         };

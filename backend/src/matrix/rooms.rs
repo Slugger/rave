@@ -409,13 +409,13 @@ impl RoomMeta {
     /// is a phone number (see [`super::names`]). WhatsApp's " (WA)" suffix
     /// goes: ghosts named before the stack dropped it keep it until the
     /// bridge syncs them again.
-    pub async fn contact_name(&self, name: String) -> String {
+    pub async fn contact_name(&self, name: String, who: Option<&str>) -> String {
         let name = match name.strip_suffix(" (WA)") {
             Some(n) if !n.trim().is_empty() => n.to_string(),
             _ => name,
         };
         match &self.names {
-            Some(n) => n.resolve(name).await,
+            Some(n) => n.resolve(name, who).await,
             None => name,
         }
     }
@@ -429,7 +429,7 @@ impl RoomMeta {
             return Some(n);
         }
         let name = room.cached_display_name()?.to_string();
-        Some(self.contact_name(name).await)
+        Some(self.contact_name(name, None).await)
     }
 
     /// A person's name in a room for a room title: `hint` (their membership's
@@ -446,7 +446,7 @@ impl RoomMeta {
         if name.is_none() {
             name = self.profile_name(id).await;
         }
-        self.contact_name(name.unwrap_or_else(|| id.localpart().to_string())).await
+        self.contact_name(name.unwrap_or_else(|| id.localpart().to_string()), Some(id.as_str())).await
     }
 
     /// An unnamed room's title from its other members (not the user, not
@@ -636,7 +636,7 @@ impl RoomMeta {
             Some(n) => n,
             None => self.profile_name(id).await.unwrap_or_else(|| sender.to_string()),
         };
-        self.contact_name(name).await
+        self.contact_name(name, Some(sender)).await
     }
 
     /// The sender's global display name: a bridge ghost can join a room
