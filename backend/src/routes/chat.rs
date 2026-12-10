@@ -651,7 +651,7 @@ pub async fn timeline(
             (None, _) => c.meta.sender_name(&room, sender).await,
         };
         names.insert(sender.to_string(), sender_name.clone());
-        let (in_reply_to, thread_root, thread_replies) = super::chat_compose::relations_json(&c, &room, ev.content()).await;
+        let (in_reply_to, thread_root, thread_replies) = super::chat_compose::relations_json(&c, &room, ev).await;
         messages.push(json!({
             "event_id": ev.event_id().map(|e| e.to_string()),
             "sender": sender,

@@ -21,7 +21,7 @@ use matrix_sdk::ruma::events::room::message::{AddMentions, ReplyWithinThread, Ro
 use matrix_sdk::ruma::events::Mentions;
 use matrix_sdk::ruma::{OwnedEventId, OwnedUserId};
 use matrix_sdk::{Room, RoomMemberships};
-use matrix_sdk_ui::timeline::{MsgLikeKind, TimelineDetails, TimelineItemContent};
+use matrix_sdk_ui::timeline::{EventTimelineItem, MsgLikeKind, TimelineDetails, TimelineItemContent};
 use serde::Deserialize;
 use serde_json::{json, Value};
 
@@ -157,13 +157,23 @@ pub fn embedded_shown(content: &TimelineItemContent) -> Shown {
     shown
 }
 
+/// Whether a thread message's `m.in_reply_to` is only the fallback for
+/// clients without threads (not an answer the sender chose).
+fn falling_back(ev: &EventTimelineItem) -> bool {
+    ev.original_json()
+        .and_then(|r| r.get_field::<Value>("content").ok().flatten())
+        .is_some_and(|c| c["m.relates_to"]["is_falling_back"] == true)
+}
+
 /// A message's `in_reply_to`, `thread_root` and `thread_replies` for the
 /// timeline: the answered message as `{event_id, sender, sender_name, kind,
-/// body, msgtype, filename}` (sender and text null while not loaded).
-pub async fn relations_json(c: &UserClient, room: &Room, content: &TimelineItemContent) -> (Value, Value, Value) {
-    let TimelineItemContent::MsgLike(m) = content else { return (Value::Null, Value::Null, Value::Null) };
+/// body, msgtype, filename}` (sender and text null while not loaded); none
+/// for a thread's fallback.
+pub async fn relations_json(c: &UserClient, room: &Room, ev: &EventTimelineItem) -> (Value, Value, Value) {
+    let TimelineItemContent::MsgLike(m) = ev.content() else { return (Value::Null, Value::Null, Value::Null) };
     let reply = match &m.in_reply_to {
         None => Value::Null,
+        Some(_) if m.thread_root.is_some() && falling_back(ev) => Value::Null,
         Some(r) => match &r.event {
             TimelineDetails::Ready(e) => {
                 let shown = embedded_shown(&e.content);
