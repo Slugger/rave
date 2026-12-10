@@ -84,4 +84,8 @@
     <string name="badge_tip_message">Um die Anzahl ungelesener Nachrichten am Rave Mail-Symbol zu sehen, aktiviere „App-Symbol-Badges“ in den Benachrichtigungseinstellungen der App. Android erlaubt Apps nicht, das selbst einzuschalten.</string>
     <string name="badge_tip_open">Einstellungen öffnen</string>
     <string name="badge_tip_later">Nicht jetzt</string>
+    <string name="bridge_login_title">Bei %1$s anmelden</string>
+    <string name="bridge_login_hint">Melde dich wie gewohnt an, den Rest erledigt Rave.</string>
+    <string name="bridge_login_progress">%1$d von %2$d gefunden</string>
+    <string name="bridge_login_done">Fertig</string>
 </resources>

@@ -85,4 +85,8 @@
     <string name="badge_tip_message">Pour voir le nombre de messages non lus sur l\'icône de Rave Mail, cochez « Pastilles d\'icônes d\'application » dans les paramètres de notification de l\'application. Android ne permet pas aux applications de l\'activer elles-mêmes.</string>
     <string name="badge_tip_open">Ouvrir les paramètres</string>
     <string name="badge_tip_later">Pas maintenant</string>
+    <string name="bridge_login_title">Se connecter à %1$s</string>
+    <string name="bridge_login_hint">Connectez-vous comme d\'habitude, Rave s\'occupe du reste.</string>
+    <string name="bridge_login_progress">%1$d sur %2$d trouvés</string>
+    <string name="bridge_login_done">Terminé</string>
 </resources>

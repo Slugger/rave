@@ -84,4 +84,8 @@
     <string name="badge_tip_message">För att se antalet olästa på Rave Mail-ikonen, kryssa i \"Appikonmärken\" i appens aviseringsinställningar. Android låter inte appar slå på det själva.</string>
     <string name="badge_tip_open">Öppna inställningar</string>
     <string name="badge_tip_later">Inte nu</string>
+    <string name="bridge_login_title">Logga in på %1$s</string>
+    <string name="bridge_login_hint">Logga in som vanligt, sedan tar Rave över.</string>
+    <string name="bridge_login_progress">Hittat %1$d av %2$d</string>
+    <string name="bridge_login_done">Klar</string>
 </resources>

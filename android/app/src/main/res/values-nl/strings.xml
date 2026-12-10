@@ -84,4 +84,8 @@
     <string name="badge_tip_message">Vink \"Badges voor app-iconen\" aan in de meldingsinstellingen van de app om het aantal ongelezen berichten op het pictogram van Rave Mail te zien. Android laat apps dit niet zelf inschakelen.</string>
     <string name="badge_tip_open">Instellingen openen</string>
     <string name="badge_tip_later">Niet nu</string>
+    <string name="bridge_login_title">Inloggen bij %1$s</string>
+    <string name="bridge_login_hint">Log in zoals altijd, Rave doet de rest.</string>
+    <string name="bridge_login_progress">%1$d van %2$d gevonden</string>
+    <string name="bridge_login_done">Klaar</string>
 </resources>

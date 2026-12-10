@@ -85,4 +85,8 @@
     <string name="badge_tip_message">Para ver el número de mensajes no leídos en el icono de Rave Mail, marca \"Burbujas de notificación en iconos\" en los ajustes de notificaciones de la aplicación. Android no permite que las aplicaciones lo activen por sí mismas.</string>
     <string name="badge_tip_open">Abrir ajustes</string>
     <string name="badge_tip_later">Ahora no</string>
+    <string name="bridge_login_title">Iniciar sesión en %1$s</string>
+    <string name="bridge_login_hint">Inicia sesión como siempre; Rave se encarga del resto.</string>
+    <string name="bridge_login_progress">Encontrados %1$d de %2$d</string>
+    <string name="bridge_login_done">Listo</string>
 </resources>

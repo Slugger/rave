@@ -230,6 +230,21 @@ export function fieldsFromPaste(fields: BridgeCookieField[], input: string): Rec
   return out;
 }
 
+/**
+ * What a cookies step submits: each field's value (typed, pasted or from the
+ * app) normalised by fieldValueFor, or null while a required one is missing
+ * or does not fit. The manual and the in-app path both send this.
+ */
+export function stepValues(fields: BridgeCookieField[], raw: (id: string) => string): Record<string, string> | null {
+  const out: Record<string, string> = {};
+  for (const f of fields) {
+    const v = fieldValueFor(f, raw(f.id));
+    if (v) out[f.id] = v;
+    if (f.required && (!v || !fieldValueOk(f, v))) return null;
+  }
+  return out;
+}
+
 /** The name to show for a field: its cookie, header or body field name, else its id. */
 export function fieldLabel(field: BridgeCookieField): string {
   const src = (field.sources ?? []).find((s) => s.type === "cookie" || s.type === "request_header" || s.type === "request_body");

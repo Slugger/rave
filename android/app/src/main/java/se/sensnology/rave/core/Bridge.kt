@@ -26,6 +26,9 @@ sealed class PageMessage {
      */
     data class Print(val title: String, val html: String) : PageMessage()
 
+    /** Sign in to a chat network in the app for a bridge's cookies step (see [BridgeLogin]). */
+    data class BridgeLoginStart(val request: BridgeLogin.Request) : PageMessage()
+
     /**
      * App-internal, not part of the page contract: a chunk of a `blob:` download, sent by the
      * reader script the app itself injects (see BlobDownloads).
@@ -70,6 +73,7 @@ object BridgeProtocol {
                 title = o.optStringOrNull("title")?.take(1000) ?: "",
                 html = o.optStringOrNull("html")?.takeIf { it.isNotBlank() } ?: return null,
             )
+            "bridge-login" -> PageMessage.BridgeLoginStart(BridgeLogin.parse(o) ?: return null)
             "download-chunk" -> PageMessage.DownloadChunk(
                 id = o.optStringOrNull("id") ?: return null,
                 seq = o.optInt("seq", -1).takeIf { it >= 0 } ?: return null,
@@ -122,6 +126,22 @@ object BridgeProtocol {
     fun back(): String = JSONObject().put("type", "back").toString()
 
     fun resume(): String = JSONObject().put("type", "resume").toString()
+
+    /** What this app can do, sent after each `ready` (older apps send nothing). */
+    fun capabilities(bridgeLogin: Boolean): String =
+        JSONObject().put("type", "capabilities").put("bridge_login", bridgeLogin).toString()
+
+    /** Statuses of `bridge-login-result`. */
+    enum class LoginStatus(val wire: String) { OK("ok"), CANCELLED("cancelled"), BUSY("busy"), UNSUPPORTED("unsupported"), ERROR("error") }
+
+    /** The answer to `bridge-login`: the fields found (by field id) when [status] is OK. */
+    fun bridgeLoginResult(id: String, status: LoginStatus, fields: Map<String, String> = emptyMap()): String =
+        JSONObject()
+            .put("type", "bridge-login-result")
+            .put("id", id)
+            .put("status", status.wire)
+            .apply { if (status == LoginStatus.OK) put("fields", JSONObject(fields as Map<*, *>)) }
+            .toString()
 
     /** A view hash from a notification or intent: `#/...`, no whitespace or control characters. */
     fun isSafeHash(hash: String?): Boolean =

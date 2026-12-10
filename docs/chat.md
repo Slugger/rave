@@ -219,6 +219,13 @@ Firefox includes them. Close the private window afterwards without signing out, 
 the bridge's session too. For Slack the request to `…slack.com/api/` carries both the token
 (`xoxc-…`) and the `d` cookie (`xoxd-…`); Rave also explains how to copy them by hand.
 
+**In the Android app** this is easier: *Sign in in the app* opens the network's sign-in page
+inside the app (a captcha, such as Slack's in its email sign-in, can be solved there). Sign in as
+usual; when the app has found what the bridge needs it closes the page and sends the values, or
+tap *Done* and type in what is missing. The app then deletes that network's cookies and storage
+on the phone (without signing out, so the bridge's session stays). Google may refuse a sign-in
+inside an app; use Messages' QR pairing then.
+
 After a sign-in your chats appear within a minute or two, newest first, each with its recent
 history (see [History](#history)).
 

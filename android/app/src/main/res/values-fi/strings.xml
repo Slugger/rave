@@ -84,4 +84,8 @@
     <string name="badge_tip_message">Jos haluat nähdä lukemattomien määrän Rave Mailin kuvakkeessa, valitse \"Sovelluskuvakkeen merkit\" sovelluksen ilmoitusasetuksista. Android ei anna sovellusten ottaa sitä käyttöön itse.</string>
     <string name="badge_tip_open">Avaa asetukset</string>
     <string name="badge_tip_later">Ei nyt</string>
+    <string name="bridge_login_title">Kirjaudu: %1$s</string>
+    <string name="bridge_login_hint">Kirjaudu tavalliseen tapaan, Rave hoitaa loput.</string>
+    <string name="bridge_login_progress">Löytyi %1$d/%2$d</string>
+    <string name="bridge_login_done">Valmis</string>
 </resources>

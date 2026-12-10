@@ -382,6 +382,8 @@ export interface BridgeCookiesParams {
   url?: string;
   user_agent?: string;
   fields?: BridgeCookieField[];
+  /** Script for an embedded browser (the Android app): evaluates to a promise of field id → value. */
+  extract_js?: string;
 }
 
 /** A step of a mautrix bridgev2 login (provisioning API), as the bridge sent it. */

@@ -3,6 +3,8 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { BridgeLoginDialog } from "../BridgeLoginDialog";
 import { callsTo, json, stubChatServer } from "@/test/chatServer";
+import { installFakeBridge, type FakeBridge } from "@/test/fakeNativeBridge";
+import { onAppMessage, resetAppCapabilities } from "@/lib/nativeBridge";
 import type { BridgeLoginStatus, BridgeStep, ChatBridge } from "@/types/chat";
 
 const bridge = (id: string, flows: { id: string; name: string }[]): ChatBridge => ({
@@ -54,6 +56,134 @@ const MESSENGER_COOKIES: BridgeStep = {
 };
 
 afterEach(() => vi.unstubAllGlobals());
+
+/** Slack's token step as mautrix-slack sends it (the test's own made-up host). */
+const SLACK_TOKEN_STEP: BridgeStep = {
+  type: "cookies",
+  step_id: "fi.mau.slack.login.auth_token",
+  cookies: {
+    url: "https://app.slack.example.com/",
+    extract_js: "new Promise((r) => r({}))",
+    fields: [
+      { id: "auth_token", required: true, pattern: "^xoxc-.+$", sources: [{ type: "special", name: "fi.mau.slack.auth_token" }, { type: "request_body", name: "token", request_url_regex: "^https://.+?\\.slack\\.com/api/.+$" }] },
+      { id: "cookie_token", required: true, pattern: "^xoxd-[a-zA-Z0-9/+=]+$", sources: [{ type: "cookie", name: "d", cookie_domain: "slack.com" }] },
+    ],
+  },
+};
+
+/** The Android app around the page: says it can sign in, and is listened to. */
+function inApp(bridgeLogin = true): { app: FakeBridge; off: () => void } {
+  const app = installFakeBridge();
+  const off = onAppMessage(() => {});
+  app.send({ type: "capabilities", bridge_login: bridgeLogin });
+  return { app, off };
+}
+
+describe("BridgeLoginDialog in the Android app", () => {
+  let env: { app: FakeBridge; off: () => void } | null = null;
+  afterEach(() => {
+    env?.off();
+    env?.app.remove();
+    env = null;
+    resetAppCapabilities();
+  });
+
+  it("signs in to Slack in the app and submits what the manual path would", async () => {
+    env = inApp();
+    const fetchMock = setup(bridge("slack", [{ id: "token", name: "Auth token & cookie" }]), SLACK_TOKEN_STEP);
+    fireEvent.click(screen.getByRole("button", { name: /Auth token & cookie/ }));
+    await screen.findByTestId("bridge-cookies-step");
+    // The manual path stays below.
+    expect(screen.getByTestId("bridge-slack-steps")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Sign in in the app" }));
+
+    const sent = env.app.sent.find((m) => m.type === "bridge-login");
+    expect(sent).toMatchObject({
+      network: "slack",
+      name: "Slack",
+      url: "https://app.slack.example.com/",
+      user_agent: null,
+      extract_js: "new Promise((r) => r({}))",
+      fields: SLACK_TOKEN_STEP.type === "cookies" ? SLACK_TOKEN_STEP.cookies?.fields : [],
+    });
+    expect(screen.getByTestId("bridge-app-status").textContent).toMatch(/Finish signing in/);
+    // Another request's answer is not ours.
+    env.app.send({ type: "bridge-login-result", id: "other", status: "ok", fields: { auth_token: "xoxc-0" } });
+    // The app hands back the values as stored: the d cookie still URL-encoded.
+    env.app.send({ type: "bridge-login-result", id: sent?.id, status: "ok", fields: { auth_token: "xoxc-123-456", cookie_token: "xoxd-AbC%2Bd%3D" } });
+
+    await waitFor(() => expect(callsTo(fetchMock, "POST", "/chat/bridges/slack/login/login-1/input")).toHaveLength(1));
+    // The same as the pasted cURL in the manual test above.
+    expect(JSON.parse(String(callsTo(fetchMock, "POST", "/chat/bridges/slack/login/login-1/input")[0][1]?.body))).toEqual({
+      auth_token: "xoxc-123-456",
+      cookie_token: "xoxd-AbC+d=",
+    });
+  });
+
+  it("fills in what the app found and asks for the rest", async () => {
+    env = inApp();
+    const fetchMock = setup(bridge("facebook", [{ id: "messenger", name: "messenger.com" }]), MESSENGER_COOKIES);
+    fireEvent.click(screen.getByRole("button", { name: /messenger\.com/ }));
+    await screen.findByTestId("bridge-cookies-step");
+    fireEvent.click(screen.getByRole("button", { name: "Sign in in the app" }));
+    const sent = env.app.sent.find((m) => m.type === "bridge-login");
+    env.app.send({ type: "bridge-login-result", id: sent?.id, status: "ok", fields: { xs: "1%3Aab", c_user: "100" } });
+    expect((await screen.findByTestId("bridge-app-status")).textContent).toMatch(/did not find everything/);
+    expect(callsTo(fetchMock, "POST", "/chat/bridges/facebook/login/login-1/input")).toHaveLength(0);
+    fireEvent.change(screen.getByLabelText("datr"), { target: { value: "d-1" } });
+    fireEvent.click(screen.getByRole("button", { name: "Continue" }));
+    await screen.findByTestId("bridge-login-complete");
+    expect(JSON.parse(String(callsTo(fetchMock, "POST", "/chat/bridges/facebook/login/login-1/input")[0][1]?.body))).toEqual({
+      xs: "1%3Aab",
+      c_user: "100",
+      datr: "d-1",
+    });
+  });
+
+  it("says so when the sign-in in the app is cancelled", async () => {
+    env = inApp();
+    setup(bridge("slack", [{ id: "token", name: "Auth token & cookie" }]), SLACK_TOKEN_STEP);
+    fireEvent.click(screen.getByRole("button", { name: /Auth token & cookie/ }));
+    await screen.findByTestId("bridge-cookies-step");
+    fireEvent.click(screen.getByRole("button", { name: "Sign in in the app" }));
+    const sent = env.app.sent.find((m) => m.type === "bridge-login");
+    env.app.send({ type: "bridge-login-result", id: sent?.id, status: "cancelled" });
+    expect((await screen.findByTestId("bridge-app-status")).textContent).toMatch(/cancelled/);
+  });
+
+  it("solves Slack's captcha in the app", async () => {
+    env = inApp();
+    const fetchMock = setup(bridge("slack", [{ id: "email", name: "Email" }]), {
+      type: "cookies",
+      step_id: "fi.mau.slack.login.captcha",
+      cookies: { url: "https://slack.example.com/", fields: [{ id: "captcha_token", required: true, sources: [] }] },
+    });
+    fireEvent.click(screen.getByRole("button", { name: /^Email/ }));
+    fireEvent.click(await screen.findByRole("button", { name: "Sign in in the app" }));
+    expect(screen.queryByTestId("bridge-captcha")).toBeNull();
+    const sent = env.app.sent.find((m) => m.type === "bridge-login");
+    env.app.send({ type: "bridge-login-result", id: sent?.id, status: "ok", fields: { captcha_token: "c-1" } });
+    await waitFor(() => expect(callsTo(fetchMock, "POST", "/chat/bridges/slack/login/login-1/input")).toHaveLength(1));
+    expect(JSON.parse(String(callsTo(fetchMock, "POST", "/chat/bridges/slack/login/login-1/input")[0][1]?.body))).toEqual({ captcha_token: "c-1" });
+  });
+
+  it("asks an older app to be updated, and outside the app only notes it", async () => {
+    env = inApp(false);
+    setup(bridge("slack", [{ id: "token", name: "Auth token & cookie" }]), SLACK_TOKEN_STEP);
+    fireEvent.click(screen.getByRole("button", { name: /Auth token & cookie/ }));
+    expect((await screen.findByTestId("bridge-app-note")).textContent).toMatch(/Update the Rave app/);
+    expect(screen.queryByRole("button", { name: "Sign in in the app" })).toBeNull();
+  });
+});
+
+describe("BridgeLoginDialog outside the app", () => {
+  it("has a small tip about the Android app on a desktop", async () => {
+    setup(bridge("slack", [{ id: "token", name: "Auth token & cookie" }]), SLACK_TOKEN_STEP);
+    fireEvent.click(screen.getByRole("button", { name: /Auth token & cookie/ }));
+    expect((await screen.findByTestId("bridge-app-note")).textContent).toMatch(/Rave app for Android/);
+    expect(screen.queryByRole("button", { name: "Sign in in the app" })).toBeNull();
+  });
+});
 
 describe("BridgeLoginDialog", () => {
   it("signs in with cookies from a pasted cURL, typing what is missing", async () => {

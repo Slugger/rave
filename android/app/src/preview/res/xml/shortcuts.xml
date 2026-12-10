@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The test build's copy of main/res/xml/shortcuts.xml (its own package). -->
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:enabled="true"
+        android:icon="@drawable/ic_shortcut_server"
+        android:shortcutId="change_server"
+        android:shortcutShortLabel="@string/menu_change_server">
+        <intent
+            android:action="se.sensnology.rave.action.CHANGE_SERVER"
+            android:targetClass="se.sensnology.rave.MainActivity"
+            android:targetPackage="se.sensnology.rave.test" />
+    </shortcut>
+</shortcuts>
