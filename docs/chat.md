@@ -205,7 +205,7 @@ network:
 | Signal | Scan a QR code with Signal on your phone (Linked devices). |
 | Telegram | Your phone number, then the code Telegram sends. Telegram's QR sign-in is not offered: it fails for accounts kept in another Telegram data centre than the bridge's first. |
 | Google Messages | A QR code from Messages on your phone (Device pairing), or, when Messages is paired with a Google account, that Google account's sign-in (below), then confirm on the phone. |
-| Slack | *Auth token & cookie*: sign in to your workspace in a browser on a computer and paste a request copied from its developer tools (below). Slack's email sign-in usually stops at a captcha Rave cannot show, and the *Slack app* method signs in as a bot, not as you. |
+| Slack | In the Android app: *Sign in in the app* with your email address and the code Slack sends (below). Elsewhere *Auth token & cookie*: sign in to your workspace in a browser on a computer and paste a request copied from its developer tools (below). Slack's email sign-in usually stops at a captcha Rave cannot show, and the *Slack app* method signs in as a bot, not as you. |
 | Messenger, Instagram, LinkedIn, X | Sign in on the network's website and paste a request copied from the developer tools (below). Other methods the bridge offers are listed too. |
 | Bluesky | Your user name and password; the server field defaults to bsky.social. |
 
@@ -223,8 +223,10 @@ the bridge's session too. For Slack the request to `…slack.com/api/` carries b
 inside the app (a captcha, such as Slack's in its email sign-in, can be solved there). Sign in as
 usual; when the app has found what the bridge needs it closes the page and sends the values, or
 tap *Done* and type in what is missing. The app then deletes that network's cookies and storage
-on the phone (without signing out, so the bridge's session stays). Google may refuse a sign-in
-inside an app; use Messages' QR pairing then.
+on the phone (without signing out, so the bridge's session stays). Google refuses its sign-in
+inside an app, so *Sign in with Google* on a network's page does not work there: use the
+network's own email sign-in instead (for Slack: your email address and the code Slack sends), and
+for Google Messages the QR pairing.
 
 After a sign-in your chats appear within a minute or two, newest first, each with its recent
 history (see [History](#history)).
