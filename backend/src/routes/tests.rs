@@ -1673,7 +1673,8 @@
         let user_hash = crate::auth::user_data::hash_email("alice@example.com");
         provision_user_db(dd, &user_hash);
         // (folder, attributes, subscribed, [(uid, date, flags)])
-        let folders: [(&str, &str, bool, &[(u32, i64, &str)]); 5] = [
+        type Row<'a> = (u32, i64, &'a str);
+        let folders: [(&str, &str, bool, &[Row]); 5] = [
             ("INBOX", "", true, &[(1, 50, "\\Seen"), (2, 300, ""), (3, 400, "")]),
             ("Work", "", true, &[(7, 200, "")]),
             ("Junk", "\\Junk", true, &[(1, 10, "")]),
