@@ -610,6 +610,8 @@ export function BridgeLoginDialog({ bridge, onClose }: { bridge: ChatBridge; onC
   const current = active ? status.data : undefined;
   const over = loginIsOver(current);
   const flows = loginFlows(networkId, bridge.login_flows, (k) => t(k));
+  // In the app the captcha can be solved in the app's own sign-in page.
+  const appLogin = useAppBridgeLogin() && isNativeApp();
 
   const result: "complete" | "error" | "cancelled" | null = current?.finished
     ? current.finished.result
@@ -714,6 +716,14 @@ export function BridgeLoginDialog({ bridge, onClose }: { bridge: ChatBridge; onC
           </p>
         )}
         <p className="text-sm">{t("chooseMethod")}</p>
+        {!isNativeApp() && (networkId === "slack" || networkId in COOKIE_HINTS) && (
+          <p className="flex gap-2 text-xs text-muted-foreground" data-testid="bridge-app-tip">
+            <Smartphone className="mt-px size-3.5 shrink-0" aria-hidden />
+            {/Android/i.test(typeof navigator === "undefined" ? "" : navigator.userAgent)
+              ? t("appSignInPhone", { network })
+              : t("appSignInDesktop", { network })}
+          </p>
+        )}
         <div className="space-y-2">
           {flows.map((f) => (
             <button
@@ -724,7 +734,7 @@ export function BridgeLoginDialog({ bridge, onClose }: { bridge: ChatBridge; onC
             >
               <div className="text-sm font-medium">{f.name}</div>
               {f.description && <div className="mt-0.5 text-xs text-muted-foreground">{f.description}</div>}
-              {FLOW_NOTES[networkId]?.[f.id] && (
+              {FLOW_NOTES[networkId]?.[f.id] && !(appLogin && FLOW_NOTES[networkId][f.id] === "flowNoteSlackEmail") && (
                 <div className="mt-1 text-xs text-amber-600 dark:text-amber-400">{t(FLOW_NOTES[networkId][f.id])}</div>
               )}
             </button>
