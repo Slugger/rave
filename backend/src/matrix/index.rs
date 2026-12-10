@@ -32,7 +32,10 @@ use futures::StreamExt;
 use matrix_sdk::event_handler::RawEvent;
 use matrix_sdk::media::{MediaFormat, MediaRequestParameters};
 use matrix_sdk::room::MessagesOptions;
+use matrix_sdk::ruma::api::client::authenticated_media;
 use matrix_sdk::ruma::api::error::ErrorKind;
+use matrix_sdk::ruma::api::Metadata;
+use matrix_sdk::ruma::events::room::MediaSource;
 use matrix_sdk::ruma::events::AnySyncTimelineEvent;
 use matrix_sdk::ruma::{EventId, RoomId};
 use matrix_sdk::{Client, Room, RoomState};
@@ -42,7 +45,7 @@ use tokio::sync::{mpsc, Notify, Semaphore};
 use super::rooms::{self, RoomMeta};
 use super::{short, Account};
 use crate::db::{self, chat_index};
-use crate::search::chat::{ChatDoc, MAX_BODY};
+use crate::search::chat::{ChatDoc, Removal, MAX_BODY};
 use crate::search::engine::SearchEngine;
 
 /// Pages of history read at once, over all users.
@@ -64,10 +67,27 @@ const BATCH_WAIT: Duration = Duration::from_secs(1);
 const RETRY_SWEEP: Duration = Duration::from_secs(15 * 60);
 /// Longest wait for a file download.
 const DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(120);
+/// Times a room's history is started over (its token refused) before it
+/// counts as read.
+const MAX_RESTARTS: u32 = 3;
+/// Empty pages in a row (all events filtered out) before a room's history
+/// counts as read.
+const MAX_EMPTY_PAGES: u32 = 50;
 
 static ENGINE: OnceLock<Arc<SearchEngine>> = OnceLock::new();
 static DB: OnceLock<Arc<db::pool::DbPoolManager>> = OnceLock::new();
 static SLOTS: LazyLock<Semaphore> = LazyLock::new(|| Semaphore::new(BACKFILL_SLOTS));
+/// Per `user|account`: raised when the account is forgotten, so that the
+/// writes of its stopped indexer (a blocking write cannot be aborted) do
+/// not land after [`forget`].
+static GENERATIONS: LazyLock<std::sync::Mutex<HashMap<String, u64>>> = LazyLock::new(Default::default);
+/// Per `user|account`: the chat index epoch ([`SearchEngine::chat_epoch`])
+/// whose history reading was started.
+static EPOCHS: LazyLock<std::sync::Mutex<HashMap<String, u64>>> = LazyLock::new(Default::default);
+
+fn generation(user: &str, account: &str) -> u64 {
+    GENERATIONS.lock().unwrap_or_else(|e| e.into_inner()).get(&format!("{user}|{account}")).copied().unwrap_or(0)
+}
 
 /// Set at startup (main), before clients start.
 pub fn init(engine: Arc<SearchEngine>, db: Arc<db::pool::DbPoolManager>) {
@@ -95,6 +115,8 @@ pub enum Parsed {
 pub struct Message {
     /// The message's event ID (an edit's target).
     pub event_id: String,
+    /// The event's own ID (the edit's, for an edit).
+    pub source: String,
     pub sender: String,
     pub ts: i64,
     pub msgtype: String,
@@ -144,6 +166,7 @@ pub fn parse_event(ev: &Value) -> Parsed {
     if event_id.is_empty() {
         return Parsed::Skip;
     }
+    let source = event_id.clone();
     match ev["type"].as_str().unwrap_or_default() {
         "m.room.encrypted" => Parsed::Utd { event_id, session_id: ev["content"]["session_id"].as_str().unwrap_or_default().to_string() },
         "m.room.redaction" => {
@@ -181,6 +204,7 @@ pub fn parse_event(ev: &Value) -> Parsed {
             });
             Parsed::Message(Message {
                 event_id: target,
+                source,
                 sender: ev["sender"].as_str().unwrap_or_default().to_string(),
                 ts: ev["origin_server_ts"].as_i64().unwrap_or(0),
                 msgtype,
@@ -196,8 +220,9 @@ pub fn parse_event(ev: &Value) -> Parsed {
 
 /// One change for the index.
 enum Op {
-    Upsert { doc: Box<ChatDoc>, file: Option<(String, u64)> },
-    Delete(String),
+    /// `source`: the event it came from (an edit's own ID).
+    Upsert { doc: Box<ChatDoc>, file: Option<(String, u64)>, source: String },
+    Delete { room: String, event_id: String },
     Utd { room: String, event_id: String, session_id: String },
 }
 
@@ -210,6 +235,9 @@ struct Indexer {
     engine: Arc<SearchEngine>,
     db: Arc<db::pool::DbPoolManager>,
     files_wake: Notify,
+    /// The account's [`generation`] when it started: writes stop once it
+    /// changes.
+    generation: u64,
 }
 
 /// Start indexing one client: event handlers on it and the background
@@ -226,6 +254,7 @@ pub fn spawn(client: &Client, meta: Arc<RoomMeta>, user: &str, account: Account)
         engine,
         db,
         files_wake: Notify::new(),
+        generation: generation(user, account.as_str()),
     });
     let (tx, rx) = mpsc::unbounded_channel::<(Option<Room>, Parsed)>();
     {
@@ -264,6 +293,35 @@ pub fn spawn(client: &Client, meta: Arc<RoomMeta>, user: &str, account: Account)
 impl Indexer {
     fn acct(&self) -> &'static str {
         self.account.as_str()
+    }
+
+    /// Whether the account was not forgotten since this indexer started.
+    fn current(&self) -> impl Fn() -> bool + Send + 'static {
+        let (user, account, generation_then) = (self.user.clone(), self.acct(), self.generation);
+        move || generation(&user, account) == generation_then
+    }
+
+    /// The chat index was made new (an upgrade with other fields): read
+    /// this account's history again, once per new index.
+    async fn restart_if_new_index(&self) {
+        let epoch = self.engine.chat_epoch(&self.user);
+        let key = format!("{}|{}", self.user, self.acct());
+        if EPOCHS.lock().unwrap_or_else(|e| e.into_inner()).get(&key).copied().unwrap_or(0) == epoch {
+            return;
+        }
+        let account = self.acct();
+        let current = self.current();
+        let restarted = db::pool::with_user_db(&self.db, &self.user, move |c| {
+            if current() { chat_index::restart_account(c, account) } else { Ok(()) }
+        })
+        .await;
+        match restarted {
+            Ok(()) => {
+                tracing::info!(user = %short(&self.user), account, "Chat index: new index; reading the chats' history again");
+                EPOCHS.lock().unwrap_or_else(|e| e.into_inner()).insert(key, epoch);
+            }
+            Err(e) => tracing::warn!(user = %short(&self.user), error = %e, "Chat index: could not start reading history again"),
+        }
     }
 
     /// Rooms the account has left or was removed from (a portal the bridge
@@ -332,7 +390,7 @@ impl Indexer {
         let room_id = room.room_id().to_string();
         match parsed {
             Parsed::Skip => None,
-            Parsed::Delete(id) => Some(Op::Delete(id)),
+            Parsed::Delete(id) => Some(Op::Delete { room: room_id, event_id: id }),
             Parsed::Utd { event_id, session_id } => Some(Op::Utd { room: room_id, event_id, session_id }),
             Parsed::Message(m) => {
                 let (room_name, network) = names.room(&self.meta, room).await;
@@ -354,52 +412,64 @@ impl Indexer {
                     file_text: None,
                     content_ts: m.ts,
                     is_edit: m.is_edit,
+                    edit_id: if m.is_edit { m.source.clone() } else { String::new() },
+                    ..Default::default()
                 };
-                Some(Op::Upsert { doc: Box::new(doc), file: m.file })
+                Some(Op::Upsert { doc: Box::new(doc), file: m.file, source: m.source })
             }
         }
     }
 
     /// Write changes to the index, then note undecrypted messages and files
-    /// for Tika (a message indexed now is no longer undecrypted).
+    /// for Tika (a message indexed now is no longer undecrypted). Nothing is
+    /// written once the account was forgotten.
     async fn write(&self, ops: Vec<Op>) -> Result<(), String> {
         if ops.is_empty() {
             return Ok(());
         }
         let tika = crate::search::tika::global().cloned();
         let mut upserts = Vec::new();
-        let mut deletes = Vec::new();
+        let mut removals = Vec::new();
         let mut utds = Vec::new();
         let mut files = Vec::new();
         let mut resolved = Vec::new();
         for op in ops {
             match op {
-                Op::Upsert { doc, file } => {
+                Op::Upsert { doc, file, source } => {
                     if let (Some(t), Some((mime, size))) = (&tika, &file) {
                         let ct = crate::search::tika::effective_type(mime, Some(&doc.filename));
                         if t.allows(&ct, *size) {
                             files.push((doc.room.clone(), doc.event_id.clone(), doc.ts));
                         }
                     }
-                    resolved.push(doc.event_id.clone());
+                    resolved.push(source);
                     upserts.push(*doc);
                 }
-                Op::Delete(id) => deletes.push((self.acct().to_string(), id)),
+                Op::Delete { room, event_id } => removals.push(Removal { account: self.acct().to_string(), room, event_id }),
                 Op::Utd { room, event_id, session_id } => utds.push((room, event_id, session_id)),
             }
         }
-        if !upserts.is_empty() || !deletes.is_empty() {
-            let (engine, user) = (self.engine.clone(), self.user.clone());
-            tokio::task::spawn_blocking(move || engine.open_chat_index(&user)?.apply(upserts, &deletes))
+        let mut file_again = Vec::new();
+        if !upserts.is_empty() || !removals.is_empty() {
+            let (engine, user, current) = (self.engine.clone(), self.user.clone(), self.current());
+            let applied = tokio::task::spawn_blocking(move || engine.open_chat_index(&user)?.apply_if(upserts, &removals, &current))
                 .await
                 .map_err(|e| e.to_string())??;
+            match applied {
+                Some(again) => file_again = again,
+                None => return Ok(()),
+            }
         }
-        if utds.is_empty() && files.is_empty() && resolved.is_empty() {
+        if utds.is_empty() && files.is_empty() && resolved.is_empty() && file_again.is_empty() {
             return Ok(());
         }
         let account = self.acct();
         let now = now_secs();
+        let current = self.current();
         let new_files = db::pool::with_user_db(&self.db, &self.user, move |c| {
+            if !current() {
+                return Ok(false);
+            }
             for (room, ev, session) in &utds {
                 chat_index::add_utd(c, account, room, ev, session, now)?;
             }
@@ -409,6 +479,10 @@ impl Indexer {
             let mut added = false;
             for (room, ev, ts) in &files {
                 added |= chat_index::add_file(c, account, room, ev, *ts)?;
+            }
+            for ev in &file_again {
+                chat_index::file_again(c, account, ev)?;
+                added = true;
             }
             Ok(added)
         })
@@ -424,10 +498,20 @@ impl Indexer {
     async fn backfill(&self) {
         let account = self.acct();
         let mut failures: u32 = 0;
+        // Per room: times its history was started over, empty pages in a row.
+        let mut restarts: HashMap<String, u32> = HashMap::new();
+        let mut empty: HashMap<String, u32> = HashMap::new();
         // Let the first sync settle.
         tokio::time::sleep(Duration::from_secs(10)).await;
+        // Opened now, so that one made new (other fields) is read again
+        // right away.
+        let (engine, user) = (self.engine.clone(), self.user.clone());
+        if let Ok(Err(e)) = tokio::task::spawn_blocking(move || engine.open_chat_index(&user).map(|_| ())).await {
+            tracing::warn!(user = %short(&self.user), error = %e, "Chat index: could not open");
+        }
         let mut swept: Option<tokio::time::Instant> = None;
         loop {
+            self.restart_if_new_index().await;
             if swept.is_none_or(|t| t.elapsed() >= ROOM_SWEEP) {
                 swept = Some(tokio::time::Instant::now());
                 self.drop_left_rooms().await;
@@ -477,7 +561,11 @@ impl Indexer {
             let result = match work {
                 Work::History { token, .. } => {
                     let first = token.is_none();
-                    self.page(&room, token).await.map(|(next, count, _)| (Some((next, count, first)), 0))
+                    self.page(&room, token).await.map(|(next, count, _)| {
+                        // A page of filtered-out events only: go on, but not forever.
+                        let next = next.filter(|_| !too_many_empty(&mut empty, &room_id, count));
+                        (Some((next, count, first)), 0)
+                    })
                 }
                 Work::CatchUp { last, synced, .. } => self.catch_up(&room, synced).await.map(|_| (None, last)),
             };
@@ -493,9 +581,22 @@ impl Indexer {
                     tokio::time::sleep(PAGE_PAUSE).await;
                 }
                 Err(PageError::BadToken) => {
-                    tracing::info!(user = %short(&self.user), "Chat index: history token no longer valid; reading the room from the newest again");
                     let rid = room_id.clone();
-                    let _ = db::pool::with_user_db(&self.db, &self.user, move |c| chat_index::restart_room(c, account, &rid)).await;
+                    match bad_token(&mut restarts, &room_id) {
+                        Some(wait) => {
+                            tracing::info!(user = %short(&self.user), retry_s = wait.as_secs(), "Chat index: history token no longer valid; reading the room from the newest again");
+                            let _ = db::pool::with_user_db(&self.db, &self.user, move |c| chat_index::restart_room(c, account, &rid)).await;
+                            tokio::time::sleep(wait).await;
+                        }
+                        None => {
+                            tracing::info!(user = %short(&self.user), "Chat index: history token refused again and again; leaving the room's older history unread");
+                            empty.remove(&room_id);
+                            let _ = db::pool::with_user_db(&self.db, &self.user, move |c| {
+                                chat_index::page_read(c, account, &rid, None, 0, false, now_secs())
+                            })
+                            .await;
+                        }
+                    }
                 }
                 Err(PageError::Failed(e)) => {
                     failures += 1;
@@ -553,8 +654,9 @@ impl Indexer {
             }
         }
         self.write(ops).await.map_err(PageError::Failed)?;
-        // No more: no end token, an empty page, or the same token again.
-        let next = page.end.filter(|end| count > 0 && Some(end) != token.as_ref());
+        // No more: no end token, or the same token again. An empty page with
+        // a new token (everything on it filtered out) is not the end.
+        let next = page.end.filter(|end| Some(end) != token.as_ref());
         Ok((next, count, oldest))
     }
 
@@ -597,18 +699,28 @@ impl Indexer {
             }
             let mut names = Names::default();
             let mut ops = Vec::new();
+            // Rows read now (whatever they turned out to be), and those still
+            // unreadable (`false`) or gone for good (`true`).
+            let mut decrypted = Vec::new();
             let mut still = Vec::new();
             for (room_id, event_id) in rows {
-                let (Ok(rid), Ok(eid)) = (<&RoomId>::try_from(room_id.as_str()), <&EventId>::try_from(event_id.as_str())) else { continue };
-                let Some(room) = self.client.get_room(rid) else { continue };
+                let (Ok(rid), Ok(eid)) = (<&RoomId>::try_from(room_id.as_str()), <&EventId>::try_from(event_id.as_str())) else {
+                    still.push((event_id, true));
+                    continue;
+                };
+                let Some(room) = self.client.get_room(rid) else {
+                    still.push((event_id, false));
+                    continue;
+                };
                 match tokio::time::timeout(REQUEST_TIMEOUT, room.event(eid, None)).await {
                     Ok(Ok(ev)) if !ev.kind.is_utd() => {
                         let parsed = serde_json::from_str::<Value>(ev.raw().json().get()).map(|v| parse_event(&v)).unwrap_or(Parsed::Skip);
-                        match self.op(&room, parsed, &mut names).await {
-                            Some(op) => ops.push(op),
-                            // Nothing to index (an edit of nothing, ...): forget it.
-                            None => still.push((event_id, true)),
+                        // An edit, a redaction or nothing to index: the row is
+                        // done all the same (by its own ID).
+                        if let Some(op) = self.op(&room, parsed, &mut names).await {
+                            ops.push(op);
                         }
+                        decrypted.push(event_id);
                     }
                     _ => still.push((event_id, false)),
                 }
@@ -616,9 +728,17 @@ impl Indexer {
             let indexed = ops.len();
             if let Err(e) = self.write(ops).await {
                 tracing::warn!(user = %short(&self.user), error = %e, "Chat index: could not write decrypted messages");
+                still.extend(decrypted.drain(..).map(|ev| (ev, false)));
             }
             let now = now_secs();
+            let current = self.current();
             let _ = db::pool::with_user_db(&self.db, &self.user, move |c| {
+                if !current() {
+                    return Ok(());
+                }
+                for ev in &decrypted {
+                    chat_index::utd_resolved(c, account, ev)?;
+                }
                 for (ev, gone) in &still {
                     if *gone {
                         chat_index::utd_resolved(c, account, ev)?;
@@ -696,6 +816,17 @@ impl Indexer {
             return FileOutcome::Done;
         }
         let Some(source) = super::media::source(&v["content"]) else { return FileOutcome::Done };
+        // `info.size` is the sender's word: ask the homeserver before
+        // downloading a file larger than Tika takes.
+        match tokio::time::timeout(REQUEST_TIMEOUT, self.served_size(&source)).await {
+            Ok(Ok(Some(n))) if tika.allows(&ct, n) => {}
+            Ok(Ok(_)) => return FileOutcome::Done,
+            Ok(Err(e)) => {
+                tracing::info!(user = %short(&self.user), error = %e, "Chat index: could not check a file's size");
+                return FileOutcome::Retry;
+            }
+            Err(_) => return FileOutcome::Retry,
+        }
         let req = MediaRequestParameters { source, format: MediaFormat::File };
         let data = match tokio::time::timeout(DOWNLOAD_TIMEOUT, self.client.media().get_media_content(&req, false)).await {
             Ok(Ok(d)) => d,
@@ -713,8 +844,8 @@ impl Indexer {
                 if text.trim().is_empty() {
                     return FileOutcome::Done;
                 }
-                let (engine, user, account, ev) = (self.engine.clone(), self.user.clone(), self.acct(), m.event_id.clone());
-                match tokio::task::spawn_blocking(move || engine.open_chat_index(&user)?.set_file_text(account, &ev, text)).await {
+                let (engine, user, account, ev, current) = (self.engine.clone(), self.user.clone(), self.acct(), m.event_id.clone(), self.current());
+                match tokio::task::spawn_blocking(move || engine.open_chat_index(&user)?.set_file_text_if(account, &ev, text, &current)).await {
                     Ok(Ok(_)) => FileOutcome::Done,
                     _ => FileOutcome::Retry,
                 }
@@ -727,6 +858,65 @@ impl Indexer {
             }
         }
     }
+
+    /// The size of a file as its homeserver serves it (`Content-Length`),
+    /// from the response headers only (the body is not read); `None` when
+    /// it does not say.
+    async fn served_size(&self, source: &MediaSource) -> Result<Option<u64>, String> {
+        let uri = match source {
+            MediaSource::Plain(uri) => uri,
+            MediaSource::Encrypted(file) => &file.url,
+        };
+        let (server, media_id) = uri.parts().map_err(|e| e.to_string())?;
+        let token = self.client.access_token().ok_or("not signed in")?;
+        let versions = self.client.supported_versions().await.map_err(|e| e.to_string())?;
+        let path = if authenticated_media::get_content::v1::Request::PATH_BUILDER.is_supported(&versions) {
+            "_matrix/client/v1/media/download"
+        } else {
+            "_matrix/media/v3/download"
+        };
+        let mut url = self.client.homeserver();
+        url.path_segments_mut()
+            .map_err(|_| "bad homeserver URL".to_string())?
+            .pop_if_empty()
+            .extend(path.split('/'))
+            .push(server.as_str())
+            .push(media_id);
+        let resp = self.client.http_client().raw().get(url).bearer_auth(token).send().await.map_err(|e| e.to_string())?;
+        if !resp.status().is_success() {
+            return Err(format!("status {}", resp.status()));
+        }
+        Ok(resp.content_length())
+    }
+}
+
+/// The history token of `room` was refused: how long to wait before reading
+/// it from the newest again, or `None` after [`MAX_RESTARTS`] (leave the
+/// rest of its history unread).
+fn bad_token(restarts: &mut HashMap<String, u32>, room: &str) -> Option<Duration> {
+    let n = restarts.entry(room.to_string()).or_default();
+    *n += 1;
+    if *n > MAX_RESTARTS {
+        restarts.remove(room);
+        return None;
+    }
+    Some((Duration::from_secs(30) * 2u32.pow(*n - 1)).min(Duration::from_secs(900)))
+}
+
+/// Count a page of `count` events of `room`: whether too many empty pages
+/// came in a row ([`MAX_EMPTY_PAGES`]).
+fn too_many_empty(empty: &mut HashMap<String, u32>, room: &str, count: i64) -> bool {
+    if count > 0 {
+        empty.remove(room);
+        return false;
+    }
+    let n = empty.entry(room.to_string()).or_default();
+    *n += 1;
+    if *n >= MAX_EMPTY_PAGES {
+        empty.remove(room);
+        return true;
+    }
+    false
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -787,6 +977,9 @@ impl Names {
 /// The user disconnected an account: its messages leave the index and its
 /// progress is forgotten; with no account left the index goes as a whole.
 pub async fn forget(user: &str, account: Account, other_connected: bool) {
+    // First: writes of the account's stopped indexer still running (a
+    // blocking index write cannot be aborted) are dropped from here on.
+    *GENERATIONS.lock().unwrap_or_else(|e| e.into_inner()).entry(format!("{user}|{}", account.as_str())).or_default() += 1;
     let (Some(engine), Some(db)) = (ENGINE.get().cloned(), DB.get().cloned()) else { return };
     let (u, a) = (user.to_string(), account.as_str());
     let removed = tokio::task::spawn_blocking(move || {
@@ -824,7 +1017,8 @@ mod tests {
             "content": {"msgtype": "m.text", "body": "* fixed", "m.new_content": {"msgtype": "m.text", "body": "fixed"},
                 "m.relates_to": {"rel_type": "m.replace", "event_id": "$1"}}});
         let Parsed::Message(e) = parse_event(&edit) else { panic!() };
-        assert_eq!((e.event_id.as_str(), e.body.as_str(), e.is_edit), ("$1", "fixed", true));
+        assert_eq!((e.event_id.as_str(), e.source.as_str(), e.body.as_str(), e.is_edit), ("$1", "$2", "fixed", true));
+        assert_eq!(m.source, "$1");
 
         let reply = json!({"type": "m.room.message", "event_id": "$3", "sender": "@bob:example.com", "origin_server_ts": 1,
             "content": {"msgtype": "m.text", "body": "> <@anna:example.com> hello\n\nyes indeed",
@@ -859,5 +1053,43 @@ mod tests {
         assert_eq!(parse_event(&state), Parsed::Skip);
         let verify = json!({"type": "m.room.message", "event_id": "$10", "content": {"msgtype": "m.key.verification.request", "body": "x"}});
         assert_eq!(parse_event(&verify), Parsed::Delete("$10".into()));
+    }
+
+    #[test]
+    fn a_refused_history_token_restarts_the_room_with_a_pause_a_few_times() {
+        let mut restarts = HashMap::new();
+        let waits: Vec<_> = (0..MAX_RESTARTS).map(|_| bad_token(&mut restarts, "!a:example.com")).collect();
+        assert_eq!(waits, [Some(Duration::from_secs(30)), Some(Duration::from_secs(60)), Some(Duration::from_secs(120))]);
+        // Another room counts on its own.
+        assert_eq!(bad_token(&mut restarts, "!b:example.com"), Some(Duration::from_secs(30)));
+        assert_eq!(bad_token(&mut restarts, "!a:example.com"), None, "then the room counts as read");
+        assert!(!restarts.contains_key("!a:example.com"));
+    }
+
+    #[test]
+    fn empty_pages_go_on_but_not_forever() {
+        let mut empty = HashMap::new();
+        for _ in 1..MAX_EMPTY_PAGES {
+            assert!(!too_many_empty(&mut empty, "!a:example.com", 0));
+        }
+        // A page with events starts the count again.
+        assert!(!too_many_empty(&mut empty, "!a:example.com", 3));
+        for _ in 1..MAX_EMPTY_PAGES {
+            assert!(!too_many_empty(&mut empty, "!a:example.com", 0));
+        }
+        assert!(too_many_empty(&mut empty, "!a:example.com", 0));
+    }
+
+    #[test]
+    fn a_forgotten_account_drops_late_writes() {
+        let before = generation("user-gen-test", "main");
+        let current = {
+            let g = before;
+            move || generation("user-gen-test", "main") == g
+        };
+        assert!(current());
+        *GENERATIONS.lock().unwrap().entry("user-gen-test|main".into()).or_default() += 1;
+        assert!(!current());
+        assert_eq!(generation("user-gen-test", "external"), 0);
     }
 }

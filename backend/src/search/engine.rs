@@ -95,6 +95,9 @@ pub struct SearchEngine {
     gate: Arc<crate::users::gate::UserGate>,
     /// Chat indexes opened before, by user (see `super::chat`).
     chat_open: Mutex<std::collections::HashMap<String, super::chat::ChatIndex>>,
+    /// How often each user's chat index was made new (see
+    /// [`Self::chat_epoch`]).
+    chat_epochs: Mutex<std::collections::HashMap<String, u64>>,
 }
 
 /// Most user indexes kept open; beyond that the cache starts over.
@@ -222,6 +225,7 @@ impl SearchEngine {
             rebuild_requests: Mutex::new(std::collections::HashSet::new()),
             gate: Arc::default(),
             chat_open: Mutex::new(std::collections::HashMap::new()),
+            chat_epochs: Mutex::new(std::collections::HashMap::new()),
         }
     }
 
@@ -259,11 +263,22 @@ impl SearchEngine {
             return Ok(ix.clone());
         }
         let ix = super::chat::ChatIndex::open(&self.chat_dir(user_hash), write_lock(&chat_lock_key(user_hash)))?;
+        if ix.created {
+            *self.chat_epochs.lock().unwrap_or_else(|e| e.into_inner()).entry(user_hash.to_string()).or_default() += 1;
+        }
         if open.len() >= MAX_OPEN_INDEXES {
             open.clear();
         }
         open.insert(user_hash.to_string(), ix.clone());
         Ok(ix)
+    }
+
+    /// How often the user's chat index was made new since the server
+    /// started (none was there, or it had other fields): the chat indexer
+    /// reads history again when this changes.
+    #[cfg_attr(not(feature = "matrix"), allow(dead_code))]
+    pub fn chat_epoch(&self, user_hash: &str) -> u64 {
+        self.chat_epochs.lock().unwrap_or_else(|e| e.into_inner()).get(user_hash).copied().unwrap_or(0)
     }
 
     /// Whether the user has a chat index on disk.
