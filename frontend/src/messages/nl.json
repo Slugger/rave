@@ -123,7 +123,13 @@
     "eventSoon": "Begint om {start}: {title}",
     "openEvent": "{title} openen",
     "joinMeeting": "Deelnemen aan de vergadering",
-    "untitledEvent": "(Geen titel)"
+    "untitledEvent": "(Geen titel)",
+    "markAllChatsRead": "Alle chats als gelezen markeren",
+    "markAllChatsReadTitle": "Alle chats als gelezen markeren?",
+    "markAllChatsReadDescription": "Elke chat met ongelezen berichten, in al je chataccounts, wordt tot het nieuwste bericht als gelezen gemarkeerd, ook gedempte chats.",
+    "markedAllChatsRead": "{count, plural, =0 {Niets te markeren} one {# chat als gelezen gemarkeerd} other {# chats als gelezen gemarkeerd}}",
+    "markAllChatsReadPartly": "{count, plural, one {# chat kon niet worden gemarkeerd} other {# chats konden niet worden gemarkeerd}}",
+    "markAllChatsReadFailed": "Kon de chats niet als gelezen markeren"
   },
   "swipe": {
     "actions": {

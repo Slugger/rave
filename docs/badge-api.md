@@ -10,8 +10,8 @@ programs need no mail password. The token is shown once; Rave keeps only its SHA
 | `GET /api/badge` | `{"unread": 3}` |
 | `GET /api/badge/stream` | Server-Sent Events: `event: unread` / `data: {"unread": 3}` on connect and on every change, a `:` keep-alive every 30 s |
 
-The count is the one in Rave's tab title: unread mail in subscribed folders, except junk,
-trash, drafts and sent. Tokens for AI agents (Settings → AI agents, [MCP](mcp.md)) are separate: they cannot read
+The count is the mail part of Rave's tab title: unread mail in subscribed folders, except junk,
+trash, drafts and sent (chat messages are not counted here). Tokens for AI agents (Settings → AI agents, [MCP](mcp.md)) are separate: they cannot read
 the badge, and badge tokens cannot use MCP. A wrong or revoked token gets 401, too many failures from one address 429. Tokens are
 revoked by the user, or when an administrator disables the user, resets their password or deletes
 their data. While a client asks, Rave keeps the mailbox synced in the background (as for push

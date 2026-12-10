@@ -123,7 +123,13 @@
     "eventSoon": "Commence à {start} : {title}",
     "openEvent": "Ouvrir {title}",
     "joinMeeting": "Rejoindre la réunion",
-    "untitledEvent": "(Sans titre)"
+    "untitledEvent": "(Sans titre)",
+    "markAllChatsRead": "Marquer toutes les discussions comme lues",
+    "markAllChatsReadTitle": "Marquer toutes les discussions comme lues ?",
+    "markAllChatsReadDescription": "Chaque discussion avec des messages non lus, dans tous vos comptes de chat, est marquée comme lue jusqu’au dernier message, y compris les discussions en sourdine.",
+    "markedAllChatsRead": "{count, plural, =0 {Rien à marquer} one {# discussion marquée comme lue} other {# discussions marquées comme lues}}",
+    "markAllChatsReadPartly": "{count, plural, one {# discussion n’a pas pu être marquée} other {# discussions n’ont pas pu être marquées}}",
+    "markAllChatsReadFailed": "Impossible de marquer les discussions comme lues"
   },
   "swipe": {
     "actions": {

@@ -49,6 +49,12 @@ version may change configuration or behaviour. Details of each change are in
 - **Meeting dot on the Calendar icon** (rail and phone's bottom bar): filled while a meeting is in
   progress, a ring when one starts within 15 minutes; the tooltip says which ("Now: Standup (until
   14:30)", "+1" for more). Its menu opens the meeting or joins its meeting link.
+- **Chat (experimental, `matrix` builds): unread count on the Chat icon** (rail and phone's bottom
+  bar): the unread messages of chats that notify (not muted in Matrix, not low priority, not on a
+  network whose notifications are off in Settings → Chat). The tab title, favicon and app icon show
+  mail and chat as one number, and so do push payloads' `unread`. The icon's menu has **Mark all
+  chats as read** (`POST /api/chat/read-all`: a read receipt up to the newest message of every
+  chat with unread messages, all accounts).
 
 ### Changed
 

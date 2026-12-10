@@ -10,7 +10,7 @@ import { cn } from "@/lib/utils";
 import { useTranslations } from "@/lib/i18n";
 import { useChatConnected } from "@/hooks/useChat";
 import { NavBadge, useNavItemMenu, type NavMenuItem } from "@/components/shared/NavBadge";
-import { useMailNavBadge } from "@/components/shared/NavMarkRead";
+import { useChatNavBadge, useMailNavBadge } from "@/components/shared/NavMarkRead";
 import { CalendarDot, useCalendarNavBadge } from "@/components/shared/CalendarNavBadge";
 
 /** What a tab shows beyond its icon and name: its label then, unread count, dot and menu. */
@@ -134,7 +134,8 @@ export function BottomTabBar() {
   const visibleTabs = useBottomTabs();
   const mail = useMailNavBadge();
   const calendar = useCalendarNavBadge();
-  const badges: Record<string, TabExtras | undefined> = { mail, calendar: { ...calendar, dot: calendar.state } };
+  const chat = useChatNavBadge();
+  const badges: Record<string, TabExtras | undefined> = { mail, chat, calendar: { ...calendar, dot: calendar.state } };
 
   const handleTab = (tab: string) => {
     switch (tab) {
@@ -194,6 +195,7 @@ export function BottomTabBar() {
         />
       ))}
       {mail.dialog}
+      {visibleTabs.includes("chat") && chat.dialog}
     </nav>
   );
 }

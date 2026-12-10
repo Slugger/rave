@@ -114,6 +114,10 @@ export interface ChatRoom {
   direct: boolean;
   unread: number;
   notifications: number;
+  /** Muted in Matrix (push rules): left out of the Chat icon's count (older servers leave it out). */
+  muted?: boolean;
+  /** Tagged low priority: left out of the Chat icon's count. */
+  low_priority?: boolean;
   /** When the last message was sent, ms; null when the room has none. */
   ts: number | null;
   last: ChatLast | null;

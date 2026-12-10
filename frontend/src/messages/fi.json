@@ -123,7 +123,13 @@
     "eventSoon": "Alkaa {start}: {title}",
     "openEvent": "Avaa {title}",
     "joinMeeting": "Liity kokoukseen",
-    "untitledEvent": "(Ei otsikkoa)"
+    "untitledEvent": "(Ei otsikkoa)",
+    "markAllChatsRead": "Merkitse kaikki keskustelut luetuiksi",
+    "markAllChatsReadTitle": "Merkitäänkö kaikki keskustelut luetuiksi?",
+    "markAllChatsReadDescription": "Kaikki keskustelut, joissa on lukemattomia viestejä, kaikilla chat-tileilläsi merkitään luetuiksi viimeisimpään viestiin asti, myös mykistetyt.",
+    "markedAllChatsRead": "{count, plural, =0 {Ei merkittävää} one {# keskustelu merkitty luetuksi} other {# keskustelua merkitty luetuiksi}}",
+    "markAllChatsReadPartly": "{count, plural, one {# keskustelua ei voitu merkitä} other {# keskustelua ei voitu merkitä}}",
+    "markAllChatsReadFailed": "Keskusteluja ei voitu merkitä luetuiksi"
   },
   "swipe": {
     "actions": {

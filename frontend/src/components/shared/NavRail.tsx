@@ -23,7 +23,7 @@ import { useWsStatus } from "@/lib/ws-context";
 import { useTranslations } from "@/lib/i18n";
 import { useChatConnected } from "@/hooks/useChat";
 import { NavBadge, useNavItemMenu, type NavMenuItem } from "@/components/shared/NavBadge";
-import { useMailNavBadge } from "@/components/shared/NavMarkRead";
+import { useChatNavBadge, useMailNavBadge } from "@/components/shared/NavMarkRead";
 import { CalendarDot, useCalendarNavBadge } from "@/components/shared/CalendarNavBadge";
 
 type NavButtonClickEvent = MouseEvent<Element>;
@@ -120,6 +120,7 @@ export function NavRail() {
   const chat = useChatConnected();
   const mail = useMailNavBadge();
   const calendar = useCalendarNavBadge();
+  const chatBadge = useChatNavBadge();
 
   const toggleTheme = useCallback((event: NavButtonClickEvent) => {
     const next = resolvedTheme === "dark" ? "light" : "dark";
@@ -200,11 +201,14 @@ export function NavRail() {
           {chat && (
             <NavButton
               icon={<MessageCircle className="size-5" />}
-              label={t("chat")}
+              label={chatBadge.label}
               active={viewMode === "chat"}
               onClick={() => setViewMode(viewMode === "chat" ? "mail" : "chat")}
+              badge={chatBadge.unread}
+              menu={chatBadge.items}
             />
           )}
+          {chat && chatBadge.dialog}
         </div>
 
         {/* Spacer */}

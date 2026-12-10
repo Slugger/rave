@@ -123,7 +123,13 @@
     "eventSoon": "Starter {start}: {title}",
     "openEvent": "Åpne {title}",
     "joinMeeting": "Bli med i møtet",
-    "untitledEvent": "(Uten tittel)"
+    "untitledEvent": "(Uten tittel)",
+    "markAllChatsRead": "Merk alle chatter som lest",
+    "markAllChatsReadTitle": "Merke alle chatter som lest?",
+    "markAllChatsReadDescription": "Alle chatter med uleste meldinger, i alle chattekontoene dine, merkes som lest frem til siste melding, også dempede chatter.",
+    "markedAllChatsRead": "{count, plural, =0 {Ingenting å merke} one {# chat merket som lest} other {# chatter merket som lest}}",
+    "markAllChatsReadPartly": "{count, plural, one {# chat kunne ikke merkes} other {# chatter kunne ikke merkes}}",
+    "markAllChatsReadFailed": "Kunne ikke merke chattene som lest"
   },
   "swipe": {
     "actions": {

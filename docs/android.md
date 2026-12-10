@@ -45,10 +45,11 @@ in the app works without it.
 
 ### The unread count on the app icon
 
-Mail pushes (new mail, a returned snooze) carry `unread`: the user's unread count as
-[`/api/badge`](badge-api.md) and the tab title count it (subscribed folders except spam,
-trash, drafts and sent), read from the cache when the push is sent. The app numbers its mail notification with it,
-which is what Android launchers show on the icon.
+Mail pushes (new mail, a returned snooze) carry `unread`: the user's unread count as the tab
+title counts it (subscribed folders except spam, trash, drafts and sent, as
+[`/api/badge`](badge-api.md); with chat on, plus the unread chat messages the Chat icon counts),
+read when the push is sent. The app numbers its mail notification with it, which is what Android
+launchers show on the icon.
 
 When the count changes **without** new mail (mail read, deleted or moved elsewhere, also from
 another client), Rave sends the user's app devices a **badge push**: kind `badge`, payload

@@ -1,0 +1,81 @@
+import { act, fireEvent, screen, within, renderHook, waitFor } from "@testing-library/react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { createElement, type ReactElement } from "react";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { renderWithIntl } from "@/test/intl";
+import { useUiStore } from "@/stores/useUiStore";
+import type { ChatRoom, ChatRoomsResponse } from "@/types/chat";
+
+/** The Chat icon's unread badge (rooms that notify) and "Mark all chats as read". */
+
+const room = (id: string, unread: number, extra: Partial<ChatRoom> = {}): ChatRoom =>
+  ({ id, name: id, network: null, is_group: false, direct: true, unread, notifications: 0, ts: 1, last: null, avatar: null, ...extra }) as ChatRoom;
+const chat = vi.hoisted(() => ({ rooms: [] as unknown[], muted: [] as string[] }));
+vi.mock("@/hooks/useChat", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/hooks/useChat")>()),
+  useChatConnected: () => true,
+  useChatRooms: () => ({ data: { rooms: chat.rooms, invites: 0 } }),
+}));
+vi.mock("@/hooks/useNotificationPreferences", () => ({ useNotificationPreferences: () => ({ data: { chat_muted_networks: chat.muted } }) }));
+vi.mock("@/hooks/useNavBadges", () => ({ useMailUnread: () => 0, useMarkAllMailRead: () => ({ mutate: vi.fn(), isPending: false }) }));
+vi.mock("@/components/shared/CalendarNavBadge", () => ({ CalendarDot: () => null, useCalendarNavBadge: () => ({ state: null, label: "Calendar", items: [] }) }));
+vi.mock("@/hooks/useDisplayPreferences", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/hooks/useDisplayPreferences")>()),
+  useDisplayPreferences: () => ({ data: { mobile_nav_tabs: null, mobile_compose: "fab" } }),
+  useUpdateDisplayPreferences: () => ({ mutate: vi.fn() }),
+}));
+vi.mock("@/hooks/useMobileNav", () => ({ useMobileNav: () => ({ navigateTo: vi.fn() }) }));
+const api = vi.hoisted(() => ({ apiPost: vi.fn() }));
+vi.mock("@/lib/api", async (importOriginal) => ({ ...(await importOriginal<typeof import("@/lib/api")>()), apiPost: api.apiPost }));
+vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
+
+import { NavRail } from "../NavRail";
+import { BottomTabBar } from "../BottomTabBar";
+import { useMarkAllChatsRead } from "@/hooks/useChatBadge";
+import { CHAT_ROOMS_KEY } from "@/hooks/useChat";
+
+const withQuery = (ui: ReactElement, qc = new QueryClient()) => createElement(QueryClientProvider, { client: qc }, ui);
+
+beforeEach(() => {
+  chat.rooms = [room("a", 2), room("b", 0, { notifications: 3, network: "whatsapp" }), room("muted", 9, { muted: true }), room("low", 4, { low_priority: true }), room("sig", 6, { network: "signal" })];
+  chat.muted = ["signal"];
+  api.apiPost.mockReset();
+  act(() => useUiStore.setState({ viewMode: "mail" }));
+});
+
+describe("Chat icon badge", () => {
+  it("sums the rooms that notify (not muted, low priority or a muted network), in the label too", () => {
+    renderWithIntl(withQuery(<NavRail />), { locale: "sv" });
+    const button = screen.getByRole("button", { name: "Chatt, 5 olästa" });
+    expect(button.querySelector("[data-nav-badge]")?.textContent).toBe("5");
+  });
+
+  it("is on the phone's Chat tab", () => {
+    renderWithIntl(withQuery(<BottomTabBar />));
+    expect(screen.getByRole("button", { name: "Chat, 5 unread" }).querySelector("[data-nav-badge]")?.textContent).toBe("5");
+  });
+
+  it("its menu asks before marking all chats read", async () => {
+    renderWithIntl(withQuery(<NavRail />));
+    fireEvent.contextMenu(screen.getByRole("button", { name: "Chat, 5 unread" }), { clientX: 5, clientY: 5 });
+    fireEvent.click(screen.getByRole("menuitem", { name: "Mark all chats as read" }));
+    const dialog = screen.getByRole("alertdialog");
+    expect(within(dialog).getByText("Mark all chats as read?")).toBeTruthy();
+    expect(api.apiPost).not.toHaveBeenCalled();
+    api.apiPost.mockResolvedValue({ rooms: 4, failed: 0 });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Mark as read" }));
+    await waitFor(() => expect(api.apiPost).toHaveBeenCalledWith("/chat/read-all", {}));
+  });
+});
+
+describe("useMarkAllChatsRead", () => {
+  it("clears the rooms' counts once the server has marked them", async () => {
+    api.apiPost.mockResolvedValue({ rooms: 2, failed: 0 });
+    const qc = new QueryClient();
+    qc.setQueryData<ChatRoomsResponse>(CHAT_ROOMS_KEY, { rooms: [room("a", 2), room("b", 0, { notifications: 1 })], invites: 0 } as unknown as ChatRoomsResponse);
+    const { result } = renderHook(() => useMarkAllChatsRead(), { wrapper: ({ children }) => withQuery(children as ReactElement, qc) });
+    await act(() => result.current.mutateAsync());
+    const rooms = qc.getQueryData<ChatRoomsResponse>(CHAT_ROOMS_KEY)!.rooms;
+    expect(rooms.map((r) => [r.unread, r.notifications])).toEqual([[0, 0], [0, 0]]);
+  });
+});
