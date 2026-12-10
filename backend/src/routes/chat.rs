@@ -66,6 +66,11 @@
 //!   (sender null while it could not be loaded) or null; `thread_root`: the
 //!   thread's root event ID for a message in a thread; `thread_replies`: on
 //!   a root, how many answers the server counts (else null).
+//!   `reactions`: `[{key, count, own, senders: [{user_id, name, own}], image,
+//!   shortcode}]` (see [`super::chat_actions::reactions_json`]); `edited`:
+//!   the text was corrected (`body`/`formatted` are the latest);
+//!   `editable` / `redactable`: the user may edit / delete it (their own;
+//!   the room's features may still say no, see [`super::chat_actions`]).
 //!   `link_previews`: the bridge's previews of links in the message
 //!   (`com.beeper.linkpreviews`) as `[{index, url, title, description, site,
 //!   image: {width, height, mimetype} | null}]`; the picture from `GET
@@ -103,7 +108,10 @@
 //!   new messages (`kind`: `message`, `media`, `edit` or `other`);
 //!   `ChatRoomUpdate {room: Room}` when what the list shows of a room changed
 //!   (at most one per room and second); `ChatBridgeLogin {bridge, login_id,
-//!   step}`.
+//!   step}`; `ChatTimelineChange {room, kind}` when a reaction came or went
+//!   (`reaction`) or a message was deleted (`redaction`).
+//! - Reactions, edits, deletions, forwarding, marked unread and saved
+//!   messages: see [`super::chat_actions`].
 
 use axum::extract::{Path, Query};
 use axum::http::StatusCode;
@@ -677,6 +685,7 @@ pub async fn timeline(
         let latest: serde_json::Value = ev.latest_json().and_then(|r| r.deserialize_as().ok()).unwrap_or_default();
         let link_previews = crate::matrix::media::link_previews(crate::matrix::media::previews_content(&latest["content"]));
         let previews_event = latest["event_id"].as_str().filter(|_| !link_previews.is_empty()).map(str::to_string);
+        let reactions = super::chat_actions::reactions_json(&c, &room, ev, &mut names).await;
         messages.push(json!({
             "event_id": ev.event_id().map(|e| e.to_string()),
             "sender": sender,
@@ -695,6 +704,10 @@ pub async fn timeline(
             "thread_replies": thread_replies,
             "link_previews": link_previews,
             "previews_event": previews_event,
+            "reactions": reactions,
+            "edited": super::chat_actions::edited(ev),
+            "editable": ev.is_editable(),
+            "redactable": super::chat_actions::redactable(ev),
         }));
     }
     Ok(Json(json!({ "messages": messages, "utd": utd, "prev_available": !hit_start })).into_response())

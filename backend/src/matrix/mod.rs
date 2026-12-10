@@ -49,6 +49,9 @@ use matrix_sdk::ruma::api::client::uiaa::{AuthData, RegistrationToken};
 use matrix_sdk::ruma::api::error::ErrorKind;
 use matrix_sdk::ruma::events::room::member::{MembershipState, StrippedRoomMemberEvent};
 use matrix_sdk::ruma::events::room::message::OriginalSyncRoomMessageEvent;
+use matrix_sdk::ruma::events::reaction::OriginalSyncReactionEvent;
+use matrix_sdk::ruma::events::room::redaction::OriginalSyncRoomRedactionEvent;
+use matrix_sdk::event_handler::RawEvent;
 use matrix_sdk::ruma::events::{AnySyncMessageLikeEvent, AnySyncTimelineEvent};
 use matrix_sdk::ruma::{MilliSecondsSinceUnixEpoch, OwnedRoomId, RoomId};
 use matrix_sdk::sync::Notification;
@@ -633,6 +636,41 @@ impl MatrixManager {
                         },
                     )
                     .await;
+                }
+            });
+        }
+
+        // Reactions and deletions change messages already shown: open
+        // rooms load again (nothing to notify). A custom emoji reaction's
+        // shortcode is kept for its tooltip.
+        {
+            let (bus, user, meta) = (self.event_bus.clone(), user.to_string(), meta.clone());
+            client.add_event_handler(move |ev: OriginalSyncReactionEvent, room: Room, raw: RawEvent| {
+                let (bus, user, meta) = (bus.clone(), user.clone(), meta.clone());
+                async move {
+                    let key = &ev.content.relates_to.key;
+                    if key.starts_with("mxc://")
+                        && let Ok(v) = serde_json::from_str::<serde_json::Value>(raw.get())
+                        && let Some(code) = v["content"]["com.beeper.reaction.shortcode"].as_str()
+                    {
+                        meta.set_shortcode(key, code);
+                    }
+                    if ev.origin_server_ts < connected_at {
+                        return;
+                    }
+                    bus.publish(&user, MailEvent::ChatTimelineChange { room: room.room_id().to_string(), kind: "reaction".into() }).await;
+                }
+            });
+        }
+        {
+            let (bus, user) = (self.event_bus.clone(), user.to_string());
+            client.add_event_handler(move |ev: OriginalSyncRoomRedactionEvent, room: Room| {
+                let (bus, user) = (bus.clone(), user.clone());
+                async move {
+                    if ev.origin_server_ts < connected_at {
+                        return;
+                    }
+                    bus.publish(&user, MailEvent::ChatTimelineChange { room: room.room_id().to_string(), kind: "redaction".into() }).await;
                 }
             });
         }

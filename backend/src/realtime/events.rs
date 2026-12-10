@@ -83,6 +83,15 @@ pub enum MailEvent {
     ChatRoomUpdate {
         room: serde_json::Value,
     },
+    /// Something changed on an earlier message in a room (feature `matrix`):
+    /// a reaction came or went (`kind` `reaction`), or a message was deleted
+    /// (`redaction`). Open rooms load their timeline again; nothing is
+    /// notified.
+    #[cfg(feature = "matrix")]
+    ChatTimelineChange {
+        room: String,
+        kind: String,
+    },
     /// A bridge login moved on (feature `matrix`, internal mode): a new QR or
     /// pairing code to show, a step that wants input, `complete`, or
     /// `error` (`{type: "error", errcode, error}`). `step` is the bridge's

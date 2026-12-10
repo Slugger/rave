@@ -5,6 +5,8 @@ pub mod badge;
 #[cfg(feature = "matrix")]
 pub mod chat;
 #[cfg(feature = "matrix")]
+pub mod chat_actions;
+#[cfg(feature = "matrix")]
 pub mod chat_compose;
 #[cfg(feature = "matrix")]
 pub mod chat_media;
@@ -1138,6 +1140,12 @@ pub fn create_router(svc: AppServices) -> Router {
             )
             .route("/chat/connect/external", delete(chat::disconnect_external))
             .route("/chat/crypto/verify", get(chat::verify_state).post(chat::verify_action))
+            .route("/chat/rooms/{id}/events/{event_id}", put(chat_actions::edit).delete(chat_actions::redact))
+            .route("/chat/rooms/{id}/events/{event_id}/reactions", post(chat_actions::react).delete(chat_actions::unreact))
+            .route("/chat/rooms/{id}/events/{event_id}/forward", post(chat_actions::forward))
+            .route("/chat/rooms/{id}/events/{event_id}/follow", post(chat_actions::follow))
+            .route("/chat/rooms/{id}/unread", post(chat_actions::unread))
+            .route("/chat/saved", get(chat_actions::saved).put(chat_actions::save).delete(chat_actions::unsave))
             .route("/chat/rooms/{id}/join", post(chat::join))
             .route("/chat/rooms/{id}/leave", post(chat::leave))
             .layer(middleware::from_fn(auth_guard))
