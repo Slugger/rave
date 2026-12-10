@@ -115,6 +115,10 @@ account logins.
 - **Services separated by Unix users and systemd sandboxing** instead of containers and an
   internal network: give Rave a container of its own.
 - Users, mail and Rave's data have the same format, so per-user exports move between the two.
+- **Chat (beta): your own Matrix account only.** With `MATRIX_EXTERNAL=on` in `rave.env` (new
+  installs have it), users can connect their own Matrix account (matrix.org or another homeserver)
+  under Settings → Chat. The bridges (WhatsApp, Signal, ...) need the Docker stack
+  ([docs/chat.md](chat.md)).
 
 ## Without Proxmox
 

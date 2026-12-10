@@ -66,6 +66,11 @@ Rave reads every variable in [docs/configuration.md](../../docs/configuration.md
 | `TRUSTED_PROXIES` | none | Only a reverse proxy's own address: port 3011 is open to the LAN |
 | `DATA_DIR` | `/data/rave` | Fixed |
 
+**Chat (beta):** with `MATRIX_EXTERNAL=on`, users can connect their own Matrix account (matrix.org
+or another homeserver) under Settings → Chat; off when unset. The internal homeserver and the
+WhatsApp, Signal and other bridges run only in the [Docker stack](../stack/README.md#chat-beta);
+see [docs/chat.md](../../docs/chat.md).
+
 With the built-in mail server, the wiring to it is fixed, as in the stack, whatever the
 environment says: `IMAP_HOST=127.0.0.1` (port 143, no TLS inside the container), `SIEVE_*`,
 `LMTP_*`, the user directory and password helper on `/data/auth/passwd`, the doveadm API,

@@ -196,6 +196,11 @@ systemctl restart dovecot && systemctl start rave
   (`IPAddressDeny=any` in its unit), like the stack's network without a way out.
 - **Same data.** The passwd-file, Maildir layout and Rave data are the same as the stack's, so
   `rave-stack export` / `rave-admin export` archives move between the two.
+- **Chat (beta): your own Matrix account only.** With `MATRIX_EXTERNAL=on` in `rave.env` (new
+  installs have it; add it to an older one and `systemctl restart rave`), users can connect their
+  own Matrix account (matrix.org or another homeserver) under Settings → Chat. The internal
+  homeserver and the WhatsApp, Signal and other bridges run only in the Docker stack
+  ([docs/chat.md](../../docs/chat.md)).
 
 ## Testing
 
