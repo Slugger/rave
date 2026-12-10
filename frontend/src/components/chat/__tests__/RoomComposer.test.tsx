@@ -87,6 +87,36 @@ describe("chat composer", () => {
     expect(sent[0]).toMatchObject({ body: "hello *world*", formatted: "hello <strong>world</strong>", plain: false, mentions: [] });
   });
 
+  it("shows a floating formatting bar over selected text that formats it, and Esc or a collapsed selection hides it", async () => {
+    const { sent } = setup([msg(1)], { ...ROOM, network: "whatsapp", features: { formatting: { bold: 2, italic: 2 }, reply: 2 } });
+    await screen.findByText("message 1");
+    const el = box();
+    el.focus();
+    fireEvent.change(el, { target: { value: "hello world" } });
+    expect(screen.queryByTestId("chat-selection-format-bar")).toBeNull();
+    el.setSelectionRange(6, 11);
+    fireEvent.select(el);
+    const bar = screen.getByTestId("chat-selection-format-bar");
+    // Only what the room takes.
+    expect(within(bar).getAllByRole("button").map((b) => b.getAttribute("aria-label"))).toEqual(["Bold", "Italic"]);
+    // Escape hides it and keeps the selection.
+    fireEvent.keyDown(el, { key: "Escape" });
+    expect(screen.queryByTestId("chat-selection-format-bar")).toBeNull();
+    expect([el.selectionStart, el.selectionEnd]).toEqual([6, 11]);
+    // Selecting again brings it back; the button formats the selection.
+    el.setSelectionRange(0, 5);
+    fireEvent.select(el);
+    fireEvent.click(within(screen.getByTestId("chat-selection-format-bar")).getByLabelText("Bold"));
+    expect(box().value).toBe("*hello* world");
+    // A collapsed selection: no bar.
+    el.setSelectionRange(3, 3);
+    fireEvent.select(el);
+    expect(screen.queryByTestId("chat-selection-format-bar")).toBeNull();
+    fireEvent.click(screen.getByTestId("chat-send"));
+    await waitFor(() => expect(sent).toHaveLength(1));
+    expect(sent[0]).toMatchObject({ body: "*hello* world" });
+  });
+
   it("keeps the Aa toggle for the formatting bar on a phone", async () => {
     fakeViewport(390, 800);
     setup([msg(1)]);

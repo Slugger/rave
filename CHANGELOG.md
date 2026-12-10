@@ -68,7 +68,8 @@ version may change configuration or behaviour. Details of each change are in
   searches them); matching ignores case, accents and look-alike letters, and also checks the
   Matrix ID.
 - **Chat (experimental): the formatting bar** is always shown on a computer (Slack-style); phones
-  keep the "Aa" button. **The emoji picker** shows every emoji in one scrolling list by group
+  keep the "Aa" button. Selecting text shows a small formatting bar over it (Esc hides it).
+  **The emoji picker** shows every emoji in one scrolling list by group
   (recently used first, a tab jumps to a group) and stays inside the window.
 
 - **Cleanup at the source works off a large archive in hours:** it moves at most 2,000 messages a

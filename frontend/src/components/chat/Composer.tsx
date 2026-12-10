@@ -51,6 +51,8 @@ import type { ChatMember, ChatMessage, ChatRoom } from "@/types/chat";
 import { ChatAvatar } from "./ChatAvatar";
 import { pastedFiles } from "./ChatFiles";
 import { useShownLabel } from "./useShownLabel";
+import { createPortal } from "react-dom";
+import { caretRect, placeAboveSelection } from "@/lib/textareaCaret";
 
 const EmojiPicker = dynamic(() => import("@/components/mail/EmojiPicker").then((m) => m.EmojiPicker), { ssr: false });
 
@@ -143,6 +145,43 @@ function applyFormat(kind: FormatKind, text: string, start: number, end: number)
     default:
       return { text, start, end };
   }
+}
+
+/** The floating bar's size, for placing it before it is drawn. */
+const FLOAT_BUTTON = 32;
+const FLOAT_HEIGHT = 40;
+
+/**
+ * The formatting buttons over selected text (as Element and Slack show them): only what the room
+ * takes; mousedown does not take the focus, so the selection stays and the button applies to it.
+ */
+function SelectionFormatBar({
+  pos,
+  kinds,
+  onFormat,
+}: {
+  pos: { left: number; top: number };
+  kinds: FormatKind[];
+  onFormat: (kind: FormatKind) => void;
+}) {
+  const t = useTranslations("chat");
+  if (typeof document === "undefined") return null;
+  return createPortal(
+    <div
+      role="toolbar"
+      aria-label={t("formatting")}
+      data-testid="chat-selection-format-bar"
+      style={{ left: pos.left, top: pos.top }}
+      className="fixed z-[70] flex items-center gap-0.5 rounded-lg border border-border bg-popover p-1 shadow-lg"
+    >
+      {FORMAT_BUTTONS.filter((b) => kinds.includes(b.kind)).map(({ kind, icon: Icon }) => (
+        <ToolButton key={kind} label={t(`format.${kind}`)} onClick={() => onFormat(kind)} testId={`chat-selection-format-${kind}`}>
+          <Icon className="size-4" />
+        </ToolButton>
+      ))}
+    </div>,
+    document.body,
+  );
 }
 
 /** The members matching a typed @-query. */
@@ -402,6 +441,9 @@ export function Composer({
   const [cursor, setCursor] = useState(0);
   const [mentionIdx, setMentionIdx] = useState(0);
   const [mentionDismissed, setMentionDismissed] = useState<number | null>(null);
+  // The floating bar over selected text: where it goes, and a selection Esc closed it for.
+  const [selBar, setSelBar] = useState<{ left: number; top: number } | null>(null);
+  const [selDismissed, setSelDismissed] = useState<string | null>(null);
   const area = useRef<HTMLTextAreaElement>(null);
   const emojiAnchor = useRef<HTMLSpanElement>(null);
   const recorder = useVoiceRecorder();
@@ -488,6 +530,23 @@ export function Composer({
     reset();
   };
 
+  /** Show, move or hide the floating bar for the field's selection. */
+  const trackSelection = (dismissed: string | null = selDismissed) => {
+    const el = area.current;
+    const kinds = FORMAT_BUTTONS.filter((b) => allowed.has(b.kind));
+    if (!el || kinds.length === 0 || document.activeElement !== el || el.selectionStart === el.selectionEnd) {
+      setSelBar(null);
+      return;
+    }
+    if (dismissed === `${el.selectionStart}-${el.selectionEnd}`) {
+      setSelBar(null);
+      return;
+    }
+    const anchor = caretRect(el, el.selectionStart);
+    const size = { width: kinds.length * (FLOAT_BUTTON + 2) + 10, height: FLOAT_HEIGHT };
+    setSelBar(placeAboveSelection(anchor, size, { width: window.innerWidth, height: window.innerHeight }));
+  };
+
   const onKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
     if (mentionOpen && matches.length > 0) {
       if (e.key === "ArrowDown" || e.key === "ArrowUp") {
@@ -505,6 +564,13 @@ export function Composer({
       if (mentionOpen && typing) {
         e.preventDefault();
         setMentionDismissed(typing.start);
+        return;
+      }
+      if (selBar) {
+        e.preventDefault();
+        const el = e.currentTarget;
+        setSelDismissed(`${el.selectionStart}-${el.selectionEnd}`);
+        setSelBar(null);
         return;
       }
       if (replyTo && onCancelReply) {
@@ -541,6 +607,7 @@ export function Composer({
   };
 
   const anyFormat = FORMAT_BUTTONS.some((b) => allowed.has(b.kind));
+  const floatKinds = FORMAT_BUTTONS.filter((b) => allowed.has(b.kind)).map((b) => b.kind);
   const replyName = replyTo ? (replyTo.own ? t("you") : replyTo.sender_name || replyTo.sender) : "";
   const replyText = replyTo ? (labelOf(replyTo) ?? replyTo.body ?? "") : "";
 
@@ -579,6 +646,7 @@ export function Composer({
           canRecord={canRecord}
         />
       )}
+      {selBar && !mentionOpen && <SelectionFormatBar pos={selBar} kinds={floatKinds} onFormat={format} />}
       {mentionOpen && <MentionList members={matches} loading={members.isLoading || searched.isFetching} active={Math.min(mentionIdx, Math.max(0, matches.length - 1))} onPick={pickMention} onHover={setMentionIdx} />}
 
       {replyTo && (
@@ -634,14 +702,24 @@ export function Composer({
             setCursor(e.target.selectionStart ?? e.target.value.length);
             setMentionIdx(0);
           }}
-          onSelect={(e) => setCursor(e.currentTarget.selectionStart ?? 0)}
+          onSelect={(e) => {
+            setCursor(e.currentTarget.selectionStart ?? 0);
+            trackSelection();
+          }}
+          onMouseUp={() => trackSelection()}
+          onKeyUp={(e) => {
+            if (e.key !== "Escape") trackSelection();
+          }}
           onKeyDown={onKeyDown}
           onPaste={(e) => {
             const files = pastedFiles(e);
             if (files) onStage(files);
           }}
           onFocus={() => setFocused(true)}
-          onBlur={() => setFocused(false)}
+          onBlur={() => {
+            setFocused(false);
+            setSelBar(null);
+          }}
           rows={1}
           placeholder={placeholder}
           aria-label={placeholder}
