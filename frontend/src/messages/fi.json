@@ -1791,9 +1791,14 @@
         "contactsWrite": "Muuttaa yhteystietoja",
         "contactsWriteHint": "Luoda, muuttaa ja poistaa yhteystietoja, myös synkronoiduissa osoitekirjoissa (ei vain luku -osoitekirjoissa)",
         "settingsRead": "Lukea asetuksia",
-        "settingsReadHint": "Nähdä lomavastaajasi, suodattimesi ja tunnisteesi; ei koskaan muuta niitä"
+        "settingsReadHint": "Nähdä lomavastaajasi, suodattimesi ja tunnisteesi; ei koskaan muuta niitä",
+        "chatRead": "Lukea keskusteluja",
+        "chatReadHint": "Listata keskustelusi, lukea ja hakea niiden viestejä (WhatsApp, Signal, Slack ja muut Raven keskustelut)",
+        "chatSend": "Lähettää chat-viestejä",
+        "chatSendHint": "Lähettää viestejä sinun nimissäsi WhatsAppissa, Slackissa ja muissa keskusteluissasi, heti ja ilman perumista"
       },
       "sendWarning": "Agentti, joka saa lähettää, voi lähettää postia nimissäsi ilman että luet sitä ensin, ja sen lukema posti voi yrittää huijata sitä. Valitse tämä vain agentille, johon luotat; luonnosten tarkistaminen itse on turvallisempaa.",
+      "chatSendWarning": "Agentti, joka saa lähettää chat-viestejä, kirjoittaa sinun nimissäsi perheelle, ystäville ja työkavereille WhatsAppissa, Slackissa ja muissa verkoissa. Viestit lähtevät heti eikä niitä voi perua. Valitse tämä vain agentille, johon luotat.",
       "noScope": "Valitse vähintään yksi oikeus.",
       "createdFor": "Tunnus kohteelle {name}:",
       "tokenLabel": "Tunnus",

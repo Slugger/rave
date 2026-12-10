@@ -45,7 +45,8 @@ struct Setup {
 impl Default for Setup {
     fn default() -> Self {
         Self {
-            scopes: "mail.read mail.draft mail.organize mail.send calendar.read calendar.write tasks.read tasks.write contacts.read contacts.write settings.read",
+            // Every MCP scope this build has (chat's too with the `matrix` feature).
+            scopes: Box::leak(tokens::MCP_SCOPES.join(" ").into_boxed_str()),
             mock: MockImapClient::new(),
             limits: McpLimits::default(),
             login_kept: true,
@@ -1806,4 +1807,81 @@ async fn new_scopes_are_offered_for_tokens() {
     let (status, v) = create_token(&app, &headers, json!({ "name": "Agent", "scopes": ["settings.read", "contacts.write", "contacts.read", "mail.read"] })).await;
     assert_eq!(status, StatusCode::CREATED, "{v}");
     assert_eq!(v["scope"], "mail.read contacts.read contacts.write settings.read");
+}
+
+// ---------------------------------------------------------------------------
+// Chat (feature `matrix`): scopes, limits; no Matrix server here, so the
+// tools that pass their checks say chat is not set up
+// ---------------------------------------------------------------------------
+
+#[cfg(feature = "matrix")]
+const CHAT_TOOLS: &[(&str, &str)] = &[
+    ("chat_list_rooms", "chat.read"),
+    ("chat_read_messages", "chat.read"),
+    ("chat_search", "chat.read"),
+    ("chat_send_message", "chat.send"),
+    ("chat_open_direct", "chat.send"),
+];
+
+#[cfg(feature = "matrix")]
+#[tokio::test]
+async fn each_chat_tool_needs_its_scope() {
+    let args = json!({ "room": "!r:chat.example.com", "query": "lunch", "body": "Hello", "user_id": "@zoe:chat.example.com" });
+    for (name, scope) in CHAT_TOOLS {
+        assert_eq!(crate::mcp::tool_scope(name), Some(*scope), "{name}");
+        let others: Vec<&str> = tokens::MCP_SCOPES.iter().copied().filter(|s| s != scope).collect();
+        let scopes: &'static str = Box::leak(others.join(" ").into_boxed_str());
+        let e = env(Setup { scopes, ..Setup::default() }).await;
+        assert!(!tool_names(&rpc(&e, "tools/list", json!({})).await).iter().any(|n| n == name), "{name} hidden");
+        let (err, text) = tool(&e, name, args.clone()).await;
+        assert!(err && text.contains(scope), "{name}: {text}");
+    }
+
+    let e = env(Setup { scopes: "chat.read", ..Setup::default() }).await;
+    assert_eq!(tool_names(&rpc(&e, "tools/list", json!({})).await), ["chat_list_rooms", "chat_read_messages", "chat_search"]);
+    let e = env(Setup { scopes: "chat.send", ..Setup::default() }).await;
+    let list = rpc(&e, "tools/list", json!({})).await;
+    assert_eq!(tool_names(&list), ["chat_send_message", "chat_open_direct"]);
+    for t in list["result"]["tools"].as_array().unwrap() {
+        assert_eq!(t["annotations"]["openWorldHint"], true, "{}", t["name"]);
+        assert_eq!(t["annotations"]["readOnlyHint"], false);
+    }
+    let init = rpc(&e, "initialize", json!({ "protocolVersion": "2025-06-18" })).await;
+    assert!(init["result"]["instructions"].as_str().unwrap().contains("chat_send_message"));
+}
+
+#[cfg(feature = "matrix")]
+#[tokio::test]
+async fn chat_tools_without_chat_say_so() {
+    let e = env(Setup { scopes: "chat.read chat.send", ..Setup::default() }).await;
+    for (name, _) in CHAT_TOOLS {
+        let (err, text) = tool(&e, name, json!({ "room": "!r:chat.example.com", "query": "lunch", "body": "Hello", "user_id": "@zoe:chat.example.com" })).await;
+        assert!(err && text.contains("not set up"), "{name}: {text}");
+    }
+    // Checked before chat is reached: the text's length, a cursor.
+    let (err, text) = tool(&e, "chat_send_message", json!({ "room": "!r:chat.example.com", "body": "x".repeat(4001) })).await;
+    assert!(err && text.contains("at most 4000"), "{text}");
+    let (err, text) = tool(&e, "chat_read_messages", json!({ "room": "!r:chat.example.com", "before": "bogus" })).await;
+    assert!(err && text.contains("next_before"), "{text}");
+    // The audit log has the room but never the text.
+    let (err, _) = tool(&e, "chat_send_message", json!({ "room": "!r:chat.example.com", "body": "Secret plans for Friday" })).await;
+    assert!(err);
+    let rows = audit_rows(&e);
+    let last = rows.last().unwrap();
+    assert_eq!(last.0, "chat_send_message");
+    assert!(last.3.contains("!r:chat.example.com") && !last.3.contains("Secret") && last.3.contains("[23 chars]"), "{}", last.3);
+}
+
+#[cfg(feature = "matrix")]
+#[tokio::test]
+async fn chat_sends_are_rate_limited_per_token() {
+    let limits = McpLimits { chat_sends_per_minute: 1, ..Default::default() };
+    let e = env(Setup { scopes: "chat.read chat.send", limits, ..Setup::default() }).await;
+    let args = json!({ "room": "!r:chat.example.com", "body": "Hello" });
+    let (err, text) = tool(&e, "chat_send_message", args.clone()).await;
+    assert!(err && text.contains("not set up"), "the first counts: {text}");
+    let (err, text) = tool(&e, "chat_open_direct", json!({ "room": "!r:chat.example.com", "user_id": "@zoe:chat.example.com" })).await;
+    assert!(err && text.contains("Chat send limit"), "opening a chat counts too: {text}");
+    let (err, text) = tool(&e, "chat_list_rooms", json!({})).await;
+    assert!(err && text.contains("not set up"), "reading is not limited by it: {text}");
 }

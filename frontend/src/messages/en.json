@@ -1791,9 +1791,14 @@
         "contactsWrite": "Change contacts",
         "contactsWriteHint": "Create, change and delete contacts, also in your synced address books (not read-only ones)",
         "settingsRead": "Read settings",
-        "settingsReadHint": "See your vacation reply, filters and tags; never changes them"
+        "settingsReadHint": "See your vacation reply, filters and tags; never changes them",
+        "chatRead": "Read chats",
+        "chatReadHint": "List your chats, read their messages and search them (WhatsApp, Signal, Slack and the other chats in Rave)",
+        "chatSend": "Send chat messages",
+        "chatSendHint": "Send messages as you on WhatsApp, Slack and your other chats, at once and with no undo"
       },
       "sendWarning": "An agent that may send can send mail in your name without you reading it first, and mail it reads may try to trick it. Only tick this for an agent you trust; reviewing its drafts yourself is safer.",
+      "chatSendWarning": "An agent that may send chat messages writes as you to family, friends and colleagues on WhatsApp, Slack and the other networks. Messages go at once and cannot be called back. Only tick this for an agent you trust.",
       "noScope": "Tick at least one permission.",
       "createdFor": "Token for {name}:",
       "tokenLabel": "Token",

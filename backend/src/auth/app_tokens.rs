@@ -35,6 +35,12 @@ pub const SCOPE_CONTACTS_WRITE: &str = "contacts.write";
 /// Reading the user's own settings (vacation reply, filters, tags); there is
 /// no scope that changes them.
 pub const SCOPE_SETTINGS_READ: &str = "settings.read";
+/// Reading the user's chats (feature `matrix`).
+#[cfg(feature = "matrix")]
+pub const SCOPE_CHAT_READ: &str = "chat.read";
+/// Sending chat messages as the user (feature `matrix`).
+#[cfg(feature = "matrix")]
+pub const SCOPE_CHAT_SEND: &str = "chat.send";
 pub const MCP_SCOPES: &[&str] = &[
     SCOPE_MAIL_READ,
     SCOPE_MAIL_DRAFT,
@@ -47,6 +53,10 @@ pub const MCP_SCOPES: &[&str] = &[
     SCOPE_CONTACTS_READ,
     SCOPE_CONTACTS_WRITE,
     SCOPE_SETTINGS_READ,
+    #[cfg(feature = "matrix")]
+    SCOPE_CHAT_READ,
+    #[cfg(feature = "matrix")]
+    SCOPE_CHAT_SEND,
 ];
 
 /// Whether a token's scope list makes it an MCP token.
@@ -295,6 +305,13 @@ mod tests {
         assert!(mcp_scope_list(&[]).is_err());
         assert!(mcp_scope_list(&[SCOPE_UNREAD.into()]).is_err(), "a badge scope never joins MCP scopes");
         assert!(mcp_scope_list(&["mail.read".into(), "mail.everything".into()]).is_err());
+    }
+
+    #[cfg(feature = "matrix")]
+    #[test]
+    fn chat_scopes_are_mcp_scopes() {
+        assert!(is_mcp(SCOPE_CHAT_READ) && is_mcp(SCOPE_CHAT_SEND));
+        assert_eq!(mcp_scope_list(&["chat.send".into(), "chat.read".into(), "mail.read".into()]).unwrap(), "mail.read chat.read chat.send");
     }
 
     #[test]

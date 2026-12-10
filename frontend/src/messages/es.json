@@ -1791,9 +1791,14 @@
         "contactsWrite": "Cambiar contactos",
         "contactsWriteHint": "Crear, cambiar y eliminar contactos, también en tus libretas de direcciones sincronizadas (no en las de solo lectura)",
         "settingsRead": "Leer ajustes",
-        "settingsReadHint": "Ver tu respuesta automática de vacaciones, tus filtros y etiquetas; nunca los cambia"
+        "settingsReadHint": "Ver tu respuesta automática de vacaciones, tus filtros y etiquetas; nunca los cambia",
+        "chatRead": "Leer chats",
+        "chatReadHint": "Ver tus chats, leer y buscar en sus mensajes (WhatsApp, Signal, Slack y los demás chats de Rave)",
+        "chatSend": "Enviar mensajes de chat",
+        "chatSendHint": "Enviar mensajes en tu nombre en WhatsApp, Slack y tus otros chats, al instante y sin deshacer"
       },
       "sendWarning": "Un agente que puede enviar puede mandar correo en tu nombre sin que lo leas antes, y el correo que lee puede intentar engañarlo. Marca esto solo para un agente de confianza; revisar tú mismo sus borradores es más seguro.",
+      "chatSendWarning": "Un agente que puede enviar mensajes de chat escribe en tu nombre a familia, amigos y compañeros en WhatsApp, Slack y las demás redes. Los mensajes salen al instante y no se pueden recuperar. Marca esto solo para un agente de confianza.",
       "noScope": "Marca al menos un permiso.",
       "createdFor": "Token para {name}:",
       "tokenLabel": "Token",

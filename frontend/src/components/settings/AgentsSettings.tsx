@@ -17,6 +17,7 @@ import {
   type CreatedAppToken,
   type McpScope,
 } from "@/hooks/useAppTokens";
+import { useChatAvailable } from "@/hooks/useChat";
 import { useTranslations } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
 import { formatAgo, formatDateTime } from "./format";
@@ -26,7 +27,7 @@ import { copyText } from "@/lib/clipboard";
 /**
  * Ticked when the form opens: reading mail, contacts and settings, drafting,
  * and reading the calendar and tasks. Never sending, nor changing the
- * calendar, tasks or contacts.
+ * calendar, tasks or contacts, nor chat (personal: family and work chats).
  */
 export const DEFAULT_SCOPES: McpScope[] = ["mail.read", "mail.draft", "calendar.read", "tasks.read", "contacts.read", "settings.read"];
 
@@ -41,7 +42,9 @@ type ScopeKey =
   | "tasksWrite"
   | "contactsRead"
   | "contactsWrite"
-  | "settingsRead";
+  | "settingsRead"
+  | "chatRead"
+  | "chatSend";
 
 /** Message keys of the scopes (settings.agents.scopes.*). */
 const SCOPE_KEYS: Record<McpScope, ScopeKey> = {
@@ -56,7 +59,17 @@ const SCOPE_KEYS: Record<McpScope, ScopeKey> = {
   "contacts.read": "contactsRead",
   "contacts.write": "contactsWrite",
   "settings.read": "settingsRead",
+  "chat.read": "chatRead",
+  "chat.send": "chatSend",
 };
+
+/** Scopes that send something in the user's name (marked in amber). */
+const SENDING: readonly McpScope[] = ["mail.send", "chat.send"];
+
+/** The scopes offered: the chat ones only when this server has chat. */
+export function offeredScopes(chat: boolean): McpScope[] {
+  return MCP_SCOPES.filter((s) => chat || !s.startsWith("chat."));
+}
 
 /** Where AI clients reach this server: `<origin><BASE_PATH>/api/mcp`. */
 export function mcpEndpoint(origin: string = typeof window === "undefined" ? "" : window.location.origin): string {
@@ -146,6 +159,7 @@ export function AgentsSettings() {
   const [name, setName] = useState("");
   const [scopes, setScopes] = useState<McpScope[]>(DEFAULT_SCOPES);
   const [created, setCreated] = useState<CreatedAppToken | null>(null);
+  const offered = offeredScopes(useChatAvailable());
 
   const endpoint = mcpEndpoint();
   const snippets = setupSnippets(endpoint, created?.token ?? "YOUR_TOKEN");
@@ -249,7 +263,7 @@ export function AgentsSettings() {
             <fieldset>
               <legend className="text-sm font-medium">{t("scopesLabel")}</legend>
               <div className="mt-1">
-                {MCP_SCOPES.map((s) => (
+                {offered.map((s) => (
                   <CheckRow key={s} checked={scopes.includes(s)} onChange={() => toggle(s)}>
                     <span className="block">{scopeLabel(s)}</span>
                     <span className="block text-xs text-muted-foreground">{ts(`${SCOPE_KEYS[s]}Hint`)}</span>
@@ -261,6 +275,12 @@ export function AgentsSettings() {
               <p role="alert" className="flex items-start gap-2 rounded-md bg-amber-500/10 px-3 py-2 text-xs text-amber-700 dark:text-amber-400">
                 <AlertTriangle className="mt-0.5 size-3.5 shrink-0" />
                 {t("sendWarning")}
+              </p>
+            )}
+            {scopes.includes("chat.send") && (
+              <p role="alert" className="flex items-start gap-2 rounded-md bg-amber-500/10 px-3 py-2 text-xs text-amber-700 dark:text-amber-400">
+                <AlertTriangle className="mt-0.5 size-3.5 shrink-0" />
+                {t("chatSendWarning")}
               </p>
             )}
             {scopes.length === 0 && <p className="text-xs text-destructive">{t("noScope")}</p>}
@@ -294,7 +314,7 @@ export function AgentsSettings() {
                     key={s}
                     className={cn(
                       "rounded border px-1.5 py-0.5 text-[11px]",
-                      s === "mail.send" ? "border-amber-500/40 text-amber-700 dark:text-amber-400" : "border-border text-muted-foreground",
+                      SENDING.includes(s) ? "border-amber-500/40 text-amber-700 dark:text-amber-400" : "border-border text-muted-foreground",
                     )}
                   >
                     {scopeLabel(s)}

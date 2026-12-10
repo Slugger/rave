@@ -1,7 +1,7 @@
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { renderWithIntl } from "@/test/intl";
-import { AgentsSettings, mcpEndpoint, setupSnippets } from "../AgentsSettings";
+import { AgentsSettings, mcpEndpoint, offeredScopes, setupSnippets } from "../AgentsSettings";
 
 const h = vi.hoisted(() => ({
   create: vi.fn(),
@@ -9,6 +9,7 @@ const h = vi.hoisted(() => ({
   tokens: [] as unknown[],
   audit: [] as unknown[],
   demo: false,
+  chat: false,
   enabled: [] as boolean[],
 }));
 
@@ -27,6 +28,7 @@ vi.mock("@/hooks/useAppTokens", async (importOriginal) => {
 });
 
 vi.mock("@/hooks/usePgp", () => ({ useServerCapability: (cap: string) => cap === "demo" && h.demo }));
+vi.mock("@/hooks/useChat", () => ({ useChatAvailable: () => h.chat }));
 vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
 
 const now = Math.floor(Date.now() / 1000);
@@ -38,6 +40,7 @@ describe("AgentsSettings", () => {
     h.create.mockReset();
     h.revoke.mockReset();
     h.demo = false;
+    h.chat = false;
     h.enabled = [];
     h.tokens = [
       { id: "aa", name: "Claude laptop", scope: "mail.read mail.draft calendar.read", created_at: now - 86400, last_used_at: now - 600 },
@@ -149,14 +152,45 @@ describe("AgentsSettings", () => {
 
   it("has every permission's label and explanation in all eleven languages", () => {
     const all = import.meta.glob("@/messages/*.json", { eager: true, import: "default" }) as Record<string, { settings: { agents: { scopes: Record<string, string> } } }>;
-    const keys = ["contactsRead", "contactsWrite", "settingsRead", "mailRead", "tasksWrite", "calendarWrite"];
+    const keys = ["contactsRead", "contactsWrite", "settingsRead", "mailRead", "tasksWrite", "calendarWrite", "chatRead", "chatSend"];
     expect(Object.keys(all)).toHaveLength(11);
     for (const [file, m] of Object.entries(all)) {
       for (const k of keys) {
         expect(m.settings.agents.scopes[k], `${file} ${k}`).toBeTruthy();
         expect(m.settings.agents.scopes[`${k}Hint`], `${file} ${k}Hint`).toBeTruthy();
       }
+      expect((m.settings.agents as unknown as Record<string, string>).chatSendWarning, `${file} chatSendWarning`).toBeTruthy();
     }
+  });
+
+  it("offers chat permissions only when the server has chat, never ticked, warning about sending", () => {
+    expect(offeredScopes(false).some((s) => s.startsWith("chat."))).toBe(false);
+    expect(offeredScopes(true)).toContain("chat.send");
+    render(<AgentsSettings />);
+    fireEvent.click(screen.getByRole("button", { name: /New agent token/ }));
+    expect(screen.queryByRole("checkbox", { name: /Read chats/ })).toBeNull();
+  });
+
+  it("creates a token that may read and send chat messages", () => {
+    h.chat = true;
+    h.tokens = [{ id: "ff", name: "Chat helper", scope: "chat.read chat.send", created_at: now - 60, last_used_at: null }];
+    render(<AgentsSettings />);
+    const row = screen.getByTestId("mcp-token-row");
+    expect(within(row).getByText("Read chats")).toBeDefined();
+    expect(within(row).getByText("Send chat messages").className).toMatch(/amber/);
+    fireEvent.click(screen.getByRole("button", { name: /New agent token/ }));
+    const form = screen.getByTestId("mcp-token-form");
+    const box = (label: string) => within(form).getByRole("checkbox", { name: new RegExp(label) });
+    expect(box("Read chats").getAttribute("aria-checked")).toBe("false");
+    expect(box("Send chat messages").getAttribute("aria-checked")).toBe("false");
+    expect(within(form).getByText(/at once and with no undo/)).toBeDefined();
+    expect(screen.queryByRole("alert")).toBeNull();
+    fireEvent.click(box("Read chats"));
+    fireEvent.click(box("Send chat messages"));
+    expect(screen.getByRole("alert").textContent).toMatch(/cannot be called back/);
+    fireEvent.change(screen.getByLabelText("Token name"), { target: { value: "Chat helper" } });
+    fireEvent.click(within(form).getByRole("button", { name: "Create" }));
+    expect(h.create.mock.calls[0][0].scopes).toEqual(["mail.read", "mail.draft", "calendar.read", "tasks.read", "contacts.read", "settings.read", "chat.read", "chat.send"]);
   });
 
   it("revokes a token after confirming", () => {
@@ -215,5 +249,6 @@ describe("AgentsSettings", () => {
     expect(screen.getByRole("checkbox", { name: /Läsa kontakter/ }).getAttribute("aria-checked")).toBe("true");
     expect(screen.getByRole("checkbox", { name: /Ändra kontakter/ }).getAttribute("aria-checked")).toBe("false");
     expect(screen.getByRole("checkbox", { name: /Läsa inställningar/ }).getAttribute("aria-checked")).toBe("true");
+    expect(screen.queryByRole("checkbox", { name: /Läsa chattar/ })).toBeNull();
   });
 });
