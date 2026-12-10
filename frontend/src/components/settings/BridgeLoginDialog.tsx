@@ -259,6 +259,9 @@ function AppSignIn({
       >
         {message}
       </p>
+      <p className="text-xs text-muted-foreground" data-testid="bridge-app-google">
+        {t("appSignInNoGoogle")}
+      </p>
     </div>
   );
 }

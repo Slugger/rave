@@ -2036,6 +2036,7 @@
       "cookiesSecurity": "Estos valores inician sesión como tú. Van al puente de {network} de este servidor, que los guarda para seguir conectado; quien administra este servidor podría usarlos.",
       "appSignIn": "Iniciar sesión en la app",
       "appSignInHint": "Abre la página de inicio de sesión de {network} en la app. Cuando hayas iniciado sesión, la app recoge lo necesario y vuelve aquí.",
+      "appSignInNoGoogle": "«Iniciar sesión con Google» no funciona aquí: Google rechaza los inicios de sesión dentro de apps. Inicia sesión con tu correo electrónico (el servicio te envía un código).",
       "appSignInWaiting": "Termina de iniciar sesión en la app…",
       "appSignInCancelled": "Se canceló el inicio de sesión en la app.",
       "appSignInBusy": "Ya hay un inicio de sesión abierto en la app.",

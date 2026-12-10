@@ -2036,6 +2036,7 @@
       "cookiesSecurity": "Met deze waarden word je aangemeld als jezelf. Ze gaan naar de {network}-brug op deze server, die ze bewaart om verbonden te blijven; wie deze server beheert, zou ze kunnen gebruiken.",
       "appSignIn": "Inloggen in de app",
       "appSignInHint": "Opent de inlogpagina van {network} in de app. Zodra je bent ingelogd, haalt de app op wat nodig is en komt hier terug.",
+      "appSignInNoGoogle": "‘Inloggen met Google’ werkt hier niet: Google weigert inloggen binnen apps. Log in met je e-mailadres (de dienst stuurt je een code).",
       "appSignInWaiting": "Rond het inloggen af in de app…",
       "appSignInCancelled": "Het inloggen in de app is geannuleerd.",
       "appSignInBusy": "Er staat al een inlogscherm open in de app.",

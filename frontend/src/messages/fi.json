@@ -2036,6 +2036,7 @@
       "cookiesSecurity": "Nämä arvot kirjautuvat sinuna. Ne menevät tämän palvelimen {network}-sillalle, joka säilyttää ne pysyäkseen yhteydessä; palvelimen ylläpitäjä voisi käyttää niitä.",
       "appSignIn": "Kirjaudu sovelluksessa",
       "appSignInHint": "Avaa palvelun {network} kirjautumissivun sovelluksessa. Kun olet kirjautunut, sovellus poimii tarvittavat tiedot ja palaa tänne.",
+      "appSignInNoGoogle": "”Kirjaudu Googlella” ei toimi tässä: Google estää kirjautumiset sovellusten sisällä. Kirjaudu sen sijaan sähköpostiosoitteellasi (palvelu lähettää koodin).",
       "appSignInWaiting": "Viimeistele kirjautuminen sovelluksessa…",
       "appSignInCancelled": "Kirjautuminen sovelluksessa peruttiin.",
       "appSignInBusy": "Sovelluksessa on jo kirjautuminen auki.",

@@ -2036,6 +2036,7 @@
       "cookiesSecurity": "Disse værdier logger ind som dig. De sendes til {network}-broen på denne server, som gemmer dem for at holde forbindelsen; den, der driver serveren, kan bruge dem.",
       "appSignIn": "Log ind i appen",
       "appSignInHint": "Åbner login-siden for {network} i appen. Når du er logget ind, henter appen det nødvendige og vender tilbage hertil.",
+      "appSignInNoGoogle": "“Log ind med Google” virker ikke her: Google afviser login inde i apps. Log ind med din e-mailadresse i stedet (tjenesten sender dig en kode).",
       "appSignInWaiting": "Gør login færdigt i appen…",
       "appSignInCancelled": "Login i appen blev annulleret.",
       "appSignInBusy": "Et login er allerede åbent i appen.",

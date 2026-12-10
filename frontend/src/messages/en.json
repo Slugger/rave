@@ -2036,6 +2036,7 @@
       "cookiesSecurity": "These values sign in as you. They go to the {network} bridge on this server, which keeps them to stay connected; whoever runs this server could use them.",
       "appSignIn": "Sign in in the app",
       "appSignInHint": "Opens {network}'s sign-in page in the app. Once you're signed in, the app picks up what is needed and comes back here.",
+      "appSignInNoGoogle": "“Sign in with Google” does not work here: Google refuses sign-ins inside apps. Sign in with your email address instead (the network sends you a code).",
       "appSignInWaiting": "Finish signing in in the app…",
       "appSignInCancelled": "The sign-in in the app was cancelled.",
       "appSignInBusy": "A sign-in is already open in the app.",

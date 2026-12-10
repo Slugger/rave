@@ -2036,6 +2036,7 @@
       "cookiesSecurity": "Ces valeurs vous connectent en votre nom. Elles vont au pont {network} de ce serveur, qui les garde pour rester connecté ; la personne qui gère ce serveur pourrait les utiliser.",
       "appSignIn": "Se connecter dans l'app",
       "appSignInHint": "Ouvre la page de connexion de {network} dans l'app. Une fois connecté, l'app récupère ce qu'il faut et revient ici.",
+      "appSignInNoGoogle": "« Se connecter avec Google » ne fonctionne pas ici : Google refuse les connexions dans les applications. Connectez-vous plutôt avec votre adresse e-mail (le service vous envoie un code).",
       "appSignInWaiting": "Terminez la connexion dans l'app…",
       "appSignInCancelled": "La connexion dans l'app a été annulée.",
       "appSignInBusy": "Une connexion est déjà ouverte dans l'app.",

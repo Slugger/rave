@@ -2036,6 +2036,7 @@
       "cookiesSecurity": "Diese Werte melden dich an. Sie gehen an die {network}-Bridge auf diesem Server, die sie behält, um verbunden zu bleiben; wer diesen Server betreibt, könnte sie nutzen.",
       "appSignIn": "In der App anmelden",
       "appSignInHint": "Öffnet die Anmeldeseite von {network} in der App. Sobald du angemeldet bist, übernimmt die App das Nötige und kehrt hierher zurück.",
+      "appSignInNoGoogle": "„Mit Google anmelden“ funktioniert hier nicht: Google lehnt Anmeldungen in Apps ab. Melde dich stattdessen mit deiner E-Mail-Adresse an (der Dienst schickt dir einen Code).",
       "appSignInWaiting": "Schließe die Anmeldung in der App ab …",
       "appSignInCancelled": "Die Anmeldung in der App wurde abgebrochen.",
       "appSignInBusy": "In der App ist bereits eine Anmeldung offen.",

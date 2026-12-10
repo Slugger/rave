@@ -2036,6 +2036,7 @@
       "cookiesSecurity": "De här värdena loggar in som du. De går till {network}-bryggan på den här servern, som sparar dem för att hålla anslutningen; den som driver servern skulle kunna använda dem.",
       "appSignIn": "Logga in i appen",
       "appSignInHint": "Öppnar inloggningssidan för {network} i appen. När du har loggat in hämtar appen det som behövs och kommer tillbaka hit.",
+      "appSignInNoGoogle": "”Logga in med Google” fungerar inte här: Google stoppar inloggningar inuti appar. Logga in med din e-postadress i stället (tjänsten skickar en kod).",
       "appSignInWaiting": "Logga in färdigt i appen…",
       "appSignInCancelled": "Inloggningen i appen avbröts.",
       "appSignInBusy": "En inloggning är redan öppen i appen.",

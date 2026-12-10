@@ -2036,6 +2036,7 @@
       "cookiesSecurity": "Questi valori accedono a tuo nome. Vanno al bridge {network} di questo server, che li conserva per restare connesso; chi gestisce il server potrebbe usarli.",
       "appSignIn": "Accedi nell'app",
       "appSignInHint": "Apre la pagina di accesso di {network} nell'app. Dopo l'accesso, l'app raccoglie ciò che serve e torna qui.",
+      "appSignInNoGoogle": "«Accedi con Google» qui non funziona: Google rifiuta gli accessi all'interno delle app. Accedi invece con il tuo indirizzo email (il servizio ti invia un codice).",
       "appSignInWaiting": "Completa l'accesso nell'app…",
       "appSignInCancelled": "L'accesso nell'app è stato annullato.",
       "appSignInBusy": "Un accesso è già aperto nell'app.",
