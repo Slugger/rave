@@ -108,7 +108,16 @@
     "search": "Zoeken",
     "settings": "Instellingen",
     "tasks": "Taken",
-    "chat": "Chat"
+    "chat": "Chat",
+    "unreadLabel": "{label}, {count} ongelezen",
+    "markAllMailRead": "Alles als gelezen markeren",
+    "markAllMailReadTitle": "{count, plural, one {# ongelezen bericht als gelezen markeren?} other {# ongelezen berichten als gelezen markeren?}}",
+    "markAllMailReadDescription": "Ongelezen e-mail in al je mappen wordt als gelezen gemarkeerd, behalve in Spam, Prullenbak, Concepten en Verzonden.",
+    "markAllMailReadConfirm": "Als gelezen markeren",
+    "marking": "Markeren…",
+    "markedAllMailRead": "{count, plural, =0 {Niets te markeren} one {# bericht als gelezen gemarkeerd} other {# berichten als gelezen gemarkeerd}}",
+    "markAllMailReadPartly": "{count, plural, one {# map kon niet worden gemarkeerd} other {# mappen konden niet worden gemarkeerd}}",
+    "markAllMailReadFailed": "Kon de e-mail niet als gelezen markeren"
   },
   "swipe": {
     "actions": {

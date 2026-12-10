@@ -53,6 +53,8 @@ pub struct MockImapClient {
     pub created_folders: Mutex<Vec<String>>,
     /// Every `fetch_body` call: (folder, uid).
     pub body_fetches: Mutex<Vec<(String, u32)>>,
+    /// Every folder `mark_all_read` marked, in order.
+    pub marked_all_read: Mutex<Vec<String>>,
     /// `append_import` of a message containing one of these refuses it.
     refused_appends: Mutex<Vec<String>>,
     /// The login of every call, for checks of which server a password goes to.
@@ -103,6 +105,7 @@ impl MockImapClient {
             missing_folders: Mutex::new(Vec::new()),
             created_folders: Mutex::new(Vec::new()),
             body_fetches: Mutex::new(Vec::new()),
+            marked_all_read: Mutex::new(Vec::new()),
             refused_appends: Mutex::new(Vec::new()),
             logins: Mutex::new(Vec::new()),
             no_appenduid: Mutex::new(false),
@@ -912,12 +915,13 @@ impl ImapClient for MockImapClient {
     async fn mark_all_read(
         &self,
         creds: &ImapCredentials,
-        _folder: &str,
+        folder: &str,
     ) -> Result<(), ImapError> {
         self.note_login(creds);
         if let Some(ref err) = *self.should_fail.lock().unwrap() {
             return Err(clone_error(err));
         }
+        self.marked_all_read.lock().unwrap().push(folder.to_string());
         Ok(())
     }
 

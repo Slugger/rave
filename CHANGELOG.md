@@ -42,9 +42,15 @@ version may change configuration or behaviour. Details of each change are in
   files in its composer, to check and send.
 - **Android app: the camera in file pickers.** Choosing a picture or video (also in mail
   attachments) offers the camera next to the files; the chat's "Camera" opens it directly.
+- **Unread count on the Mail icon** (the left rail on the desktop, the bottom bar on phones), as
+  the tab title counts it. A right-click, a long press or Shift+F10 on the icon offers **Mark all as
+  read**: after asking (with how many), every folder is marked read except Junk, Trash, Drafts and
+  Sent (`POST /api/folders/mark-all-read`).
 
 ### Changed
 
+- The unread count in the tab title, on the favicon and on the app icon no longer counts the Drafts
+  and Sent folders (by their special-use attribute).
 - The SQLite built into the server is 3.54.1 (was 3.49.1; rusqlite 0.41, refinery 0.10). Existing
   databases open as they are: no migrations, and the migration history is read unchanged.
 

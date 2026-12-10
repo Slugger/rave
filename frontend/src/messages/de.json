@@ -108,7 +108,16 @@
     "search": "Suche",
     "settings": "Einstellungen",
     "tasks": "Aufgaben",
-    "chat": "Chat"
+    "chat": "Chat",
+    "unreadLabel": "{label}, {count} ungelesen",
+    "markAllMailRead": "Alle als gelesen markieren",
+    "markAllMailReadTitle": "{count, plural, one {# ungelesene Nachricht als gelesen markieren?} other {# ungelesene Nachrichten als gelesen markieren?}}",
+    "markAllMailReadDescription": "Ungelesene E-Mails in allen Ordnern werden als gelesen markiert, außer in Spam, Papierkorb, Entwürfe und Gesendet.",
+    "markAllMailReadConfirm": "Als gelesen markieren",
+    "marking": "Wird markiert…",
+    "markedAllMailRead": "{count, plural, =0 {Nichts zu markieren} one {# Nachricht als gelesen markiert} other {# Nachrichten als gelesen markiert}}",
+    "markAllMailReadPartly": "{count, plural, one {# Ordner konnte nicht markiert werden} other {# Ordner konnten nicht markiert werden}}",
+    "markAllMailReadFailed": "Die E-Mails konnten nicht als gelesen markiert werden"
   },
   "swipe": {
     "actions": {

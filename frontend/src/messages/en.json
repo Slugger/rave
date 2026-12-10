@@ -108,7 +108,16 @@
     "search": "Search",
     "settings": "Settings",
     "tasks": "Tasks",
-    "chat": "Chat"
+    "chat": "Chat",
+    "unreadLabel": "{label}, {count} unread",
+    "markAllMailRead": "Mark all as read",
+    "markAllMailReadTitle": "{count, plural, one {Mark # unread message as read?} other {Mark # unread messages as read?}}",
+    "markAllMailReadDescription": "Unread mail in all your folders is marked as read, except in Junk, Trash, Drafts and Sent.",
+    "markAllMailReadConfirm": "Mark as read",
+    "marking": "Marking…",
+    "markedAllMailRead": "{count, plural, =0 {Nothing to mark} one {# message marked as read} other {# messages marked as read}}",
+    "markAllMailReadPartly": "{count, plural, one {# folder could not be marked} other {# folders could not be marked}}",
+    "markAllMailReadFailed": "Could not mark the mail as read"
   },
   "swipe": {
     "actions": {

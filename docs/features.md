@@ -106,6 +106,10 @@ More in [attachment search](attachment-search.md).
   field; each chip's tooltip names its operator. Settings → Reading → *Quick filters* hides the
   row or chooses which chips it has (saved with your account); a filter that is on, say from a
   link, still shows its chip so it can be cleared.
+- The Mail icon (the left rail, or the bottom bar on a phone) shows the unread count of every
+  subscribed folder except Junk, Trash, Drafts and Sent, as the tab title does. Right-click it,
+  long-press it or press Shift+F10 on it for *Mark all as read*, which asks first and leaves those
+  folders as they are.
 - Stars, snooze, undo, and several accounts side by side.
 - Selecting messages: a checkbox at each row's left edge (or a click on the sender's circle),
   Shift-click for the range from the last one; the selection's actions take the place of the

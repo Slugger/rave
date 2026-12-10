@@ -108,7 +108,16 @@
     "search": "Søg",
     "settings": "Indstillinger",
     "tasks": "Opgaver",
-    "chat": "Chat"
+    "chat": "Chat",
+    "unreadLabel": "{label}, {count} ulæste",
+    "markAllMailRead": "Markér alle som læst",
+    "markAllMailReadTitle": "{count, plural, one {Markér # ulæst besked som læst?} other {Markér # ulæste beskeder som læst?}}",
+    "markAllMailReadDescription": "Ulæst mail i alle dine mapper markeres som læst, undtagen i Spam, Papirkurv, Kladder og Sendt.",
+    "markAllMailReadConfirm": "Markér som læst",
+    "marking": "Markerer…",
+    "markedAllMailRead": "{count, plural, =0 {Intet at markere} one {# besked markeret som læst} other {# beskeder markeret som læst}}",
+    "markAllMailReadPartly": "{count, plural, one {# mappe kunne ikke markeres} other {# mapper kunne ikke markeres}}",
+    "markAllMailReadFailed": "Kunne ikke markere mailen som læst"
   },
   "swipe": {
     "actions": {

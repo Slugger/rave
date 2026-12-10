@@ -22,6 +22,8 @@ import { ConnectionStatus } from "@/components/shared/ConnectionStatus";
 import { useWsStatus } from "@/lib/ws-context";
 import { useTranslations } from "@/lib/i18n";
 import { useChatConnected } from "@/hooks/useChat";
+import { NavBadge, useNavItemMenu, type NavMenuItem } from "@/components/shared/NavBadge";
+import { useMailNavBadge } from "@/components/shared/NavMarkRead";
 
 type NavButtonClickEvent = MouseEvent<Element>;
 
@@ -31,26 +33,37 @@ function NavButton({
   active,
   disabled,
   onClick,
+  badge = 0,
+  menu,
 }: {
   icon: React.ReactNode;
   label: string;
   active?: boolean;
   disabled?: boolean;
   onClick?: (event: NavButtonClickEvent) => void;
+  /** Unread count on the icon (the label should say it too). */
+  badge?: number;
+  /** The icon's own menu (right-click, long press, Shift+F10). */
+  menu?: NavMenuItem[];
 }) {
   const tc = useTranslations("common");
   const tooltipLabel = disabled ? tc("comingSoon", { label }) : label;
   const shouldAnimate = useUiStore((s) => s.effectiveAnimationMode) !== "off";
+  const itemMenu = useNavItemMenu(menu);
 
   return (
     <Tooltip.Root>
       <Tooltip.Trigger asChild>
         <button
           type="button"
-          onClick={onClick}
+          {...itemMenu.triggerProps}
+          onClick={(e) => {
+            if (itemMenu.consumeLongPress()) return;
+            onClick?.(e);
+          }}
           aria-label={tooltipLabel}
           className={cn(
-            "flex size-10 items-center justify-center rounded-lg transition-colors",
+            "relative flex size-10 items-center justify-center rounded-lg transition-colors",
             disabled
               ? "cursor-not-allowed text-sidebar-foreground/30"
               : "text-sidebar-foreground/70 hover:bg-sidebar-foreground/10 active:bg-sidebar-foreground/15 hover:text-sidebar-foreground",
@@ -58,8 +71,10 @@ function NavButton({
           )}
         >
           {icon}
+          <NavBadge count={badge} />
         </button>
       </Tooltip.Trigger>
+      {itemMenu.menu}
       <Tooltip.Portal>
         <Tooltip.Content
           side="right"
@@ -98,6 +113,7 @@ export function NavRail() {
   const resolvedTheme = useResolvedTheme();
   // Only when chat is set up on this server and turned on (Settings → Chat).
   const chat = useChatConnected();
+  const mail = useMailNavBadge();
 
   const toggleTheme = useCallback((event: NavButtonClickEvent) => {
     const next = resolvedTheme === "dark" ? "light" : "dark";
@@ -121,10 +137,13 @@ export function NavRail() {
         <div className="flex flex-col items-center gap-1">
           <NavButton
             icon={<Mail className="size-5" />}
-            label={t("mail")}
+            label={mail.label}
             active={viewMode === "mail"}
             onClick={() => setViewMode("mail")}
+            badge={mail.unread}
+            menu={mail.items}
           />
+          {mail.dialog}
           {/* Compose - primary action, visually distinct from nav destinations */}
           <Tooltip.Root>
             <Tooltip.Trigger asChild>

@@ -108,7 +108,16 @@
     "search": "Cerca",
     "settings": "Impostazioni",
     "tasks": "Attività",
-    "chat": "Chat"
+    "chat": "Chat",
+    "unreadLabel": "{label}, {count} da leggere",
+    "markAllMailRead": "Segna tutto come letto",
+    "markAllMailReadTitle": "{count, plural, one {Segnare # messaggio da leggere come letto?} other {Segnare # messaggi da leggere come letti?}}",
+    "markAllMailReadDescription": "La posta da leggere in tutte le cartelle viene segnata come letta, tranne in Spam, Cestino, Bozze e Inviata.",
+    "markAllMailReadConfirm": "Segna come letti",
+    "marking": "Aggiornamento…",
+    "markedAllMailRead": "{count, plural, =0 {Niente da segnare} one {# messaggio segnato come letto} other {# messaggi segnati come letti}}",
+    "markAllMailReadPartly": "{count, plural, one {Non è stato possibile segnare # cartella} other {Non è stato possibile segnare # cartelle}}",
+    "markAllMailReadFailed": "Impossibile segnare la posta come letta"
   },
   "swipe": {
     "actions": {

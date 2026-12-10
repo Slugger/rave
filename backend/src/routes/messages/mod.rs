@@ -1746,20 +1746,65 @@ pub async fn mark_all_read(
         .await
         .map_err(|e| AppError::ServiceUnavailable(format!("IMAP error: {e}")))?;
 
-    db::pool::with_user_db(&db_pool_manager, &session.user_hash, move |conn| {
-        conn.execute(
-            "UPDATE messages SET flags = CASE WHEN flags = '' THEN '\\Seen' ELSE flags || ',\\Seen' END WHERE folder = ?1 AND flags NOT LIKE '%\\Seen%'",
-            rusqlite::params![&folder],
-        ).map_err(|e| format!("Database error: {e}"))?;
+    db::pool::with_user_db(&db_pool_manager, &session.user_hash, move |conn| mark_cached_folder_read(conn, &folder))
+        .await
+        .map_err(|e| AppError::InternalError(format!("Database error: {e}")))?;
 
-        db::folders::refresh_unread_count(conn, &folder)?;
+    Ok(Json(serde_json::json!({ "status": "ok" })).into_response())
+}
 
-        Ok(())
+/// The cache after a folder was marked read on the server: every row seen,
+/// and the folder's unread count recounted.
+fn mark_cached_folder_read(conn: &rusqlite::Connection, folder: &str) -> Result<(), String> {
+    conn.execute(
+        "UPDATE messages SET flags = CASE WHEN flags = '' THEN '\\Seen' ELSE flags || ',\\Seen' END WHERE folder = ?1 AND flags NOT LIKE '%\\Seen%'",
+        rusqlite::params![folder],
+    ).map_err(|e| format!("Database error: {e}"))?;
+    db::folders::refresh_unread_count(conn, folder)
+}
+
+/// `POST /api/folders/mark-all-read` → `{folders, marked, failed}`
+///
+/// Marks read every folder the unread badge counts (`crate::unread_badge`:
+/// subscribed, not spam, trash, drafts or sent) that has unread mail in the
+/// cache, one folder after another, as the per-folder route does. `folders`
+/// is how many were marked, `marked` how many unread messages they had,
+/// `failed` how many the server refused (the others are marked all the
+/// same; all refused is an error).
+pub async fn mark_all_folders_read(
+    Extension(session): Extension<SessionState>,
+    Extension(imap_client): Extension<Arc<dyn ImapClient>>,
+    Extension(db_pool_manager): Extension<Arc<db::pool::DbPoolManager>>,
+) -> Result<Response, AppError> {
+    let creds = build_creds(&session);
+    let folders: Vec<(String, u32)> = db::pool::with_user_db(&db_pool_manager, &session.user_hash, |conn| {
+        db::folders::refresh_unread_counts(conn)?;
+        Ok(db::folders::get_all_folders(conn)?
+            .into_iter()
+            .filter(|f| f.unread_count > 0 && crate::unread_badge::counts(f))
+            .map(|f| (f.name, f.unread_count))
+            .collect())
     })
     .await
     .map_err(|e| AppError::InternalError(format!("Database error: {e}")))?;
 
-    Ok(Json(serde_json::json!({ "status": "ok" })).into_response())
+    let (mut done, mut marked, mut failed) = (0u32, 0u32, 0u32);
+    for (folder, unread) in folders {
+        if let Err(e) = imap_client.mark_all_read(&creds, &folder).await {
+            tracing::warn!(error = %e, "Mark all read: the server refused a folder");
+            failed += 1;
+            continue;
+        }
+        db::pool::with_user_db(&db_pool_manager, &session.user_hash, move |conn| mark_cached_folder_read(conn, &folder))
+            .await
+            .map_err(|e| AppError::InternalError(format!("Database error: {e}")))?;
+        done += 1;
+        marked += unread;
+    }
+    if failed > 0 && done == 0 {
+        return Err(AppError::ServiceUnavailable("IMAP error: could not mark the folders read".to_string()));
+    }
+    Ok(Json(serde_json::json!({ "folders": done, "marked": marked, "failed": failed })).into_response())
 }
 
 #[cfg(test)]

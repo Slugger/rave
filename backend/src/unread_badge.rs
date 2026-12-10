@@ -9,7 +9,8 @@ use crate::db::folders::CachedFolder;
 const SKIP_ATTRIBUTES: [&str; 4] = ["\\junk", "\\trash", "\\drafts", "\\sent"];
 const SKIP_NAMES: [&str; 3] = ["spam", "junk", "trash"];
 
-fn counts(f: &CachedFolder) -> bool {
+/// Whether the folder's unread mail counts (and "mark all as read" marks it).
+pub fn counts(f: &CachedFolder) -> bool {
     if !f.is_subscribed {
         return false;
     }

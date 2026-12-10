@@ -108,7 +108,16 @@
     "search": "Haku",
     "settings": "Asetukset",
     "tasks": "Tehtävät",
-    "chat": "Chat"
+    "chat": "Chat",
+    "unreadLabel": "{label}, {count} lukematonta",
+    "markAllMailRead": "Merkitse kaikki luetuiksi",
+    "markAllMailReadTitle": "{count, plural, one {Merkitäänkö # lukematon viesti luetuksi?} other {Merkitäänkö # lukematonta viestiä luetuiksi?}}",
+    "markAllMailReadDescription": "Kaikkien kansioidesi lukemattomat viestit merkitään luetuiksi, paitsi Roskaposti-, Roskakori-, Luonnokset- ja Lähetetyt-kansioissa.",
+    "markAllMailReadConfirm": "Merkitse luetuiksi",
+    "marking": "Merkitään…",
+    "markedAllMailRead": "{count, plural, =0 {Ei merkittävää} one {# viesti merkitty luetuksi} other {# viestiä merkitty luetuiksi}}",
+    "markAllMailReadPartly": "{count, plural, one {# kansiota ei voitu merkitä} other {# kansiota ei voitu merkitä}}",
+    "markAllMailReadFailed": "Viestejä ei voitu merkitä luetuiksi"
   },
   "swipe": {
     "actions": {

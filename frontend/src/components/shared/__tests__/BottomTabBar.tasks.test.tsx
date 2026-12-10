@@ -12,6 +12,7 @@ vi.mock("@/hooks/useDisplayPreferences", async (importOriginal) => ({
 const chat = vi.hoisted(() => ({ connected: false }));
 vi.mock("@/hooks/useChat", () => ({ useChatConnected: () => chat.connected }));
 vi.mock("@/hooks/useMobileNav", () => ({ useMobileNav: () => ({ navigateTo: vi.fn() }) }));
+vi.mock("@/hooks/useNavBadges", () => ({ useMailUnread: () => 0, useMarkAllMailRead: () => ({ mutate: vi.fn(), isPending: false }) }));
 
 describe("bottom tabs on a phone", () => {
   it("can hold Tasks, which opens the Tasks view", () => {

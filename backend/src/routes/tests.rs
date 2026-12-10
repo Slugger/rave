@@ -1599,6 +1599,100 @@
         assert_eq!(crate::db::folders::get_folder(&conn, "INBOX").unwrap().unwrap().unread_count, 2, "and is stored for the folder list");
     }
 
+    /// "Mark all as read" on the Mail icon: every folder the badge counts
+    /// with unread mail is marked on the server and in the cache; spam,
+    /// trash, drafts, sent, unsubscribed and read folders are left alone.
+    #[tokio::test]
+    async fn mark_all_folders_read_marks_what_the_badge_counts() {
+        let static_dir = setup_static_dir();
+        let data_dir = TempDir::new().unwrap();
+        let dd = data_dir.path().to_str().unwrap();
+        let config = test_config_with_imap(static_dir.path().to_str().unwrap(), dd);
+        let store = test_store();
+        let (browser_id, account_id, token) = setup_test_account(&store, "alice@example.com");
+        let user_hash = crate::auth::user_data::hash_email("alice@example.com");
+        provision_user_db(dd, &user_hash);
+        let folders: [(&str, &str, bool, &[&str]); 7] = [
+            ("INBOX", "", true, &["", "", "\\Seen"]),
+            ("Work", "\\HasNoChildren", true, &[""]),
+            ("Junk", "\\Junk", true, &["", ""]),
+            ("Trash", "", true, &[""]),
+            ("Sent", "\\Sent", true, &[""]),
+            ("Old", "", false, &[""]),
+            ("Read", "", true, &["\\Seen"]),
+        ];
+        {
+            let conn = test_open_db(dd, &user_hash);
+            for (name, flags, subscribed, rows) in folders {
+                crate::db::folders::upsert_folder(&conn, UpsertFolderParams { name, delimiter: Some("/"), parent: None, flags_csv: flags, is_subscribed: subscribed, total_count: rows.len() as u32, unread_count: 0, uid_validity: 7, highest_modseq: 0 }).unwrap();
+                for (i, f) in rows.iter().enumerate() {
+                    let uid = i as u32 + 1;
+                    crate::db::messages::upsert_message(&conn, name, uid, UpsertMessageParams { message_id: None, in_reply_to: None, references_header: None, subject: "S", from_address: "a@example.com", from_name: "A", to_json: "[]", cc_json: "[]", date: "", date_epoch: i64::from(uid), flags_csv: f, size: 1, has_attachments: false, snippet: "", reaction: None }).unwrap();
+                }
+            }
+            conn.execute("UPDATE folders SET messages_updated_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now')", []).unwrap();
+        }
+        let mock = Arc::new(MockImapClient::new());
+        let imap_client: Arc<dyn ImapClient> = mock.clone();
+        let app = create_router(AppServices { config, store, imap_client, search_engine: test_search_engine(dd), db_pool_manager: test_db_pool_manager(dd), ..test_services("/tmp") });
+
+        let mut req = Request::builder()
+            .method("POST")
+            .uri("/api/folders/mark-all-read")
+            .header("x-requested-with", "XMLHttpRequest")
+            .header("content-type", "application/json");
+        for (name, value) in auth_headers(&browser_id, &account_id, &token) {
+            req = req.header(name, value);
+        }
+        let response = app.oneshot(req.body(Body::from("{}")).unwrap()).await.unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let body = response.into_body().collect().await.unwrap().to_bytes();
+        let json: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(json, serde_json::json!({ "folders": 2, "marked": 3, "failed": 0 }));
+
+        let mut marked = mock.marked_all_read.lock().unwrap().clone();
+        marked.sort();
+        assert_eq!(marked, vec!["INBOX".to_string(), "Work".to_string()]);
+        let conn = test_open_db(dd, &user_hash);
+        let unread = |name: &str| crate::db::folders::get_folder(&conn, name).unwrap().unwrap().unread_count;
+        assert_eq!((unread("INBOX"), unread("Work")), (0, 0), "marked in the cache too");
+        assert_eq!((unread("Junk"), unread("Trash"), unread("Sent"), unread("Old")), (2, 1, 1, 1), "the rest stays unread");
+    }
+
+    /// When the server refuses every folder, the route says so.
+    #[tokio::test]
+    async fn mark_all_folders_read_fails_when_the_server_refuses() {
+        let static_dir = setup_static_dir();
+        let data_dir = TempDir::new().unwrap();
+        let dd = data_dir.path().to_str().unwrap();
+        let config = test_config_with_imap(static_dir.path().to_str().unwrap(), dd);
+        let store = test_store();
+        let (browser_id, account_id, token) = setup_test_account(&store, "alice@example.com");
+        let user_hash = crate::auth::user_data::hash_email("alice@example.com");
+        provision_user_db(dd, &user_hash);
+        {
+            let conn = test_open_db(dd, &user_hash);
+            crate::db::folders::upsert_folder(&conn, UpsertFolderParams { name: "INBOX", delimiter: Some("/"), parent: None, flags_csv: "", is_subscribed: true, total_count: 1, unread_count: 0, uid_validity: 7, highest_modseq: 0 }).unwrap();
+            crate::db::messages::upsert_message(&conn, "INBOX", 1, UpsertMessageParams { message_id: None, in_reply_to: None, references_header: None, subject: "S", from_address: "a@example.com", from_name: "A", to_json: "[]", cc_json: "[]", date: "", date_epoch: 1, flags_csv: "", size: 1, has_attachments: false, snippet: "", reaction: None }).unwrap();
+            conn.execute("UPDATE folders SET messages_updated_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now')", []).unwrap();
+        }
+        let mock = MockImapClient::new().with_error(crate::imap::error::ImapError::AuthenticationFailed);
+        let imap_client: Arc<dyn ImapClient> = Arc::new(mock);
+        let app = create_router(AppServices { config, store, imap_client, search_engine: test_search_engine(dd), db_pool_manager: test_db_pool_manager(dd), ..test_services("/tmp") });
+        let mut req = Request::builder()
+            .method("POST")
+            .uri("/api/folders/mark-all-read")
+            .header("x-requested-with", "XMLHttpRequest")
+            .header("content-type", "application/json");
+        for (name, value) in auth_headers(&browser_id, &account_id, &token) {
+            req = req.header(name, value);
+        }
+        let response = app.oneshot(req.body(Body::from("{}")).unwrap()).await.unwrap();
+        assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+        let conn = test_open_db(dd, &user_hash);
+        assert_eq!(crate::db::folders::get_folder(&conn, "INBOX").unwrap().unwrap().unread_count, 1);
+    }
+
     #[tokio::test]
     async fn stale_cached_folder_is_served_without_waiting_for_imap() {
         let static_dir = setup_static_dir();

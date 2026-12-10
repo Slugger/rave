@@ -74,6 +74,7 @@ const WRITES: &[(Method, &str, Class)] = &[
     (Method::DELETE, "folders/*", Class::Write),
     (Method::PATCH, "folders/*/subscribe", Class::Write),
     (Method::POST, "folders/*/mark-all-read", Class::Write),
+    (Method::POST, "folders/mark-all-read", Class::Write),
     (Method::POST, "messages/by-message-id", Class::Write),
     (Method::POST, "messages/*/*/report-spam", Class::Write),
     (Method::POST, "messages/*/*/report-ham", Class::Write),
@@ -939,6 +940,7 @@ mod tests {
         // Emptying the trash or spam would leave the shared demo mailbox bare.
         assert_eq!(write_class(&Method::POST, &seg("folders/f1/empty")), None);
         assert_eq!(write_class(&Method::POST, &seg("folders/f1/mark-all-read")), Some(Class::Write));
+        assert_eq!(write_class(&Method::POST, &seg("folders/mark-all-read")), Some(Class::Write));
         assert_eq!(write_class(&Method::POST, &seg("tag-jobs/j1/resume")), None);
         // Stopping or dismissing a job is still fine.
         assert_eq!(write_class(&Method::POST, &seg("tag-jobs/j1/cancel")), Some(Class::Write));

@@ -108,7 +108,16 @@
     "search": "Søk",
     "settings": "Innstillinger",
     "tasks": "Oppgaver",
-    "chat": "Chat"
+    "chat": "Chat",
+    "unreadLabel": "{label}, {count} uleste",
+    "markAllMailRead": "Merk alle som lest",
+    "markAllMailReadTitle": "{count, plural, one {Merke # ulest melding som lest?} other {Merke # uleste meldinger som lest?}}",
+    "markAllMailReadDescription": "Ulest e-post i alle mappene dine merkes som lest, unntatt i Søppelpost, Papirkurv, Utkast og Sendt.",
+    "markAllMailReadConfirm": "Merk som lest",
+    "marking": "Merker …",
+    "markedAllMailRead": "{count, plural, =0 {Ingenting å merke} one {# melding merket som lest} other {# meldinger merket som lest}}",
+    "markAllMailReadPartly": "{count, plural, one {# mappe kunne ikke merkes} other {# mapper kunne ikke merkes}}",
+    "markAllMailReadFailed": "Kunne ikke merke e-posten som lest"
   },
   "swipe": {
     "actions": {
