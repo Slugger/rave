@@ -9164,3 +9164,6 @@ mod contacts;
 mod remote_images;
 
 mod pgp_cache;
+
+#[cfg(feature = "matrix")]
+mod chat_search;

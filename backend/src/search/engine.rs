@@ -93,6 +93,8 @@ pub struct SearchEngine {
     /// Users shut down (see `crate::users::shutdown`): a deleted user's index
     /// is not opened, so their directory is not made again.
     gate: Arc<crate::users::gate::UserGate>,
+    /// Chat indexes opened before, by user (see `super::chat`).
+    chat_open: Mutex<std::collections::HashMap<String, super::chat::ChatIndex>>,
 }
 
 /// Most user indexes kept open; beyond that the cache starts over.
@@ -137,6 +139,11 @@ const COMPACT_CHUNK: usize = 200;
 /// wait for each other instead.
 static WRITE_LOCKS: LazyLock<Mutex<std::collections::HashMap<String, Arc<Mutex<()>>>>> =
     LazyLock::new(|| Mutex::new(std::collections::HashMap::new()));
+
+/// The write lock key of a user's chat index.
+fn chat_lock_key(user_hash: &str) -> String {
+    format!("{user_hash}|chat")
+}
 
 fn write_lock(user_hash: &str) -> Arc<Mutex<()>> {
     WRITE_LOCKS
@@ -214,6 +221,7 @@ impl SearchEngine {
             open: Mutex::new(std::collections::HashMap::new()),
             rebuild_requests: Mutex::new(std::collections::HashSet::new()),
             gate: Arc::default(),
+            chat_open: Mutex::new(std::collections::HashMap::new()),
         }
     }
 
@@ -231,6 +239,51 @@ impl SearchEngine {
         self.rebuild_requests.lock().unwrap_or_else(|e| e.into_inner()).remove(user_hash);
         // Writers (and compaction) hold this lock: taking it waits them out.
         drop(write_lock(user_hash).lock().unwrap_or_else(|e| e.into_inner()));
+        self.chat_open.lock().unwrap_or_else(|e| e.into_inner()).remove(user_hash);
+        drop(write_lock(&chat_lock_key(user_hash)).lock().unwrap_or_else(|e| e.into_inner()));
+    }
+
+    fn chat_dir(&self, user_hash: &str) -> PathBuf {
+        self.base_dir.join(user_hash).join("tantivy-chat")
+    }
+
+    /// The user's chat index (`DATA_DIR/<user>/tantivy-chat/`), opened (or
+    /// created) on first use and then kept.
+    #[cfg_attr(not(feature = "matrix"), allow(dead_code))]
+    pub fn open_chat_index(&self, user_hash: &str) -> Result<super::chat::ChatIndex, String> {
+        if self.gate.is_deleted(user_hash) {
+            return Err("This user's data is being removed".to_string());
+        }
+        let mut open = self.chat_open.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(ix) = open.get(user_hash) {
+            return Ok(ix.clone());
+        }
+        let ix = super::chat::ChatIndex::open(&self.chat_dir(user_hash), write_lock(&chat_lock_key(user_hash)))?;
+        if open.len() >= MAX_OPEN_INDEXES {
+            open.clear();
+        }
+        open.insert(user_hash.to_string(), ix.clone());
+        Ok(ix)
+    }
+
+    /// Whether the user has a chat index on disk.
+    #[cfg_attr(not(feature = "matrix"), allow(dead_code))]
+    pub fn has_chat_index(&self, user_hash: &str) -> bool {
+        self.chat_dir(user_hash).exists()
+    }
+
+    /// Delete the user's chat index (chat disconnected). Blocks until a
+    /// write still running has finished: call it off the async runtime.
+    #[cfg_attr(not(feature = "matrix"), allow(dead_code))]
+    pub fn remove_chat_index(&self, user_hash: &str) -> Result<(), String> {
+        self.chat_open.lock().unwrap_or_else(|e| e.into_inner()).remove(user_hash);
+        let lock = write_lock(&chat_lock_key(user_hash));
+        let _writing = lock.lock().unwrap_or_else(|e| e.into_inner());
+        let dir = self.chat_dir(user_hash);
+        if dir.exists() {
+            std::fs::remove_dir_all(&dir).map_err(|e| format!("Failed to remove the chat index: {e}"))?;
+        }
+        Ok(())
     }
 
     /// Whether an index is cached for the user.

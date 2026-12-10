@@ -762,6 +762,8 @@ impl MatrixManager {
         {
             tracing::warn!(user = %super::short(user), error = %e, "Matrix: logout failed");
         }
+        let main = self.get(user).await.is_some();
+        super::index::forget(user, super::Account::External, main).await;
         self.fresh_external_dir(user)
     }
 }

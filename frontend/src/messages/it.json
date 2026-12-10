@@ -1411,6 +1411,11 @@
         "label": "Notifiche chat",
         "description": "Notifiche dei nuovi messaggi di chat, per rete",
         "keywords": "chat, notifiche, push, whatsapp, signal, matrix, silenzia"
+      },
+      "chatSearch": {
+        "label": "Indice di ricerca della chat",
+        "description": "A che punto è l'indicizzazione della cronologia chat per la ricerca",
+        "keywords": "chat, cerca, ricerca, indice, cronologia, messaggi, trovare, cifrato, privacy"
       }
     },
     "mailbox": {
@@ -2012,7 +2017,11 @@
       "cookiesSecurity": "Questi valori accedono a tuo nome. Vanno al bridge {network} di questo server, che li conserva per restare connesso; chi gestisce il server potrebbe usarli.",
       "flowNoteSlackEmail": "Slack di solito chiede un captcha a questo punto, che non si può risolvere in Rave. Usa invece «Auth token & cookie».",
       "flowNoteSlackApp": "Accede come bot di un'app Slack che crei tu, non come te: arrivano solo i canali in cui il bot è invitato e ciò che scrivi viene inviato dal bot. Per il tuo account usa «Auth token & cookie».",
-      "captchaNotSupported": "{network} chiede un captcha, che non si può risolvere in Rave. Scegli un altro metodo di accesso, ad esempio con token e cookie."
+      "captchaNotSupported": "{network} chiede un captcha, che non si può risolvere in Rave. Scegli un altro metodo di accesso, ad esempio con token e cookie.",
+      "searchIndex": "Indice di ricerca",
+      "searchIndexing": "Indicizzazione della cronologia chat… {percent}",
+      "searchDone": "Tutta la cronologia chat è ricercabile ({count, plural, one {# messaggio} other {# messaggi}})",
+      "searchPrivacy": "Rave conserva su questo server un indice di ricerca delle tue chat, anche di quelle cifrate, come l'indice della tua posta. Viene eliminato quando ti disconnetti."
     },
     "chatMatrix": {
       "title": "Il tuo account Matrix",
@@ -3561,6 +3570,17 @@
     "filterPlaceholder": "Filtra per nome",
     "noRooms": "Ancora nessuna chat",
     "noMatches": "Nessuna chat corrisponde",
+    "searchPlaceholder": "Cerca nelle chat e nei messaggi",
+    "clearSearch": "Cancella la ricerca",
+    "searchChats": "Chat",
+    "searchMessages": "Messaggi",
+    "searchCount": "{count, plural, one {# messaggio} other {# messaggi}}",
+    "searchNoResults": "Nessun messaggio trovato",
+    "searchFailed": "Impossibile cercare nelle chat",
+    "searchMailOnly": "Questa ricerca usa filtri solo per la posta (come in: o has:), quindi non trova messaggi di chat",
+    "searchLoadMore": "Carica altri",
+    "searchIndexing": "Indicizzazione dei messaggi meno recenti in corso… {percent}",
+    "searchShowAll": "{count, plural, one {Mostra nella chat} other {Mostra tutti i # nella chat}}",
     "loadFailed": "Impossibile caricare la chat",
     "unreadable": "Impossibile decifrare questo messaggio",
     "unsupported": "Rave non mostra ancora questo tipo di messaggio",

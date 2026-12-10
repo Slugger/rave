@@ -29,6 +29,7 @@
 
 pub mod bridges;
 pub mod external;
+pub mod index;
 pub mod internal;
 pub mod media;
 pub mod names;
@@ -697,6 +698,9 @@ impl MatrixManager {
             });
         }
 
+        // Chat search: live events, history, undecrypted ones, files.
+        tasks.extend(index::spawn(&client, meta.clone(), user, account));
+
         // What the user's push rules say to notify about (so not muted
         // rooms), to Web Push: not the user's own messages, nor those of a
         // room open in front.
@@ -1010,6 +1014,8 @@ impl MatrixManager {
         if dir.exists() {
             std::fs::remove_dir_all(&dir).map_err(|e| e.to_string())?;
         }
+        let external = self.get_account(user, Account::External).await.is_some();
+        index::forget(user, Account::Main, external).await;
         Ok(())
     }
 

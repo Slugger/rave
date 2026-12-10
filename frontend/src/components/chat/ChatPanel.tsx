@@ -27,6 +27,8 @@ export function ChatPanel() {
   const roomId = useUiStore((s) => s.chatRoomId);
   const setRoom = useUiStore((s) => s.setChatRoom);
   const setViewMode = useUiStore((s) => s.setViewMode);
+  const searchQuery = useUiStore((s) => s.chatSearchQuery);
+  const setSearchQuery = useUiStore((s) => s.setChatSearchQuery);
   const state = useChatState();
   const connected = chatIsOn(state.data);
   // A #/chat link on a server without chat, or with chat turned off: mail instead.
@@ -71,7 +73,16 @@ export function ChatPanel() {
           data-testid="chat-list-pane"
         >
           <Invites invites={data?.invite_list ?? []} />
-          <RoomList rooms={rooms} loading={isLoading} error={isError} activeId={roomId} onOpen={setRoom} />
+          <RoomList
+            rooms={rooms}
+            loading={isLoading}
+            error={isError}
+            activeId={roomId}
+            onOpen={setRoom}
+            messageSearch
+            query={searchQuery}
+            onQueryChange={setSearchQuery}
+          />
         </div>
       )}
       {!isMobile && <ResizeHandle getSize={getListWidth} setSize={resizeList} />}

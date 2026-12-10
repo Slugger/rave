@@ -22,6 +22,7 @@ import { useTranslations } from "@/lib/i18n";
 import type { BridgeLogin, ChatBridge } from "@/types/chat";
 import { NetworkIcon } from "@/components/chat/NetworkIcon";
 import { BridgeLoginDialog, NetworkWarning } from "./BridgeLoginDialog";
+import { ChatSearchIndexSetting } from "./ChatSearchIndex";
 import { announceChatConnect, MatrixAccountSection } from "./MatrixAccount";
 import { SegmentedControl, SettingsLoading, SettingsPage, SettingsRow, SettingsSection } from "./SettingsUi";
 import { useSavePrefs } from "./useSavePrefs";
@@ -260,6 +261,7 @@ export function ChatSettings() {
       {state.external_available !== false && <MatrixAccountSection account={state.external ?? null} />}
       {chatIsOn(state) && <LayoutSetting />}
       {chatIsOn(state) && <NotifySetting bridgesAvailable={state.connected && state.bridges_available} />}
+      {chatIsOn(state) && <ChatSearchIndexSetting />}
     </SettingsPage>
   );
 }

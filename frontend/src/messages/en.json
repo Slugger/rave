@@ -1411,6 +1411,11 @@
         "label": "Chat notifications",
         "description": "Notifications for new chat messages, per network",
         "keywords": "chat, notifications, push, whatsapp, signal, matrix, mute"
+      },
+      "chatSearch": {
+        "label": "Chat search index",
+        "description": "How far your chat history is indexed for search",
+        "keywords": "chat, search, index, history, messages, find, encrypted, privacy"
       }
     },
     "mailbox": {
@@ -2012,7 +2017,11 @@
       "cookiesSecurity": "These values sign in as you. They go to the {network} bridge on this server, which keeps them to stay connected; whoever runs this server could use them.",
       "flowNoteSlackEmail": "Slack usually asks for a captcha at this point, which can't be solved in Rave. Use “Auth token & cookie” instead.",
       "flowNoteSlackApp": "Signs in as a bot from a Slack app you create, not as you: only channels the bot is invited to come through, and what you write is sent as the bot. For your own account, use “Auth token & cookie”.",
-      "captchaNotSupported": "{network} asks for a captcha, which can't be solved in Rave. Choose another sign-in method, such as an auth token and cookie."
+      "captchaNotSupported": "{network} asks for a captcha, which can't be solved in Rave. Choose another sign-in method, such as an auth token and cookie.",
+      "searchIndex": "Search index",
+      "searchIndexing": "Indexing chat history… {percent}",
+      "searchDone": "All chat history is searchable ({count, plural, one {# message} other {# messages}})",
+      "searchPrivacy": "Rave keeps a search index of your chats on this server, also of encrypted chats, like the index of your mail. It is deleted when you disconnect."
     },
     "chatMatrix": {
       "title": "Your Matrix account",
@@ -3561,6 +3570,17 @@
     "filterPlaceholder": "Filter by name",
     "noRooms": "No chats yet",
     "noMatches": "No chats match",
+    "searchPlaceholder": "Search chats and messages",
+    "clearSearch": "Clear search",
+    "searchChats": "Chats",
+    "searchMessages": "Messages",
+    "searchCount": "{count, plural, one {# message} other {# messages}}",
+    "searchNoResults": "No messages found",
+    "searchFailed": "Could not search the chats",
+    "searchMailOnly": "This search uses mail-only filters (like in: or has:), so it finds no chat messages",
+    "searchLoadMore": "Load more",
+    "searchIndexing": "Still indexing older messages… {percent}",
+    "searchShowAll": "{count, plural, one {Show it in chat} other {Show all # in chat}}",
     "loadFailed": "Could not load the chat",
     "unreadable": "This message could not be decrypted",
     "unsupported": "This kind of message is not shown in Rave yet",

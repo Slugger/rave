@@ -1,0 +1,154 @@
+//! Chat search (feature `matrix`): `/api/chat/search*`. See
+//! [`crate::search::chat`] (the index) and [`crate::matrix::index`] (what
+//! fills it).
+//!
+//! - `GET /chat/search?q=&account=main|external&room=&network=&sender=&after=
+//!   <ms>&before=<ms>&offset=&limit=&order=recent|relevance` → `{hits,
+//!   total, offset, limit, mail_only}`; `hits` as
+//!   [`crate::search::chat::ChatHit`] (`snippet`, `file_snippet` plain
+//!   text with `*_highlights` `[start, end)` in UTF-16 code units;
+//!   `sender_highlights` over `sender_name`). `q` takes the mail search
+//!   syntax plus `from:`, `after:`/`before:` (YYYY-MM-DD) and `filename:`;
+//!   with a mail-only operator (`in:`, `has:`, ...) the answer is empty and
+//!   `mail_only` true. Newest first unless `order=relevance`; `limit` at
+//!   most 100 (default 20). Every room the index holds is searched, muted
+//!   and low-priority ones too.
+//! - `GET /chat/search/status` → `{rooms_total, rooms_done, percent,
+//!   messages, pending_decrypt, pending_files, done}`: how far history has
+//!   been read into the index.
+
+use axum::extract::Query;
+use axum::response::{IntoResponse, Response};
+use axum::{Extension, Json};
+use serde::Deserialize;
+use serde_json::json;
+
+use crate::auth::session::SessionState;
+use crate::db;
+use crate::error::AppError;
+use crate::search::chat::{parse_query, ChatQuery, MAX_LIMIT};
+use crate::search::engine::SearchEngine;
+
+/// Default page size.
+const DEFAULT_LIMIT: usize = 20;
+/// Longest query accepted.
+const MAX_QUERY: usize = 1000;
+
+#[derive(Deserialize, Default)]
+pub struct SearchParams {
+    #[serde(default)]
+    pub q: String,
+    pub account: Option<String>,
+    pub room: Option<String>,
+    pub network: Option<String>,
+    pub sender: Option<String>,
+    pub after: Option<i64>,
+    pub before: Option<i64>,
+    #[serde(default)]
+    pub offset: usize,
+    pub limit: Option<usize>,
+    pub order: Option<String>,
+}
+
+fn nonempty(v: Option<String>) -> Option<String> {
+    v.map(|s| s.trim().to_string()).filter(|s| !s.is_empty())
+}
+
+/// `GET /api/chat/search`.
+pub async fn search(
+    Extension(session): Extension<SessionState>,
+    Extension(engine): Extension<std::sync::Arc<SearchEngine>>,
+    Query(p): Query<SearchParams>,
+) -> Result<Response, AppError> {
+    if p.q.len() > MAX_QUERY {
+        return Err(AppError::BadRequest("The search is too long".to_string()));
+    }
+    let account = nonempty(p.account);
+    if account.as_deref().is_some_and(|a| a != "main" && a != "external") {
+        return Err(AppError::BadRequest("unknown account".to_string()));
+    }
+    let limit = p.limit.unwrap_or(DEFAULT_LIMIT).clamp(1, MAX_LIMIT);
+    let offset = p.offset.min(10_000);
+    let mail_only = parse_query(&p.q).mail_only;
+    let query = ChatQuery {
+        text: p.q,
+        account,
+        room: nonempty(p.room),
+        network: nonempty(p.network),
+        sender: nonempty(p.sender),
+        after: p.after,
+        before: p.before,
+        offset,
+        limit,
+        relevance: p.order.as_deref() == Some("relevance"),
+    };
+    let user = session.user_hash.clone();
+    let (hits, total) = if mail_only || !engine.has_chat_index(&user) {
+        (Vec::new(), 0)
+    } else {
+        tokio::task::spawn_blocking(move || engine.open_chat_index(&user)?.search(&query))
+            .await
+            .map_err(|e| AppError::InternalError(e.to_string()))?
+            .map_err(AppError::InternalError)?
+    };
+    Ok(Json(json!({ "hits": hits, "total": total, "offset": offset, "limit": limit, "mail_only": mail_only })).into_response())
+}
+
+/// `GET /api/chat/search/status`.
+pub async fn status(
+    Extension(session): Extension<SessionState>,
+    Extension(engine): Extension<std::sync::Arc<SearchEngine>>,
+    Extension(db_pool_manager): Extension<std::sync::Arc<db::pool::DbPoolManager>>,
+) -> Result<Response, AppError> {
+    let user = session.user_hash.clone();
+    let clients = match crate::matrix::global() {
+        Some(m) => m.all(&user).await,
+        None => Vec::new(),
+    };
+    let accounts: Vec<&'static str> = clients.iter().map(|c| c.account.as_str()).collect();
+    let joined: i64 = clients.iter().map(|c| c.client.joined_rooms().len() as i64).sum();
+    let progress = db::pool::with_user_db(&db_pool_manager, &user, move |c| db::chat_index::progress(c, &accounts))
+        .await
+        .map_err(AppError::InternalError)?;
+    let messages = if engine.has_chat_index(&user) {
+        let u = user.clone();
+        tokio::task::spawn_blocking(move || engine.open_chat_index(&u).map(|ix| ix.num_docs()).unwrap_or(0)).await.unwrap_or(0)
+    } else {
+        0
+    };
+    let (percent, done) = percent_done(progress.rooms_total, progress.rooms_done, joined);
+    Ok(Json(json!({
+        "rooms_total": progress.rooms_total.max(joined),
+        "rooms_done": progress.rooms_done,
+        "percent": percent,
+        "messages": messages,
+        "pending_decrypt": progress.pending_decrypt,
+        "pending_files": progress.pending_files,
+        "done": done,
+    }))
+    .into_response())
+}
+
+/// History read, in percent of the rooms, and whether all of it is. Joined
+/// rooms the backfill has not noted yet count as not done.
+fn percent_done(noted: i64, done: i64, joined: i64) -> (i64, bool) {
+    let total = noted.max(joined);
+    if total == 0 {
+        return (100, true);
+    }
+    let done = done.min(total);
+    (done * 100 / total, done == total)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn progress_counts_rooms_not_noted_yet() {
+        assert_eq!(percent_done(0, 0, 0), (100, true));
+        assert_eq!(percent_done(0, 0, 4), (0, false));
+        assert_eq!(percent_done(5, 2, 4), (40, false));
+        assert_eq!(percent_done(5, 5, 5), (100, true));
+    }
+}

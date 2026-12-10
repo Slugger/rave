@@ -76,6 +76,12 @@ More in [attachment search](attachment-search.md).
 - `from:`, `to:`, `subject:`, `has:attachment`, `filename:`, `has:invite`, `is:starred`,
   `is:unread`, `is:read`, `after:`/`before:`, `-word` to exclude, `"a phrase"`, `word*`. Saved
   searches sit in the folder list.
+- Chat (experimental, `matrix` builds): messages in all your chats and chat accounts, encrypted
+  chats and the text of files posted in them included, from a search field over the chat list
+  and in their own block in mail search; a hit opens the chat at that message. Rave reads older
+  history into the index in the background (Settings → Chat shows how far). The index is kept on
+  the server like the mail index, so it holds the text of encrypted chats too; it goes when you
+  disconnect.
 
 <p align="center">
   <img src="screenshots/desktop-search.webp" alt="Search results for invoice across all folders, with the folder of each hit and the attachment that matched" width="100%">
@@ -251,6 +257,12 @@ More in [browser, PWA and app](apps.md).
   proxy when it is on); in *Only from contacts and allowed senders* the banner also offers *Always
   show images from this sender*. Mail whose images wait is not prefetched, so no server hears of
   it before you let it.
+- Chat search (experimental, `matrix` builds): Rave holds the keys of your chat accounts on the
+  server and decrypts messages there, so its chat search index (`DATA_DIR/<user>/tantivy-chat/`,
+  next to the mail index) holds the plain text of encrypted chats and of files posted in them,
+  as the mail index holds your mail. Whoever can read the data directory can read it. It is
+  deleted when you disconnect a chat account (the whole index once none is left) and with the
+  user.
 - In-browser PGP, passkeys and TOTP. Passwords and tokens of connected accounts are stored
   encrypted (AES-256-GCM) under keys in the data volume and never sent to the browser.
 - Several users: an administrator page to add users, reset passwords, disable, export a
