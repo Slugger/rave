@@ -1280,7 +1280,7 @@ async fn push_event(user: &str, ev: AnySyncTimelineEvent, room: Room, meta: &Roo
     let sender = meta.sender_name(&room, ev.sender().as_str()).await;
     let network = meta.network(&room).await;
     let logins = meta.logins(&room).await;
-    tracing::info!(user = %short(user), latency_ms = latency, encrypted_undecrypted = body.is_none(), "Matrix: chat_push_call");
+    tracing::info!(user = %short(user), latency_ms = latency, encrypted_undecrypted = body.is_none(), event = %ev.event_id(), "Matrix: chat_push_call");
     if let Some(push) = crate::web_push::global() {
         let room_id = room.room_id().to_string();
         if let Err(e) = push.push_chat(user, &room_id, &room_name, &sender, body.as_deref(), crate::web_push::ChatSource { network: network.as_deref(), logins: &logins }).await {
