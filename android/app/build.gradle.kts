@@ -30,6 +30,9 @@ val versionParts = releaseVersion?.let { version ->
 // Push (Firebase Cloud Messaging) needs app/google-services.json, which is never committed. Without
 // it the app still builds and runs; push is then reported as unavailable (BuildConfig.PUSH_CONFIGURED).
 val pushConfigured = file("google-services.json").exists()
+// The side-by-side test build (`preview`, package se.sensnology.rave.test) gets push only when
+// google-services.json also has a client for that package; otherwise its Firebase step is skipped.
+val previewPushConfigured = pushConfigured && file("google-services.json").readText().contains("\"se.sensnology.rave.test\"")
 if (pushConfigured) {
     apply(plugin = "com.google.gms.google-services")
 } else {
@@ -51,7 +54,7 @@ android {
     }
 
     androidResources {
-        localeFilters += listOf("en", "sv")
+        localeFilters += listOf("en", "sv", "da", "de", "es", "fi", "fr", "it", "nb", "nl", "pt")
     }
 
     if (hasReleaseSigning) {
@@ -72,6 +75,15 @@ android {
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
             if (hasReleaseSigning) signingConfig = signingConfigs.getByName("release")
         }
+        // A release build that installs next to the Play app: package se.sensnology.rave.test,
+        // label "Rave test" (src/preview), same upload key. `./gradlew assemblePreview`.
+        create("preview") {
+            initWith(getByName("release"))
+            applicationIdSuffix = ".test"
+            versionNameSuffix = "-test"
+            matchingFallbacks += "release"
+            buildConfigField("boolean", "PUSH_CONFIGURED", previewPushConfigured.toString())
+        }
     }
 
     lint {
@@ -88,6 +100,10 @@ android {
 }
 
 kotlin { jvmToolchain(17) }
+
+if (pushConfigured && !previewPushConfigured) {
+    tasks.configureEach { if (name == "processPreviewGoogleServices") enabled = false }
+}
 
 dependencies {
     implementation(libs.androidx.activity)
