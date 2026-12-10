@@ -249,6 +249,26 @@ pub fn file_failed(conn: &Connection, account: &str, event_id: &str, now: i64) -
 }
 
 /// Forget everything about one account (disconnected).
+/// Rooms the index has state for.
+pub fn rooms(conn: &Connection, account: &str) -> Result<Vec<String>, String> {
+    let mut stmt = conn
+        .prepare("SELECT room_id FROM chat_index_rooms WHERE account = ?1")
+        .map_err(err("Failed to read chat index rooms"))?;
+    let rows = stmt
+        .query_map(params![account], |r| r.get(0))
+        .map_err(err("Failed to read chat index rooms"))?;
+    rows.collect::<Result<Vec<String>, _>>().map_err(err("Failed to read chat index rooms"))
+}
+
+/// Forget a room the account has left (a portal the bridge deleted).
+pub fn clear_room(conn: &Connection, account: &str, room: &str) -> Result<(), String> {
+    for table in ["chat_index_rooms", "chat_index_utd", "chat_index_files"] {
+        conn.execute(&format!("DELETE FROM {table} WHERE account = ?1 AND room_id = ?2"), params![account, room])
+            .map_err(err("Failed to clear chat index room"))?;
+    }
+    Ok(())
+}
+
 pub fn clear_account(conn: &Connection, account: &str) -> Result<(), String> {
     for table in ["chat_index_rooms", "chat_index_utd", "chat_index_files"] {
         conn.execute(&format!("DELETE FROM {table} WHERE account = ?1"), params![account])
@@ -260,6 +280,16 @@ pub fn clear_account(conn: &Connection, account: &str) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_left_room_is_forgotten_alone() {
+        let conn = crate::db::pool::open_test_db();
+        add_rooms(&conn, "main", &[("!a:example.com".into(), 10), ("!b:example.com".into(), 20)]).unwrap();
+        add_rooms(&conn, "ext", &[("!a:example.com".into(), 10)]).unwrap();
+        clear_room(&conn, "main", "!a:example.com").unwrap();
+        assert_eq!(rooms(&conn, "main").unwrap(), vec!["!b:example.com".to_string()]);
+        assert_eq!(rooms(&conn, "ext").unwrap(), vec!["!a:example.com".to_string()]);
+    }
 
     #[test]
     fn backfill_resumes_newest_rooms_first_and_counts_progress() {

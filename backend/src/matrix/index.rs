@@ -266,6 +266,40 @@ impl Indexer {
         self.account.as_str()
     }
 
+    /// Rooms the account has left or was removed from (a portal the bridge
+    /// deleted and rebuilt): their messages leave the index, as hits there
+    /// would lead nowhere. Rooms the client does not know yet are kept.
+    async fn drop_left_rooms(&self) {
+        let account = self.acct();
+        let known = match db::pool::with_user_db(&self.db, &self.user, move |c| chat_index::rooms(c, account)).await {
+            Ok(r) => r,
+            Err(e) => {
+                tracing::warn!(user = %short(&self.user), error = %e, "Chat index: rooms unreadable");
+                return;
+            }
+        };
+        let left: Vec<String> = known
+            .into_iter()
+            .filter(|id| {
+                <&RoomId>::try_from(id.as_str())
+                    .ok()
+                    .and_then(|id| self.client.get_room(id))
+                    .is_some_and(|r| matches!(r.state(), RoomState::Left | RoomState::Banned))
+            })
+            .collect();
+        for room in left {
+            let (engine, u, r) = (self.engine.clone(), self.user.clone(), room.clone());
+            let removed = tokio::task::spawn_blocking(move || engine.open_chat_index(&u)?.delete_room(account, &r)).await;
+            if !matches!(removed, Ok(Ok(()))) {
+                tracing::warn!(user = %short(&self.user), "Chat index: could not remove a left room's messages");
+                continue;
+            }
+            if let Err(e) = db::pool::with_user_db(&self.db, &self.user, move |c| chat_index::clear_room(c, account, &room)).await {
+                tracing::warn!(user = %short(&self.user), error = %e, "Chat index: could not clear a left room");
+            }
+        }
+    }
+
     /// Live events, written in batches.
     async fn live(&self, mut rx: mpsc::UnboundedReceiver<(Option<Room>, Parsed)>) {
         loop {
@@ -391,7 +425,12 @@ impl Indexer {
         let mut failures: u32 = 0;
         // Let the first sync settle.
         tokio::time::sleep(Duration::from_secs(10)).await;
+        let mut swept: Option<tokio::time::Instant> = None;
         loop {
+            if swept.is_none_or(|t| t.elapsed() >= ROOM_SWEEP) {
+                swept = Some(tokio::time::Instant::now());
+                self.drop_left_rooms().await;
+            }
             let rooms: Vec<(String, i64)> = self
                 .client
                 .joined_rooms()

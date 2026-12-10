@@ -392,6 +392,18 @@ impl ChatIndex {
         self.commit(writer)
     }
 
+    /// Remove one room's messages (of one account).
+    pub fn delete_room(&self, account: &str, room: &str) -> Result<(), String> {
+        let _writing = self.write_lock.lock().unwrap_or_else(|e| e.into_inner());
+        let writer = self.writer()?;
+        writer.delete_query(Box::new(BooleanQuery::new(vec![
+            (Occur::Must, Box::new(TermQuery::new(Term::from_field_text(self.fields.account, account), IndexRecordOption::Basic)) as Box<dyn Query>),
+            (Occur::Must, Box::new(TermQuery::new(Term::from_field_text(self.fields.room, room), IndexRecordOption::Basic))),
+        ])))
+        .map_err(|e| format!("Failed to delete chat room: {e}"))?;
+        self.commit(writer)
+    }
+
     /// Search; returns one page of hits and the number of matches.
     pub fn search(&self, q: &ChatQuery) -> Result<(Vec<ChatHit>, usize), String> {
         let parsed = parse_query(&q.text);
