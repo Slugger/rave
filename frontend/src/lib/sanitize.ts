@@ -29,6 +29,8 @@ export function sanitizeHtml(html: string): string {
 const CHAT_TAGS = [
   "b", "strong", "i", "em", "u", "del", "s", "strike", "code", "pre", "blockquote", "p", "br", "hr",
   "ul", "ol", "li", "a", "h1", "h2", "h3", "h4", "h5", "h6", "span", "font", "sup", "sub",
+  // Slack attachments' fields (GitLab, Jira cards) come as a table.
+  "table", "thead", "tbody", "tr", "th", "td",
 ];
 
 /** Links only to the web and mail. */

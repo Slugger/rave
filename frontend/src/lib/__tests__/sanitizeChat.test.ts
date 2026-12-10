@@ -22,6 +22,13 @@ describe("sanitizeChatHtml", () => {
     expect(d.querySelectorAll("b, em, del, ul li, blockquote")).toHaveLength(5);
   });
 
+  it("keeps a bridged card's fields table, without its attributes", () => {
+    const d = dom('<blockquote><b>Pipeline #1 passed</b><table style="x" onclick="y()"><tr><td><strong>Branch</strong><br>main</td><td><strong>Commit</strong><br>abc</td></tr></table><sup>ci | Dec 08</sup></blockquote>');
+    expect([...d.querySelectorAll("td")].map((td) => td.textContent)).toEqual(["Branchmain", "Commitabc"]);
+    expect(d.querySelector("table")?.attributes).toHaveLength(0);
+    expect(d.querySelector("blockquote > sup")?.textContent).toBe("ci | Dec 08");
+  });
+
   it("forces link attributes and allows only http(s) and mailto", () => {
     const d = dom(
       '<a href="https://example.com/x" target="_self" rel="opener">web</a><a href="mailto:bob@example.com">mail</a><a href="javascript:alert(1)">js</a><a href="/relative">rel</a>',
@@ -39,12 +46,12 @@ describe("sanitizeChatHtml", () => {
 
   it("drops styles and colours from span/font, the reply fallback, and unknown tags to text", () => {
     const d = dom(
-      '<mx-reply><blockquote>quoted reply</blockquote></mx-reply><span style="color:red" data-mx-color="#f00">red</span><font color="red">f</font><table><tr><td>cell</td></tr></table><h2>Head</h2>',
+      '<mx-reply><blockquote>quoted reply</blockquote></mx-reply><span style="color:red" data-mx-color="#f00">red</span><font color="red">f</font><marquee>cell</marquee><h2>Head</h2>',
     );
     expect(d.textContent).not.toContain("quoted reply");
     expect(d.querySelector("span")?.attributes).toHaveLength(0);
     expect(d.querySelector("font")?.attributes).toHaveLength(0);
-    expect(d.querySelector("table")).toBeNull();
+    expect(d.querySelector("marquee")).toBeNull();
     expect(d.textContent).toContain("cell");
     expect(d.querySelector("h2")?.textContent).toBe("Head");
   });

@@ -13,6 +13,9 @@ const HTML_CLASS = cn(
   "[&_code]:font-mono [&_code]:text-[0.9em] [&_:not(pre)>code]:rounded [&_:not(pre)>code]:bg-black/10 [&_:not(pre)>code]:px-1 dark:[&_:not(pre)>code]:bg-white/10",
   "[&_blockquote]:border-l-2 [&_blockquote]:border-current/40 [&_blockquote]:pl-2 [&_blockquote]:opacity-90",
   "[&_ul]:list-disc [&_ul]:pl-5 [&_ol]:list-decimal [&_ol]:pl-5 [&_p]:my-0.5",
+  // Bridged cards (Slack attachments): fields side by side, the footer small under them.
+  "[&_table]:my-1 [&_td]:pb-1 [&_td]:pr-6 [&_td]:align-top [&_th]:pr-6 [&_th]:text-left",
+  "[&_blockquote>sup]:mt-1 [&_blockquote>sup]:block [&_blockquote>sup]:align-baseline [&_blockquote>sup]:text-[0.75em] [&_blockquote>sup]:opacity-70",
   "[&_h1]:text-base [&_h1]:font-semibold [&_h2]:text-base [&_h2]:font-semibold [&_h3]:font-semibold [&_h4]:font-semibold [&_h5]:font-semibold [&_h6]:font-semibold",
 );
 
