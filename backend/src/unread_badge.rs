@@ -1,12 +1,12 @@
 //! The unread count on the app badge, as the web app counts it for the tab,
 //! favicon and app icon (`frontend/src/lib/unreadBadge.ts`): every subscribed
 //! folder except spam and trash, by special-use attribute or, for servers
-//! without one, by name. Both are tested against the same cases
+//! without one, by name, and except drafts and sent (by special-use attribute). Both are tested against the same cases
 //! (`frontend/src/lib/__tests__/unreadBadge.cases.json`).
 
 use crate::db::folders::CachedFolder;
 
-const SKIP_ATTRIBUTES: [&str; 2] = ["\\junk", "\\trash"];
+const SKIP_ATTRIBUTES: [&str; 4] = ["\\junk", "\\trash", "\\drafts", "\\sent"];
 const SKIP_NAMES: [&str; 3] = ["spam", "junk", "trash"];
 
 fn counts(f: &CachedFolder) -> bool {

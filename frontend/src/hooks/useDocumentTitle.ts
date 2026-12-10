@@ -11,7 +11,7 @@ import { useTranslations } from "@/lib/i18n";
 import { reportUnreadToApp } from "@/lib/nativeBridge";
 
 /**
- * Window title: open folder and owner. Shows the unread count of all subscribed folders (except spam and trash) in the
+ * Window title: open folder and owner. Shows the unread count of all subscribed folders (except spam, trash, drafts and sent) in the
  * tab title, as a badge on the favicon and on the installed app's icon.
  */
 export function useDocumentTitle() {

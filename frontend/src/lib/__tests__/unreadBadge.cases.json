@@ -28,6 +28,16 @@
       "unread": 3
     },
     {
+      "why": "drafts and sent folders (by special-use attribute) do not count either",
+      "folders": [
+        { "name": "INBOX", "delimiter": "/", "attributes": [], "is_subscribed": true, "unread_count": 2 },
+        { "name": "Drafts", "delimiter": "/", "attributes": ["\\Drafts"], "is_subscribed": true, "unread_count": 3 },
+        { "name": "Skickat", "delimiter": "/", "attributes": ["\\HasNoChildren", "\\Sent"], "is_subscribed": true, "unread_count": 4 },
+        { "name": "Sent", "delimiter": "/", "attributes": [], "is_subscribed": true, "unread_count": 1 }
+      ],
+      "unread": 3
+    },
+    {
       "why": "nothing subscribed, nothing counted",
       "folders": [
         { "name": "INBOX", "delimiter": "/", "attributes": [], "is_subscribed": false, "unread_count": 4 }
