@@ -150,6 +150,28 @@ describe("BridgeLoginDialog", () => {
     expect(JSON.parse(String(callsTo(fetchMock, "POST", "/chat/bridges/gmessages/login")[0][1]?.body))).toEqual({ flow: "qr" });
   });
 
+  it("notes Slack's captcha and bot methods, and stops at the captcha with another method offered", async () => {
+    setup(
+      bridge("slack", [
+        { id: "email", name: "Email" },
+        { id: "token", name: "Auth token & cookie" },
+        { id: "app", name: "Slack app" },
+      ]),
+      {
+        type: "cookies",
+        step_id: "fi.mau.slack.login.captcha",
+        cookies: { url: "https://slack.example.com/", fields: [{ id: "captcha_token", required: true, sources: [] }] },
+      },
+    );
+    const dialog = screen.getByTestId("bridge-login-dialog");
+    expect(within(dialog).getByText(/asks for a captcha at this point/)).toBeTruthy();
+    expect(within(dialog).getByText(/Signs in as a bot/)).toBeTruthy();
+    fireEvent.click(within(dialog).getByRole("button", { name: /^Email/ }));
+    expect((await screen.findByTestId("bridge-captcha")).textContent).toMatch(/Slack asks for a captcha/);
+    expect(screen.queryByTestId("bridge-cookies-step")).toBeNull();
+    expect(screen.getByRole("button", { name: /another/i })).toBeTruthy();
+  });
+
   it("prefills Bluesky's server", async () => {
     setup(bridge("bluesky", [{ id: "password", name: "Username & password" }]), {
       type: "user_input",

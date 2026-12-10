@@ -1979,7 +1979,10 @@
       "cookiesFoundLabel": "Values the sign-in needs",
       "cookiesMissing": "Not in what you pasted; enter them yourself:",
       "cookiesIncomplete": "Some values are still missing",
-      "cookiesSecurity": "These values sign in as you. They go to the {network} bridge on this server, which keeps them to stay connected; whoever runs this server could use them."
+      "cookiesSecurity": "These values sign in as you. They go to the {network} bridge on this server, which keeps them to stay connected; whoever runs this server could use them.",
+      "flowNoteSlackEmail": "Slack usually asks for a captcha at this point, which can't be solved in Rave. Use “Auth token & cookie” instead.",
+      "flowNoteSlackApp": "Signs in as a bot from a Slack app you create, not as you: only channels the bot is invited to come through, and what you write is sent as the bot. For your own account, use “Auth token & cookie”.",
+      "captchaNotSupported": "{network} asks for a captcha, which can't be solved in Rave. Choose another sign-in method, such as an auth token and cookie."
     },
     "chatMatrix": {
       "title": "Your Matrix account",

@@ -1979,7 +1979,10 @@
       "cookiesFoundLabel": "Kirjautumisen tarvitsemat arvot",
       "cookiesMissing": "Ei liittämässäsi tekstissä; kirjoita ne itse:",
       "cookiesIncomplete": "Joitakin arvoja puuttuu vielä",
-      "cookiesSecurity": "Nämä arvot kirjautuvat sinuna. Ne menevät tämän palvelimen {network}-sillalle, joka säilyttää ne pysyäkseen yhteydessä; palvelimen ylläpitäjä voisi käyttää niitä."
+      "cookiesSecurity": "Nämä arvot kirjautuvat sinuna. Ne menevät tämän palvelimen {network}-sillalle, joka säilyttää ne pysyäkseen yhteydessä; palvelimen ylläpitäjä voisi käyttää niitä.",
+      "flowNoteSlackEmail": "Slack pyytää tässä yleensä captchaa, jota ei voi ratkaista Ravessa. Käytä sen sijaan vaihtoehtoa ”Auth token & cookie”.",
+      "flowNoteSlackApp": "Kirjautuu luomasi Slack-sovelluksen bottina, ei sinuna: mukaan tulevat vain kanavat, joille botti on kutsuttu, ja kirjoittamasi viestit lähtevät botin nimissä. Käytä omalle tilillesi vaihtoehtoa ”Auth token & cookie”.",
+      "captchaNotSupported": "{network} pyytää captchaa, jota ei voi ratkaista Ravessa. Valitse toinen kirjautumistapa, esimerkiksi token ja eväste."
     },
     "chatMatrix": {
       "title": "Matrix-tilisi",

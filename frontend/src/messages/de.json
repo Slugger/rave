@@ -1979,7 +1979,10 @@
       "cookiesFoundLabel": "Werte, die die Anmeldung braucht",
       "cookiesMissing": "Nicht im Eingefügten; gib sie selbst ein:",
       "cookiesIncomplete": "Es fehlen noch Werte",
-      "cookiesSecurity": "Diese Werte melden dich an. Sie gehen an die {network}-Bridge auf diesem Server, die sie behält, um verbunden zu bleiben; wer diesen Server betreibt, könnte sie nutzen."
+      "cookiesSecurity": "Diese Werte melden dich an. Sie gehen an die {network}-Bridge auf diesem Server, die sie behält, um verbunden zu bleiben; wer diesen Server betreibt, könnte sie nutzen.",
+      "flowNoteSlackEmail": "Slack verlangt an dieser Stelle meist ein Captcha, das sich in Rave nicht lösen lässt. Verwende stattdessen „Auth token & cookie“.",
+      "flowNoteSlackApp": "Meldet sich als Bot einer Slack-App an, die du erstellst, nicht als du: Es kommen nur Kanäle, in die der Bot eingeladen ist, und was du schreibst, wird als Bot gesendet. Für dein eigenes Konto verwende „Auth token & cookie“.",
+      "captchaNotSupported": "{network} verlangt ein Captcha, das sich in Rave nicht lösen lässt. Wähle eine andere Anmeldeart, etwa mit Token und Cookie."
     },
     "chatMatrix": {
       "title": "Ihr Matrix-Konto",

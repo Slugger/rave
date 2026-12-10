@@ -25,6 +25,15 @@ const EXTRA_FLOWS: Record<string, { id: string; nameKey: "gmessagesQr"; descript
   gmessages: [{ id: "qr", nameKey: "gmessagesQr", descriptionKey: "gmessagesQrDescription" }],
 };
 
+/**
+ * A note shown under a sign-in method, as a translation key: Slack's email
+ * sign-in stops at a captcha Rave cannot show, and its "Slack app" method
+ * signs in as a bot, not as you.
+ */
+export const FLOW_NOTES: Record<string, Record<string, "flowNoteSlackEmail" | "flowNoteSlackApp">> = {
+  slack: { email: "flowNoteSlackEmail", app: "flowNoteSlackApp" },
+};
+
 /** The cookie-sign-in hint for a network, as a translation key, if it has one. */
 export const COOKIE_HINTS: Record<string, "cookiesHintGmessages" | "cookiesHintSlack" | "cookiesHintMeta" | "cookiesHintSession"> = {
   gmessages: "cookiesHintGmessages",

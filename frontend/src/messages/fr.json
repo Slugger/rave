@@ -1979,7 +1979,10 @@
       "cookiesFoundLabel": "Valeurs nécessaires à la connexion",
       "cookiesMissing": "Absentes de ce que vous avez collé ; saisissez-les vous-même :",
       "cookiesIncomplete": "Il manque encore des valeurs",
-      "cookiesSecurity": "Ces valeurs vous connectent en votre nom. Elles vont au pont {network} de ce serveur, qui les garde pour rester connecté ; la personne qui gère ce serveur pourrait les utiliser."
+      "cookiesSecurity": "Ces valeurs vous connectent en votre nom. Elles vont au pont {network} de ce serveur, qui les garde pour rester connecté ; la personne qui gère ce serveur pourrait les utiliser.",
+      "flowNoteSlackEmail": "Slack demande généralement un captcha à cette étape, impossible à résoudre dans Rave. Utilisez plutôt « Auth token & cookie ».",
+      "flowNoteSlackApp": "Se connecte comme bot d'une application Slack que vous créez, pas en votre nom : seuls les canaux où le bot est invité arrivent, et ce que vous écrivez est envoyé par le bot. Pour votre propre compte, utilisez « Auth token & cookie ».",
+      "captchaNotSupported": "{network} demande un captcha, impossible à résoudre dans Rave. Choisissez une autre méthode de connexion, par exemple avec un jeton et un cookie."
     },
     "chatMatrix": {
       "title": "Votre compte Matrix",

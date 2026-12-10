@@ -1979,7 +1979,10 @@
       "cookiesFoundLabel": "Værdier, login'et skal bruge",
       "cookiesMissing": "Ikke i det, du indsatte; indtast dem selv:",
       "cookiesIncomplete": "Nogle værdier mangler stadig",
-      "cookiesSecurity": "Disse værdier logger ind som dig. De sendes til {network}-broen på denne server, som gemmer dem for at holde forbindelsen; den, der driver serveren, kan bruge dem."
+      "cookiesSecurity": "Disse værdier logger ind som dig. De sendes til {network}-broen på denne server, som gemmer dem for at holde forbindelsen; den, der driver serveren, kan bruge dem.",
+      "flowNoteSlackEmail": "Slack beder som regel om en captcha her, og den kan ikke løses i Rave. Brug “Auth token & cookie” i stedet.",
+      "flowNoteSlackApp": "Logger ind som en bot fra en Slack-app, du opretter, ikke som dig: kun kanaler, boten er inviteret til, kommer med, og det, du skriver, sendes som boten. Til din egen konto skal du bruge “Auth token & cookie”.",
+      "captchaNotSupported": "{network} beder om en captcha, og den kan ikke løses i Rave. Vælg en anden måde at logge ind på, fx med token og cookie."
     },
     "chatMatrix": {
       "title": "Din Matrix-konto",

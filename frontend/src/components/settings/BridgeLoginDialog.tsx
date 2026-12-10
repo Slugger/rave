@@ -21,7 +21,7 @@ import { networkName } from "@/lib/chat";
 import { useTranslations } from "@/lib/i18n";
 import type { BridgeCookiesParams, BridgeInputAttachment, BridgeInputField, BridgeStep, ChatBridge } from "@/types/chat";
 import { NetworkIcon } from "@/components/chat/NetworkIcon";
-import { COOKIE_HINTS, cookiesHost, cookiesUrl, fieldDefault, loginFlows, PHONE_NETWORKS, UNOFFICIAL_NETWORKS } from "./bridgeNetworks";
+import { COOKIE_HINTS, cookiesHost, cookiesUrl, fieldDefault, FLOW_NOTES, loginFlows, PHONE_NETWORKS, UNOFFICIAL_NETWORKS } from "./bridgeNetworks";
 import { fieldLabelClass, inputClass } from "./SettingsUi";
 
 export function WhatsAppWarning() {
@@ -362,6 +362,20 @@ function StepView({
         </div>
       );
     case "cookies":
+      // A captcha (Slack's email sign-in) has to be solved in the network's
+      // own page, which Rave cannot embed: say so and offer another method.
+      if ((step.cookies?.fields ?? []).some((f) => f.id === "captcha_token")) {
+        return (
+          <div className="space-y-3">
+            <p role="alert" className="rounded-md bg-amber-500/10 px-4 py-3 text-sm" data-testid="bridge-captcha">
+              {t("captchaNotSupported", { network })}
+            </p>
+            <Button type="button" variant="outline" onClick={onOtherMethod}>
+              {t("otherMethod")}
+            </Button>
+          </div>
+        );
+      }
       return (
         <CookiesStep
           key={step.step_id}
@@ -516,6 +530,9 @@ export function BridgeLoginDialog({ bridge, onClose }: { bridge: ChatBridge; onC
             >
               <div className="text-sm font-medium">{f.name}</div>
               {f.description && <div className="mt-0.5 text-xs text-muted-foreground">{f.description}</div>}
+              {FLOW_NOTES[networkId]?.[f.id] && (
+                <div className="mt-1 text-xs text-amber-600 dark:text-amber-400">{t(FLOW_NOTES[networkId][f.id])}</div>
+              )}
             </button>
           ))}
           {flows.length === 0 && <p className="text-sm text-muted-foreground">{t("noMethods")}</p>}

@@ -1979,7 +1979,10 @@
       "cookiesFoundLabel": "Waarden die de aanmelding nodig heeft",
       "cookiesMissing": "Niet in wat je plakte; vul ze zelf in:",
       "cookiesIncomplete": "Er ontbreken nog waarden",
-      "cookiesSecurity": "Met deze waarden word je aangemeld als jezelf. Ze gaan naar de {network}-brug op deze server, die ze bewaart om verbonden te blijven; wie deze server beheert, zou ze kunnen gebruiken."
+      "cookiesSecurity": "Met deze waarden word je aangemeld als jezelf. Ze gaan naar de {network}-brug op deze server, die ze bewaart om verbonden te blijven; wie deze server beheert, zou ze kunnen gebruiken.",
+      "flowNoteSlackEmail": "Slack vraagt hier meestal om een captcha, die je in Rave niet kunt oplossen. Gebruik in plaats daarvan ‘Auth token & cookie’.",
+      "flowNoteSlackApp": "Meldt aan als bot van een Slack-app die je zelf maakt, niet als jou: alleen kanalen waarvoor de bot is uitgenodigd komen door, en wat je schrijft wordt als de bot verstuurd. Gebruik voor je eigen account ‘Auth token & cookie’.",
+      "captchaNotSupported": "{network} vraagt om een captcha, die je in Rave niet kunt oplossen. Kies een andere manier om aan te melden, bijvoorbeeld met token en cookie."
     },
     "chatMatrix": {
       "title": "Je Matrix-account",

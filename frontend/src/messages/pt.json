@@ -1979,7 +1979,10 @@
       "cookiesFoundLabel": "Valores de que o início de sessão precisa",
       "cookiesMissing": "Não estão no que colou; introduza-os:",
       "cookiesIncomplete": "Ainda faltam valores",
-      "cookiesSecurity": "Estes valores iniciam sessão como si. Vão para a ponte {network} deste servidor, que os guarda para se manter ligada; quem gere este servidor poderia usá-los."
+      "cookiesSecurity": "Estes valores iniciam sessão como si. Vão para a ponte {network} deste servidor, que os guarda para se manter ligada; quem gere este servidor poderia usá-los.",
+      "flowNoteSlackEmail": "O Slack costuma pedir um captcha neste passo, que não pode ser resolvido no Rave. Use antes «Auth token & cookie».",
+      "flowNoteSlackApp": "Inicia sessão como bot de uma app do Slack que cria, não como você: só chegam os canais para os quais o bot foi convidado e o que escreve é enviado como o bot. Para a sua própria conta, use «Auth token & cookie».",
+      "captchaNotSupported": "{network} pede um captcha, que não pode ser resolvido no Rave. Escolha outro método de início de sessão, por exemplo com token e cookie."
     },
     "chatMatrix": {
       "title": "A sua conta Matrix",
