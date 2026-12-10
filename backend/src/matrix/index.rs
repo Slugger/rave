@@ -64,6 +64,12 @@ const BATCH_WAIT: Duration = Duration::from_secs(1);
 const RETRY_SWEEP: Duration = Duration::from_secs(15 * 60);
 /// Longest wait for a file download.
 const DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(120);
+/// Times a room's history is started over (its token refused) before it
+/// counts as read.
+const MAX_RESTARTS: u32 = 3;
+/// Empty pages in a row (all events filtered out) before a room's history
+/// counts as read.
+const MAX_EMPTY_PAGES: u32 = 50;
 
 static ENGINE: OnceLock<Arc<SearchEngine>> = OnceLock::new();
 static DB: OnceLock<Arc<db::pool::DbPoolManager>> = OnceLock::new();
@@ -489,6 +495,9 @@ impl Indexer {
     async fn backfill(&self) {
         let account = self.acct();
         let mut failures: u32 = 0;
+        // Per room: times its history was started over, empty pages in a row.
+        let mut restarts: HashMap<String, u32> = HashMap::new();
+        let mut empty: HashMap<String, u32> = HashMap::new();
         // Let the first sync settle.
         tokio::time::sleep(Duration::from_secs(10)).await;
         // Opened now, so that one made new (other fields) is read again
@@ -549,7 +558,11 @@ impl Indexer {
             let result = match work {
                 Work::History { token, .. } => {
                     let first = token.is_none();
-                    self.page(&room, token).await.map(|(next, count, _)| (Some((next, count, first)), 0))
+                    self.page(&room, token).await.map(|(next, count, _)| {
+                        // A page of filtered-out events only: go on, but not forever.
+                        let next = next.filter(|_| !too_many_empty(&mut empty, &room_id, count));
+                        (Some((next, count, first)), 0)
+                    })
                 }
                 Work::CatchUp { last, synced, .. } => self.catch_up(&room, synced).await.map(|_| (None, last)),
             };
@@ -565,9 +578,22 @@ impl Indexer {
                     tokio::time::sleep(PAGE_PAUSE).await;
                 }
                 Err(PageError::BadToken) => {
-                    tracing::info!(user = %short(&self.user), "Chat index: history token no longer valid; reading the room from the newest again");
                     let rid = room_id.clone();
-                    let _ = db::pool::with_user_db(&self.db, &self.user, move |c| chat_index::restart_room(c, account, &rid)).await;
+                    match bad_token(&mut restarts, &room_id) {
+                        Some(wait) => {
+                            tracing::info!(user = %short(&self.user), retry_s = wait.as_secs(), "Chat index: history token no longer valid; reading the room from the newest again");
+                            let _ = db::pool::with_user_db(&self.db, &self.user, move |c| chat_index::restart_room(c, account, &rid)).await;
+                            tokio::time::sleep(wait).await;
+                        }
+                        None => {
+                            tracing::info!(user = %short(&self.user), "Chat index: history token refused again and again; leaving the room's older history unread");
+                            empty.remove(&room_id);
+                            let _ = db::pool::with_user_db(&self.db, &self.user, move |c| {
+                                chat_index::page_read(c, account, &rid, None, 0, false, now_secs())
+                            })
+                            .await;
+                        }
+                    }
                 }
                 Err(PageError::Failed(e)) => {
                     failures += 1;
@@ -625,8 +651,9 @@ impl Indexer {
             }
         }
         self.write(ops).await.map_err(PageError::Failed)?;
-        // No more: no end token, an empty page, or the same token again.
-        let next = page.end.filter(|end| count > 0 && Some(end) != token.as_ref());
+        // No more: no end token, or the same token again. An empty page with
+        // a new token (everything on it filtered out) is not the end.
+        let next = page.end.filter(|end| Some(end) != token.as_ref());
         Ok((next, count, oldest))
     }
 
@@ -817,6 +844,36 @@ impl Indexer {
             }
         }
     }
+
+}
+
+/// The history token of `room` was refused: how long to wait before reading
+/// it from the newest again, or `None` after [`MAX_RESTARTS`] (leave the
+/// rest of its history unread).
+fn bad_token(restarts: &mut HashMap<String, u32>, room: &str) -> Option<Duration> {
+    let n = restarts.entry(room.to_string()).or_default();
+    *n += 1;
+    if *n > MAX_RESTARTS {
+        restarts.remove(room);
+        return None;
+    }
+    Some((Duration::from_secs(30) * 2u32.pow(*n - 1)).min(Duration::from_secs(900)))
+}
+
+/// Count a page of `count` events of `room`: whether too many empty pages
+/// came in a row ([`MAX_EMPTY_PAGES`]).
+fn too_many_empty(empty: &mut HashMap<String, u32>, room: &str, count: i64) -> bool {
+    if count > 0 {
+        empty.remove(room);
+        return false;
+    }
+    let n = empty.entry(room.to_string()).or_default();
+    *n += 1;
+    if *n >= MAX_EMPTY_PAGES {
+        empty.remove(room);
+        return true;
+    }
+    false
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -953,6 +1010,31 @@ mod tests {
         assert_eq!(parse_event(&state), Parsed::Skip);
         let verify = json!({"type": "m.room.message", "event_id": "$10", "content": {"msgtype": "m.key.verification.request", "body": "x"}});
         assert_eq!(parse_event(&verify), Parsed::Delete("$10".into()));
+    }
+
+    #[test]
+    fn a_refused_history_token_restarts_the_room_with_a_pause_a_few_times() {
+        let mut restarts = HashMap::new();
+        let waits: Vec<_> = (0..MAX_RESTARTS).map(|_| bad_token(&mut restarts, "!a:example.com")).collect();
+        assert_eq!(waits, [Some(Duration::from_secs(30)), Some(Duration::from_secs(60)), Some(Duration::from_secs(120))]);
+        // Another room counts on its own.
+        assert_eq!(bad_token(&mut restarts, "!b:example.com"), Some(Duration::from_secs(30)));
+        assert_eq!(bad_token(&mut restarts, "!a:example.com"), None, "then the room counts as read");
+        assert!(!restarts.contains_key("!a:example.com"));
+    }
+
+    #[test]
+    fn empty_pages_go_on_but_not_forever() {
+        let mut empty = HashMap::new();
+        for _ in 1..MAX_EMPTY_PAGES {
+            assert!(!too_many_empty(&mut empty, "!a:example.com", 0));
+        }
+        // A page with events starts the count again.
+        assert!(!too_many_empty(&mut empty, "!a:example.com", 3));
+        for _ in 1..MAX_EMPTY_PAGES {
+            assert!(!too_many_empty(&mut empty, "!a:example.com", 0));
+        }
+        assert!(too_many_empty(&mut empty, "!a:example.com", 0));
     }
 
     #[test]
