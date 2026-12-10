@@ -3,6 +3,7 @@
 import { Mail, Calendar, Users, Search, PenSquare, ListTodo, MessageCircle } from "lucide-react";
 import { useUiStore } from "@/stores/useUiStore";
 import { useMobileNav } from "@/hooks/useMobileNav";
+import { useOpenOldestUnread } from "@/hooks/useNavBadges";
 import { useDisplayPreferences, parseMobileNavTabs } from "@/hooks/useDisplayPreferences";
 import { useComposeStore } from "@/stores/useComposeStore";
 import { useIsCompactDesktop } from "@/hooks/useMediaQuery";
@@ -133,6 +134,7 @@ export function BottomTabBar() {
 
   const visibleTabs = useBottomTabs();
   const mail = useMailNavBadge();
+  const openOldestUnread = useOpenOldestUnread();
   const calendar = useCalendarNavBadge();
   const chat = useChatNavBadge();
   const badges: Record<string, TabExtras | undefined> = { mail, chat, calendar: { ...calendar, dot: calendar.state } };
@@ -140,8 +142,12 @@ export function BottomTabBar() {
   const handleTab = (tab: string) => {
     switch (tab) {
       case "mail":
-        setViewMode("mail");
-        navigateTo("list");
+        // Unread mail: the oldest unread opens (repeated taps work through it).
+        void ((mail.unread ?? 0) > 0 ? openOldestUnread() : Promise.resolve(false)).then((opened) => {
+          if (opened) return;
+          setViewMode("mail");
+          navigateTo("list");
+        });
         break;
       case "calendar":
         setViewMode("calendar");

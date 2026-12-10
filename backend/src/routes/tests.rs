@@ -1659,6 +1659,64 @@
         assert_eq!((unread("Junk"), unread("Trash"), unread("Sent"), unread("Old")), (2, 1, 1, 1), "the rest stays unread");
     }
 
+    /// Tapping the Mail icon opens the oldest unread message the badge
+    /// counts (not spam, trash, sent or unsubscribed folders), skipping the
+    /// one open now; nothing left answers null.
+    #[tokio::test]
+    async fn oldest_unread_is_what_the_mail_icon_opens() {
+        let static_dir = setup_static_dir();
+        let data_dir = TempDir::new().unwrap();
+        let dd = data_dir.path().to_str().unwrap();
+        let config = test_config_with_imap(static_dir.path().to_str().unwrap(), dd);
+        let store = test_store();
+        let (browser_id, account_id, token) = setup_test_account(&store, "alice@example.com");
+        let user_hash = crate::auth::user_data::hash_email("alice@example.com");
+        provision_user_db(dd, &user_hash);
+        // (folder, attributes, subscribed, [(uid, date, flags)])
+        let folders: [(&str, &str, bool, &[(u32, i64, &str)]); 5] = [
+            ("INBOX", "", true, &[(1, 50, "\\Seen"), (2, 300, ""), (3, 400, "")]),
+            ("Work", "", true, &[(7, 200, "")]),
+            ("Junk", "\\Junk", true, &[(1, 10, "")]),
+            ("Sent", "\\Sent", true, &[(1, 20, "")]),
+            ("Old", "", false, &[(1, 30, "")]),
+        ];
+        {
+            let conn = test_open_db(dd, &user_hash);
+            for (name, flags, subscribed, rows) in folders {
+                crate::db::folders::upsert_folder(&conn, UpsertFolderParams { name, delimiter: Some("/"), parent: None, flags_csv: flags, is_subscribed: subscribed, total_count: rows.len() as u32, unread_count: 0, uid_validity: 7, highest_modseq: 0 }).unwrap();
+                for &(uid, date, f) in rows.iter() {
+                    crate::db::messages::upsert_message(&conn, name, uid, UpsertMessageParams { message_id: None, in_reply_to: None, references_header: None, subject: "S", from_address: "a@example.com", from_name: "A", to_json: "[]", cc_json: "[]", date: "", date_epoch: date, flags_csv: f, size: 1, has_attachments: false, snippet: "", reaction: None }).unwrap();
+                }
+            }
+        }
+        let app = create_router(AppServices { config, store, imap_client: Arc::new(MockImapClient::new()), search_engine: test_search_engine(dd), db_pool_manager: test_db_pool_manager(dd), ..test_services("/tmp") });
+        let ask = |body: &'static str| {
+            let app = app.clone();
+            let headers = auth_headers(&browser_id, &account_id, &token);
+            async move {
+                let mut req = Request::builder()
+                    .method("POST")
+                    .uri("/api/folders/oldest-unread")
+                    .header("x-requested-with", "XMLHttpRequest")
+                    .header("content-type", "application/json");
+                for (name, value) in headers {
+                    req = req.header(name, value);
+                }
+                let response = app.oneshot(req.body(Body::from(body)).unwrap()).await.unwrap();
+                assert_eq!(response.status(), StatusCode::OK);
+                let body = response.into_body().collect().await.unwrap().to_bytes();
+                serde_json::from_slice::<serde_json::Value>(&body).unwrap()
+            }
+        };
+        assert_eq!(ask("{}").await, serde_json::json!({ "folder": "Work", "uid": 7 }));
+        assert_eq!(ask(r#"{"skip":{"folder":"Work","uid":7}}"#).await, serde_json::json!({ "folder": "INBOX", "uid": 2 }));
+        {
+            let conn = test_open_db(dd, &user_hash);
+            conn.execute("UPDATE messages SET flags = '\\Seen' WHERE folder IN ('INBOX', 'Work')", []).unwrap();
+        }
+        assert_eq!(ask("{}").await, serde_json::Value::Null);
+    }
+
     /// When the server refuses every folder, the route says so.
     #[tokio::test]
     async fn mark_all_folders_read_fails_when_the_server_refuses() {

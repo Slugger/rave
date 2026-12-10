@@ -15,7 +15,7 @@ vi.mock("@/hooks/useCalendar", async (importOriginal) => ({
   useCalendarEvents: () => ({ data: { events: cal.events } }),
   useCalendarSettings: () => ({ data: { time_format: "24h" } }),
 }));
-vi.mock("@/hooks/useNavBadges", () => ({ useMailUnread: () => 0, useMarkAllMailRead: () => ({ mutate: vi.fn(), isPending: false }) }));
+vi.mock("@/hooks/useNavBadges", () => ({ useMailUnread: () => 0, useMarkAllMailRead: () => ({ mutate: vi.fn(), isPending: false }), useOpenOldestUnread: () => async () => false }));
 vi.mock("@/hooks/useDisplayPreferences", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/hooks/useDisplayPreferences")>()),
   useDisplayPreferences: () => ({ data: { mobile_nav_tabs: '["calendar"]', mobile_compose: "fab" } }),

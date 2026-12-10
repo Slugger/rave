@@ -1807,6 +1807,73 @@ pub async fn mark_all_folders_read(
     Ok(Json(serde_json::json!({ "folders": done, "marked": marked, "failed": failed })).into_response())
 }
 
+/// Request body for `POST /api/folders/oldest-unread`.
+#[derive(serde::Deserialize, Default)]
+pub struct OldestUnreadBody {
+    /// The message open now (plaintext folder name and uid): skipped, as it
+    /// may still be unread only because the read delay has not run out.
+    #[serde(default)]
+    pub skip: Option<OldestUnreadSkip>,
+}
+
+#[derive(serde::Deserialize)]
+pub struct OldestUnreadSkip {
+    pub folder: String,
+    pub uid: u32,
+}
+
+/// `POST /api/folders/oldest-unread` → `{folder, uid}` or `null`
+///
+/// The oldest unread message (by date) in the folders the Mail icon counts
+/// (`crate::unread_badge`): what tapping the icon opens, so repeated taps
+/// work through the unread mail oldest first.
+pub async fn oldest_unread(
+    Extension(session): Extension<SessionState>,
+    Extension(db_pool_manager): Extension<Arc<db::pool::DbPoolManager>>,
+    body: Option<Json<OldestUnreadBody>>,
+) -> Result<Response, AppError> {
+    let skip = body.map(|Json(b)| b).unwrap_or_default().skip;
+    let found = db::pool::with_user_db(&db_pool_manager, &session.user_hash, move |conn| {
+        let folders: Vec<String> = db::folders::get_all_folders(conn)?
+            .into_iter()
+            .filter(crate::unread_badge::counts)
+            .map(|f| f.name)
+            .collect();
+        oldest_unread_in(conn, &folders, skip.as_ref())
+    })
+    .await
+    .map_err(|e| AppError::InternalError(format!("Database error: {e}")))?;
+    let json = match found {
+        Some((folder, uid)) => serde_json::json!({ "folder": folder, "uid": uid }),
+        None => serde_json::Value::Null,
+    };
+    Ok(Json(json).into_response())
+}
+
+/// The oldest unread cached message among `folders`, except `skip`.
+fn oldest_unread_in(
+    conn: &rusqlite::Connection,
+    folders: &[String],
+    skip: Option<&OldestUnreadSkip>,
+) -> Result<Option<(String, u32)>, String> {
+    if folders.is_empty() {
+        return Ok(None);
+    }
+    let marks = vec!["?"; folders.len()].join(",");
+    let sql = format!(
+        "SELECT folder, uid FROM messages WHERE folder IN ({marks}) AND flags NOT LIKE '%\\Seen%' \
+         AND NOT (folder = ? AND uid = ?) ORDER BY date_epoch ASC, uid ASC LIMIT 1"
+    );
+    let mut params: Vec<rusqlite::types::Value> = folders.iter().map(|f| f.clone().into()).collect();
+    params.push(skip.map(|s| s.folder.clone()).unwrap_or_default().into());
+    params.push(i64::from(skip.map(|s| s.uid).unwrap_or(0)).into());
+    let mut stmt = conn.prepare(&sql).map_err(|e| format!("Database error: {e}"))?;
+    let mut rows = stmt
+        .query_map(rusqlite::params_from_iter(params), |row| Ok((row.get::<_, String>(0)?, row.get::<_, u32>(1)?)))
+        .map_err(|e| format!("Database error: {e}"))?;
+    rows.next().transpose().map_err(|e| format!("Database error: {e}"))
+}
+
 #[cfg(test)]
 mod attachment_content_type_tests {
     #[test]

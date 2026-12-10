@@ -59,6 +59,9 @@ version may change configuration or behaviour. Details of each change are in
   the tab title counts it. A right-click, a long press or Shift+F10 on the icon offers **Mark all as
   read**: after asking (with how many), every folder is marked read except Junk, Trash, Drafts and
   Sent (`POST /api/folders/mark-all-read`).
+  With unread mail, tapping the icon opens the oldest unread message in those folders, so repeated
+  taps work through them oldest first (`POST /api/folders/oldest-unread`); with none it goes to
+  Mail as before.
 - **Meeting dot on the Calendar icon** (rail and phone's bottom bar): filled while a meeting is in
   progress, a ring when one starts within 15 minutes; the tooltip says which ("Now: Standup (until
   14:30)", "+1" for more). Its menu opens the meeting or joins its meeting link.

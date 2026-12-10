@@ -110,6 +110,8 @@ More in [attachment search](attachment-search.md).
   subscribed folder except Junk, Trash, Drafts and Sent, as the tab title does. Right-click it,
   long-press it or press Shift+F10 on it for *Mark all as read*, which asks first and leaves those
   folders as they are.
+  With unread mail, a tap on it opens the oldest unread message in those folders, so tapping
+  again and again works through them oldest first.
 - Stars, snooze, undo, and several accounts side by side.
 - Selecting messages: a checkbox at each row's left edge (or a click on the sender's circle),
   Shift-click for the range from the last one; the selection's actions take the place of the

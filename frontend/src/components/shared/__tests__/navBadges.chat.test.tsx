@@ -17,7 +17,7 @@ vi.mock("@/hooks/useChat", async (importOriginal) => ({
   useChatRooms: () => ({ data: { rooms: chat.rooms, invites: 0 } }),
 }));
 vi.mock("@/hooks/useNotificationPreferences", () => ({ useNotificationPreferences: () => ({ data: { chat_muted_networks: chat.muted } }) }));
-vi.mock("@/hooks/useNavBadges", () => ({ useMailUnread: () => 0, useMarkAllMailRead: () => ({ mutate: vi.fn(), isPending: false }) }));
+vi.mock("@/hooks/useNavBadges", () => ({ useMailUnread: () => 0, useMarkAllMailRead: () => ({ mutate: vi.fn(), isPending: false }), useOpenOldestUnread: () => async () => false }));
 vi.mock("@/components/shared/CalendarNavBadge", () => ({ CalendarDot: () => null, useCalendarNavBadge: () => ({ state: null, label: "Calendar", items: [] }) }));
 vi.mock("@/hooks/useDisplayPreferences", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/hooks/useDisplayPreferences")>()),

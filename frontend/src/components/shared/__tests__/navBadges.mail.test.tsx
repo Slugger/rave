@@ -143,3 +143,46 @@ describe("useMarkAllMailRead", () => {
     expect(api.apiPost).toHaveBeenCalledWith("/folders/mark-all-read", {});
   });
 });
+
+describe("Tapping the Mail icon with unread mail", () => {
+  beforeEach(() => api.apiPost.mockReset());
+
+  it("opens the oldest unread message, in its folder (the rail)", async () => {
+    api.apiPost.mockResolvedValue({ folder: "Work", uid: 7 });
+    act(() => useUiStore.setState({ activeFolder: "INBOX", selectedMessageUid: null, searchActive: true, searchQuery: "x" }));
+    renderWithIntl(withQuery(<NavRail />));
+    fireEvent.click(screen.getByRole("button", { name: "Mail, 12 unread" }));
+    await waitFor(() => expect(useUiStore.getState().selectedMessageUid).toBe(7));
+    const ui = useUiStore.getState();
+    expect([ui.viewMode, ui.activeFolder, ui.searchActive]).toEqual(["mail", "Work", false]);
+    expect(api.apiPost).toHaveBeenCalledWith("/folders/oldest-unread", {});
+  });
+
+  it("skips the message open now, so the next tap moves on (the phone's tab)", async () => {
+    api.apiPost.mockResolvedValue({ folder: "INBOX", uid: 9 });
+    act(() => useUiStore.setState({ viewMode: "mail", activeFolder: "INBOX", selectedMessageUid: 3 }));
+    renderWithIntl(withQuery(<BottomTabBar />));
+    fireEvent.click(screen.getByRole("button", { name: "Mail, 12 unread" }));
+    await waitFor(() => expect(useUiStore.getState().selectedMessageUid).toBe(9));
+    expect(api.apiPost).toHaveBeenCalledWith("/folders/oldest-unread", { skip: { folder: "INBOX", uid: 3 } });
+    expect(useUiStore.getState().mobilePanelView).toBe("reading");
+  });
+
+  it("with nothing left, or no unread mail, it just goes to Mail as before", async () => {
+    api.apiPost.mockResolvedValue(null);
+    act(() => useUiStore.setState({ activeFolder: "INBOX", selectedMessageUid: null }));
+    const { unmount } = renderWithIntl(withQuery(<NavRail />));
+    fireEvent.click(screen.getByRole("button", { name: "Mail, 12 unread" }));
+    await waitFor(() => expect(useUiStore.getState().viewMode).toBe("mail"));
+    expect(useUiStore.getState().selectedMessageUid).toBeNull();
+    unmount();
+
+    mail.unread = 0;
+    api.apiPost.mockClear();
+    act(() => useUiStore.setState({ viewMode: "calendar" }));
+    renderWithIntl(withQuery(<NavRail />));
+    fireEvent.click(screen.getByRole("button", { name: "Mail" }));
+    await waitFor(() => expect(useUiStore.getState().viewMode).toBe("mail"));
+    expect(api.apiPost).not.toHaveBeenCalled();
+  });
+});

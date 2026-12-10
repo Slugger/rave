@@ -18,6 +18,7 @@ import { cn } from "@/lib/utils";
 import { useComposeStore } from "@/stores/useComposeStore";
 import { useUiStore } from "@/stores/useUiStore";
 import { useUpdateDisplayPreferences } from "@/hooks/useDisplayPreferences";
+import { useOpenOldestUnread } from "@/hooks/useNavBadges";
 import { ConnectionStatus } from "@/components/shared/ConnectionStatus";
 import { useWsStatus } from "@/lib/ws-context";
 import { useTranslations } from "@/lib/i18n";
@@ -119,6 +120,7 @@ export function NavRail() {
   // Only when chat is set up on this server and turned on (Settings → Chat).
   const chat = useChatConnected();
   const mail = useMailNavBadge();
+  const openOldestUnread = useOpenOldestUnread();
   const calendar = useCalendarNavBadge();
   const chatBadge = useChatNavBadge();
 
@@ -146,7 +148,12 @@ export function NavRail() {
             icon={<Mail className="size-5" />}
             label={mail.label}
             active={viewMode === "mail"}
-            onClick={() => setViewMode("mail")}
+            onClick={() => {
+              // Unread mail: the oldest unread opens (repeated clicks work through it).
+              void ((mail.unread ?? 0) > 0 ? openOldestUnread() : Promise.resolve(false)).then((opened) => {
+                if (!opened) setViewMode("mail");
+              });
+            }}
             badge={mail.unread}
             menu={mail.items}
           />
