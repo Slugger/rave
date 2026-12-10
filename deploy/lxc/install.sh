@@ -942,7 +942,8 @@ if [[ -n ${RAVE_CHAT:-} && ${RAVE_CHAT:-} != 0 ]]; then
   msg "Chat (beta): homeserver and bridges"
   # From a checkout: the stack's chat scripts next to this one.
   if [[ -n $here && -f $here/../stack/chat/init.sh && -z ${RAVE_CHAT_SOURCE:-} ]]; then
-    export RAVE_CHAT_SOURCE="file://$(cd "$here/../stack/chat" && pwd)"
+    chat_dir=$(cd "$here/../stack/chat" && pwd)
+    export RAVE_CHAT_SOURCE="file://$chat_dir"
   fi
   chat_list=$RAVE_CHAT
   [[ $chat_list == 1 ]] && chat_list=""
