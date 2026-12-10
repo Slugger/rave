@@ -4,17 +4,31 @@
 # secrets chat/init.sh made. The bridge's own example config is the base; the
 # settings below are applied on every start, the rest can be changed in the
 # bridge's /data/config.yaml.
+#
+# The LXC install (deploy/lxc/rave-admin chat) runs this same script as each
+# bridge's systemd service, with BRIDGE_NATIVE=1 and these set for it (the
+# defaults are the stack's): CHAT_CONFIG_DIR (/chat-config), BRIDGE_DATA
+# (/data) and BRIDGE_BIN (/usr/bin/<the bridge's binary>). Then it runs the
+# bridge itself instead of the image's /docker-run.sh. It needs mikefarah's
+# yq (v4) on the PATH.
 set -eu
 : "${BRIDGE:?}"
+CFG=${CHAT_CONFIG_DIR:-/chat-config}
+DATA=${BRIDGE_DATA:-/data}
 # Not in CHAT_BRIDGES (or Telegram without its API keys): chat/init.sh left
 # it out, so stay idle instead of failing over and over.
-if [ ! -f "/chat-config/$BRIDGE/bridge.env" ]; then
+if [ ! -f "$CFG/$BRIDGE/bridge.env" ]; then
   echo "mautrix-$BRIDGE: not in CHAT_BRIDGES (see chat-init's log); idle"
   exec sleep 2147483647
 fi
 BINARY=mautrix-$BRIDGE
-. "/chat-config/$BRIDGE/bridge.env"
-export BRIDGE SERVER_NAME PORT AS_TOKEN HS_TOKEN SHARED_SECRET DOUBLE_PUPPET_TOKEN
+. "$CFG/$BRIDGE/bridge.env"
+BIN=${BRIDGE_BIN:-/usr/bin/$BINARY}
+# From a bridge.env written before these were in it: the stack's wiring.
+HOMESERVER_URL=${HOMESERVER_URL:-http://matrix:8008}
+BRIDGE_URL=${BRIDGE_URL:-http://mautrix-$BRIDGE:$PORT}
+LISTEN=${LISTEN:-0.0.0.0}
+export BRIDGE SERVER_NAME PORT AS_TOKEN HS_TOKEN SHARED_SECRET DOUBLE_PUPPET_TOKEN HOMESERVER_URL BRIDGE_URL LISTEN DATA
 
 # How many messages a new room gets from the network's history
 # (CHAT_BACKFILL_MESSAGES, default 1000; per bridge CHAT_BACKFILL_<BRIDGE>,
@@ -36,20 +50,20 @@ THREAD_BACKFILL=$((BACKFILL / 10 > 50 ? BACKFILL / 10 : 50))
 # delete-portal in a room. Everyone else on the server is a plain user.
 export BACKFILL THREAD_BACKFILL CHAT_BRIDGE_ADMINS="${CHAT_BRIDGE_ADMINS:-}"
 
-cp "/chat-config/$BRIDGE/registration.yaml" /data/registration.yaml
-[ -f /data/config.yaml ] || "/usr/bin/$BINARY" -e -c /data/config.yaml
+cp "$CFG/$BRIDGE/registration.yaml" "$DATA/registration.yaml"
+[ -f "$DATA/config.yaml" ] || "$BIN" -e -c "$DATA/config.yaml"
 
 # Applied on every start. The bot gets no avatar: its default one is on
 # another server, which this homeserver cannot reach. Double puppeting uses
 # the token of chat/init.sh's "doublepuppet" appservice: what a user sends
 # from their phone appears as sent by their own Matrix account.
 yq -I4 e -i '
-  .homeserver.address = "http://matrix:8008" |
+  .homeserver.address = strenv(HOMESERVER_URL) |
   .homeserver.domain = strenv(SERVER_NAME) |
   .homeserver.software = "standard" |
-  .appservice.address = "http://mautrix-" + strenv(BRIDGE) + ":" + strenv(PORT) |
+  .appservice.address = strenv(BRIDGE_URL) |
   .appservice.public_address = "" |
-  .appservice.hostname = "0.0.0.0" |
+  .appservice.hostname = strenv(LISTEN) |
   .appservice.port = env(PORT) |
   .appservice.id = strenv(BRIDGE) |
   .appservice.bot.username = strenv(BRIDGE) + "bot" |
@@ -58,7 +72,7 @@ yq -I4 e -i '
   .appservice.as_token = strenv(AS_TOKEN) |
   .appservice.hs_token = strenv(HS_TOKEN) |
   .database.type = "sqlite3-fk-wal" |
-  .database.uri = "file:/data/mautrix-" + strenv(BRIDGE) + ".db?_txlock=immediate" |
+  .database.uri = "file:" + strenv(DATA) + "/mautrix-" + strenv(BRIDGE) + ".db?_txlock=immediate" |
   .bridge.permissions = {} |
   .bridge.permissions[strenv(SERVER_NAME)] = "user" |
   .provisioning.shared_secret = strenv(SHARED_SECRET) |
@@ -76,14 +90,14 @@ yq -I4 e -i '
   .backfill.max_catchup_messages = 500 |
   .backfill.threads.max_initial_messages = (strenv(THREAD_BACKFILL) | tonumber) |
   .backfill.queue.enabled = false
-' /data/config.yaml
+' "$DATA/config.yaml"
 set -f
 for ADMIN in $(echo "$CHAT_BRIDGE_ADMINS" | tr ',' ' '); do
   case "$ADMIN" in
     @?*:?*) ;;
     *) echo "mautrix-$BRIDGE: CHAT_BRIDGE_ADMINS: not a Matrix ID, skipped: $ADMIN" >&2; continue ;;
   esac
-  ADMIN="$ADMIN" yq -I4 e -i '.bridge.permissions[strenv(ADMIN)] = "admin"' /data/config.yaml
+  ADMIN="$ADMIN" yq -I4 e -i '.bridge.permissions[strenv(ADMIN)] = "admin"' "$DATA/config.yaml"
 done
 set +f
 
@@ -120,11 +134,11 @@ case $BRIDGE in
     .network.displayname_template = strenv(WA_TEMPLATE) |
     .network.history_sync.max_initial_conversations = 100 |
     .network.history_sync.request_full_sync = false
-  ' /data/config.yaml ;;
+  ' "$DATA/config.yaml" ;;
   signal) yq -I4 e -i '
     .network.device_name = "Rave" |
     .network.displayname_template = strenv(SIGNAL_TEMPLATE)
-  ' /data/config.yaml ;;
+  ' "$DATA/config.yaml" ;;
   telegram)
     # The app id and hash from my.telegram.org (.env).
     : "${TELEGRAM_API_ID:?TELEGRAM_API_ID is not set}" "${TELEGRAM_API_HASH:?TELEGRAM_API_HASH is not set}"
@@ -138,26 +152,32 @@ case $BRIDGE in
     .network.sync.update_limit = 100 |
     .network.sync.create_limit = 100 |
     .network.sync.direct_chats = true
-  ' /data/config.yaml ;;
+  ' "$DATA/config.yaml" ;;
   gmessages) yq -I4 e -i '
     .network.device_meta.os = "Rave" |
     .network.initial_chat_sync_count = 100
-  ' /data/config.yaml ;;
+  ' "$DATA/config.yaml" ;;
   facebook|instagram) yq -I4 e -i '
     .network.displayname_template = "{{or .DisplayName .Username \"Unknown user\"}}"
-  ' /data/config.yaml ;;
+  ' "$DATA/config.yaml" ;;
   slack) yq -I4 e -i '
     .network.displayname_template = "{{or .Profile.DisplayName .Profile.RealName .Name}}{{if .IsBot}} (bot){{end}}"
-  ' /data/config.yaml ;;
+  ' "$DATA/config.yaml" ;;
   linkedin) yq -I4 e -i '
     .network.displayname_template = "{{ with .Organization }}{{ . }}{{ else }}{{ .FirstName }} {{ .LastName }}{{ end }}" |
     .network.sync.create_limit = 100
-  ' /data/config.yaml ;;
-  bluesky) yq -I4 e -i '.network.displayname_template = "{{or .DisplayName .Handle}}"' /data/config.yaml ;;
+  ' "$DATA/config.yaml" ;;
+  bluesky) yq -I4 e -i '.network.displayname_template = "{{or .DisplayName .Handle}}"' "$DATA/config.yaml" ;;
   twitter) yq -I4 e -i '
     .network.displayname_template = "{{ .DisplayName }}" |
     .network.conversation_sync_limit = 100
-  ' /data/config.yaml ;;
+  ' "$DATA/config.yaml" ;;
 esac
 
+if [ -n "${BRIDGE_NATIVE:-}" ]; then
+  # The LXC install: the bridge itself, as this service's own user (the
+  # image's /docker-run.sh changes owners and users, which systemd does).
+  cd "$DATA"
+  exec "$BIN" -c "$DATA/config.yaml" -r "$DATA/registration.yaml"
+fi
 exec /docker-run.sh

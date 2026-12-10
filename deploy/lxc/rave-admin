@@ -28,11 +28,18 @@
 #   rave-admin mail-backup [on|off|status] keep a copy of MAIL_PROXY_LOGIN's mailbox from
 #                                          the other server here, made every hour
 #   rave-admin mail-backup run [--force]   make that copy now
+#   rave-admin chat enable [<bridges>]     chat (beta) with the internal homeserver and
+#                                          bridges: whatsapp,signal (default), telegram,
+#                                          gmessages, slack, facebook, instagram, linkedin,
+#                                          bluesky, twitter; again to apply rave.env changes
+#   rave-admin chat disable [--purge]      stop chat; its data stays unless --purge
+#   rave-admin chat status                 the homeserver and bridges
 #
 # A login is the user's e-mail address in lower case (anna@example.com).
 # Options: --yes skips confirmations; --password-stdin reads the password
 # from standard input; --no-restart leaves Rave running as it is; --force
-# makes the mail backup's copy though the other server lost much mail.
+# makes the mail backup's copy though the other server lost much mail;
+# --purge removes chat's data with chat disable.
 set -euo pipefail
 
 REPO=henrikekblad/rave
@@ -58,13 +65,13 @@ die() {
 note() { echo "rave-admin: $*" >&2; }
 
 usage() {
-  sed -n '6,35p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
+  sed -n '6,42p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
   exit "${1:-0}"
 }
 
 [[ $EUID -eq 0 || -n $ROOT ]] || die "run as root"
 
-YES=0 PASSWORD_STDIN=0 ADMIN=0 RESTART=1 INSTALL_ONLY=0 FIX=0 FORCE=0 UPDATE_FILE=
+YES=0 PASSWORD_STDIN=0 ADMIN=0 RESTART=1 INSTALL_ONLY=0 FIX=0 FORCE=0 PURGE=0 UPDATE_FILE=
 ARGS=()
 want_file=0
 for a in "$@"; do
@@ -83,6 +90,7 @@ for a in "$@"; do
     --install-only) INSTALL_ONLY=1 ;;
     --fix) FIX=1 ;;
     --force) FORCE=1 ;;
+    --purge) PURGE=1 ;;
     -h | --help) usage ;;
     -*) die "unknown option $a" ;;
     *) ARGS+=("$a") ;;
@@ -526,6 +534,17 @@ cmd_purge() {
 }
 
 # --- Backup ----------------------------------------------------------------------
+# What cmd_backup stopped, started again: the homeserver before the bridges, Rave last.
+backup_restart() {
+  trap - RETURN
+  local i
+  for ((i = ${#BACKUP_CHAT_STOPPED[@]} - 1; i >= 0; i--)); do
+    systemctl start "${BACKUP_CHAT_STOPPED[i]}" || note "${BACKUP_CHAT_STOPPED[i]} did not start"
+  done
+  if ((BACKUP_RAVE_STOPPED)); then systemctl start rave && wait_healthy 60; fi
+  return 0
+}
+
 cmd_backup() {
   local dir=${1:-}
   [[ -n $dir ]] || die "give a directory for the backup"
@@ -535,16 +554,35 @@ cmd_backup() {
   mkdir -m 0700 "$out"
   local was_active=0
   systemctl is-active -q rave && was_active=1
+  # Chat's homeserver and bridges too, so their databases are copied at rest
+  # (messages wait at the networks meanwhile). Started again in the order
+  # they were stopped in reverse: the homeserver before the bridges.
+  BACKUP_CHAT_STOPPED=() BACKUP_RAVE_STOPPED=0
+  if [[ -d $CHAT_HS_DIR || -d $CHAT_STATE ]]; then
+    mapfile -t BACKUP_CHAT_STOPPED < <(chat_stop_for_backup)
+    ((${#BACKUP_CHAT_STOPPED[@]} == 0)) || echo "Stopped chat (${BACKUP_CHAT_STOPPED[*]}; messages wait at the networks)."
+  fi
   if ((was_active)); then
     echo "Stopping Rave (fetching and sending pause; sessions are kept)..."
     systemctl stop rave
-    trap 'systemctl start rave && wait_healthy 60' RETURN
+    BACKUP_RAVE_STOPPED=1
   fi
+  trap backup_restart RETURN
   echo "Copying the user list, mailboxes, Rave data and settings to $out"
   tar -C /etc/dovecot/auth -czf "$out/dovecot-auth.tar.gz" .
   tar -C "$MAIL_ROOT" -czf "$out/mail.tar.gz" .
   tar -C "$DATA_DIR" -czf "$out/rave-data.tar.gz" .
   tar -C "$CONF_DIR" -czf "$out/etc-rave.tar.gz" .
+  if [[ -d $CHAT_HS_DIR || -d $CHAT_STATE ]]; then
+    # Paths relative to /, as they are restored: the homeserver's database,
+    # each bridge's data (its sign-ins) and the chat config with its secrets.
+    local paths=() d
+    for d in "$CHAT_HS_DIR" "$CHAT_STATE" "$ROOT"/var/lib/mautrix-*; do
+      [[ -d $d ]] && paths+=("${d#"$ROOT"/}")
+    done
+    echo "Copying chat: ${paths[*]}"
+    tar -C "${ROOT:-/}" -czf "$out/chat.tar.gz" "${paths[@]}"
+  fi
   echo "Done: $(du -sh "$out" | cut -f1) in $out"
 }
 
@@ -1662,6 +1700,7 @@ cmd_update() {
   if [[ $ver == "$cur" && -x $OPT/$cur/bin/rav-email-server ]]; then
     echo "Rave $ver is installed already."
     ((INSTALL_ONLY)) || run_config_migrations || die "a configuration change failed (above); fix it and run: rave-admin migrate"
+    ((INSTALL_ONLY)) || chat_after_update
     return 0
   fi
   # Older than what runs: its database migrations are behind, so only on purpose.
@@ -1718,12 +1757,14 @@ cmd_update() {
   prune
   echo "Updated Rave $cur → $ver. Go back with: rave-admin rollback"
   # Chat (beta) came with 0.12: off until the admin turns it on, so say how.
-  if ! grep -q '^MATRIX_EXTERNAL=' "$RAVE_ENV" 2>/dev/null; then
+  if ! grep -q '^MATRIX_EXTERNAL=' "$RAVE_ENV" 2>/dev/null && ! chat_enabled; then
     echo "New: chat (beta). Users can connect their own Matrix account once you add"
-    echo "MATRIX_EXTERNAL=on to $RAVE_ENV and run: systemctl restart rave"
+    echo "MATRIX_EXTERNAL=on to $RAVE_ENV and run: systemctl restart rave."
+    echo "WhatsApp, Signal and other networks: rave-admin chat enable (docs/chat.md)."
   fi
   run_config_migrations ||
     die "Rave $ver runs, but a configuration change failed (above); fix it and run: rave-admin migrate"
+  chat_after_update
 }
 
 cmd_rollback() {
@@ -1761,6 +1802,7 @@ cmd_status() {
     systemctl cat "$u" >/dev/null 2>&1 || continue
     printf '%-10s %s\n' "${u%.service}:" "$(systemctl is-active "$u" || true)"
   done
+  if chat_enabled || [[ -d $CHAT_HS_DIR ]]; then cmd_chat_status; fi
   local health
   if health=$(curl -fsS "http://127.0.0.1:$RAVE_PORT/api/health" 2>/dev/null); then
     printf 'Health:    %s\n' "$(jq -r .status <<<"$health" 2>/dev/null || echo "$health")"
@@ -1772,6 +1814,668 @@ cmd_status() {
   printf 'Address:   %s (%s)\n' "${RAVE_DOMAIN:-?}" "${RAVE_HTTPS:-?}"
   [[ -f $MAIL_BACKUP_UNIT.timer ]] && printf 'Mail copy: %s\n' "$(mail_backup_last ok | awk '{ print $1 ", " $3 " messages" } END { if (!NR) print "none yet" }')"
   printf 'Disk:      mail %s, Rave data %s\n' "$(du -sh "$MAIL_ROOT" 2>/dev/null | cut -f1)" "$(du -sh "$DATA_DIR" 2>/dev/null | cut -f1)"
+}
+
+# --- Chat (beta): the internal homeserver and bridges ------------------------------
+# The Docker stack's `chat` profile without Docker: Continuwuity and the chosen
+# mautrix bridges as release binaries with systemd units, each under its own
+# user, on localhost only. The configuration, registrations and secrets come
+# from the stack's own scripts (deploy/stack/chat/init.sh and bridge-start.sh
+# of the installed release), run here with this machine's paths:
+#
+#   /opt/rave-chat/dl/<name>-<version>   the downloaded binaries (SHA-256 pinned below)
+#   /opt/rave-chat/bin/<name>            links to them, used by the units
+#   /usr/local/lib/rave/chat/            init.sh and bridge-start.sh
+#   /var/lib/rave-chat/config            as the stack's chat-config volume (root)
+#   /var/lib/rave-chat/secrets           as chat-secrets: what Rave reads (group rave)
+#   /var/lib/continuwuity                the homeserver's database (user continuwuity)
+#   /var/lib/mautrix-<bridge>            each bridge's config.yaml and database (user mautrix-<bridge>)
+#
+# The versions are the stack's (docker-compose.yml; deploy/lxc/test.sh checks
+# they agree). A Rave update brings this script of its release, and with it
+# the release's versions: `rave-admin update` installs the ones that changed
+# and restarts the chat services.
+CHAT_OPT=$ROOT/opt/rave-chat
+CHAT_LIB=$ROOT/usr/local/lib/rave/chat
+CHAT_STATE=$ROOT/var/lib/rave-chat
+CHAT_CONFIG=$CHAT_STATE/config
+CHAT_SECRETS=$CHAT_STATE/secrets
+CHAT_HS_DIR=$ROOT/var/lib/continuwuity
+CHAT_SERVER_NAME=chat.internal
+CHAT_HS_PORT=8008
+CHAT_UNIT_HS=rave-chat-matrix.service
+CHAT_UNIT_BRIDGE=rave-chat-bridge@
+CHAT_BLOCK_BEGIN='# ---- BEGIN managed by rave-admin chat: rave-admin chat enable|disable changes these ----'
+CHAT_BLOCK_END='# ---- END managed by rave-admin chat ----'
+CHAT_DEFAULT_BRIDGES=whatsapp,signal
+
+# name|version|download URL ({arch}: amd64 or arm64)|SHA-256 amd64|SHA-256 arm64
+# mautrix-<bridge> is the binary of bridge <bridge> (facebook: mautrix-meta,
+# instagram: mautrix-instagram, as in the stack's two images). The mautrix
+# sums are the ones in each release's sha256sums.txt; Continuwuity and yq
+# publish none for these files (yq: its checksums file), so they were taken
+# from the release downloads.
+CHAT_PINS='continuwuity|v26.11.1|https://forgejo.ellis.link/continuwuation/continuwuity/releases/download/v26.11.1/conduwuit-linux-static-{arch}|110ecd97fc5430a234d99cfb706b18aa3d0468a4f38f44aa85716a3372de0cdc|1f2180cde998b5413bc645056935dcc1f15b21ee79a645b3c3ac124edb05e8c8
+yq|v4.54.3|https://github.com/mikefarah/yq/releases/download/v4.54.3/yq_linux_{arch}|129534601871538efe0ba4c5e62a34fb1d5f469bcb975c4fddeb467d82974973|89f69310b61b68d1245065a1241d1fc843f7a36cd6103ffd77ad987613bd1b67
+mautrix-whatsapp|v0.2611.0|https://github.com/mautrix/whatsapp/releases/download/v0.2611.0/mautrix-whatsapp-{arch}|db6c98a2c77a26ef71f2981b618908f063ee45bf0d23bfe7b6426ab658a4847b|cd8a943dfa582207453fe4edaeb570def32f89d2e7a96864ce160a9ba2d94137
+mautrix-signal|v0.2611.0|https://github.com/mautrix/signal/releases/download/v0.2611.0/mautrix-signal-{arch}|ebe29141f18ff1918b68d8993f9d4a56ae2e4c1aef9785d4010a0585e79f0559|8d7db9dcd4d9ddb0560fe2b1fe14a906394f9e956e62c8ab3c030c457fbfbaf0
+mautrix-telegram|v0.2611.0|https://github.com/mautrix/telegram/releases/download/v0.2611.0/mautrix-telegram-{arch}|58e0c43186cf17c633e3cad2e17ad046a4605980d2950bd13786ff68c87c2d2b|4f6f502fee76c4b97a4b0f51d74e4710735d0fe4d5ed2459374ab451f6a1b157
+mautrix-gmessages|v0.2611.0|https://github.com/mautrix/gmessages/releases/download/v0.2611.0/mautrix-gmessages-{arch}|db414c88599ec16c8d63cc8e13a178c204feef7b0fbdd941d8527a6923d3143e|fa04bcc5bf772123c8fa9a3f533e26c268b7fa515c68e7630a7c71065dd4e2a2
+mautrix-facebook|v0.2611.0|https://github.com/mautrix/meta/releases/download/v0.2611.0/mautrix-meta-{arch}|ad07e801787d421fd6539c17fdb3d08756d6ef4cda1255231076ec0d4ac5e565|07fc6e49f313879d956ef0e59eaf31e5ba9c00159479c26578730902f5e278cc
+mautrix-instagram|v0.2611.0|https://github.com/mautrix/meta/releases/download/v0.2611.0/mautrix-instagram-{arch}|0643a23009229a0b3b2bb4efae0dbb8ae6889824b0d82d7d40565aecf0a469c0|381b7bb2f43cd05e3bbb036a861768230ae9432b8cfd793cec992b1012aa75bf
+mautrix-slack|v0.2611.0|https://github.com/mautrix/slack/releases/download/v0.2611.0/mautrix-slack-{arch}|d6bb33245a88e6d95d89f022ef3c4031e3a186bfb5f7d6f41084e61a591cc4c8|dec10f8039b9c6c64e5058d6552f3ae652bd0538a3055c651d34df4e8885153e
+mautrix-linkedin|v0.2611.0|https://github.com/mautrix/linkedin/releases/download/v0.2611.0/mautrix-linkedin-{arch}|226c45b625c86a3e54c4d5dc61e59232b268b0ef54e40694af9c6c0e46e7092a|61e14bc025d45cdfa2e804f1f1bf1521cd8c35ec974f0e8ffb8f1f4cfa4e3aff
+mautrix-bluesky|v0.2510.0|https://github.com/mautrix/bluesky/releases/download/v0.2510.0/mautrix-bluesky-{arch}|2daf282ab097c5eec207c1bf14c4f26dc3c35b8140f2020ae2cf2002095297b6|53e2bf86841df9c6b8b7aacea6d47a15d5980945196d43772490f3e4bba6fb6d
+mautrix-twitter|v0.2609.0|https://github.com/mautrix/twitter/releases/download/v0.2609.0/mautrix-twitter-{arch}|69034fce34662b35b3e589ab054648177c815ddd8062452ed35075c6898c49d6|80d6bdbf77121c06d907e9219d527be52e958983be6055d562be1dea4e1a1d33'
+
+# Every bridge this script can install, one per line.
+chat_known_bridges() {
+  sed -n 's/^mautrix-\([a-z]*\)|.*/\1/p' <<<"$CHAT_PINS"
+}
+
+chat_pin() { # chat_pin <name>: its line
+  grep "^$1|" <<<"$CHAT_PINS"
+}
+
+chat_enabled() {
+  [[ -f $RAVE_ENV ]] && grep -qxF -- "$CHAT_BLOCK_BEGIN" "$RAVE_ENV"
+}
+
+# The bridges chosen (CHAT_BRIDGES in rave.env), one per line.
+chat_bridges() {
+  env_value CHAT_BRIDGES | tr ', ' '\n\n' | tr 'A-Z' 'a-z' | sed '/^$/d' | awk '!seen[$0]++'
+}
+
+# The bridges that have a service here (installed once), one per line.
+chat_installed_bridges() {
+  local f
+  for f in "$CHAT_OPT"/bin/mautrix-*; do
+    [[ -e $f ]] && basename "$f" | sed 's/^mautrix-//'
+  done
+  return 0
+}
+
+# Runs a step that prints "changed" when it changed something; true then. A
+# failing step (die in its subshell) stops the script here too.
+chat_changed() {
+  local out
+  out=$("$@") || exit 1
+  [[ -n $out ]]
+}
+
+# Download a pinned file into dl/ (once), check it and point bin/<name> at it.
+# Prints "changed" when the link moved.
+chat_install_bin() {
+  local name=$1 line ver url sum_amd sum_arm a sum file tmp
+  line=$(chat_pin "$name") || die "no pinned download for $name"
+  IFS='|' read -r _ ver url sum_amd sum_arm <<<"$line"
+  a=$(arch)
+  [[ $a == amd64 ]] && sum=$sum_amd || sum=$sum_arm
+  url=${url//\{arch\}/$a}
+  file=$CHAT_OPT/dl/$name-$ver
+  install -d -m 0755 "$CHAT_OPT" "$CHAT_OPT/dl" "$CHAT_OPT/bin"
+  if [[ ! -x $file ]] || ! echo "$sum  $file" | sha256sum -c --status; then
+    tmp=$(mktemp "$CHAT_OPT/dl/.$name.XXXXXX")
+    echo "Downloading $name $ver" >&2
+    curl -fsSL --retry 3 -o "$tmp" "$url" || {
+      rm -f "$tmp"
+      die "could not download $url"
+    }
+    echo "$sum  $tmp" | sha256sum -c --status || {
+      rm -f "$tmp"
+      die "$name $ver ($url) does not match its pinned SHA-256: not installed"
+    }
+    chmod 0755 "$tmp"
+    mv -f "$tmp" "$file"
+  fi
+  if [[ $(readlink "$CHAT_OPT/bin/$name" 2>/dev/null) != "../dl/$name-$ver" ]]; then
+    relink "$CHAT_OPT/bin/$name" "../dl/$name-$ver"
+    echo changed
+  fi
+}
+
+# Files in dl/ no link points at any more.
+chat_prune_bins() {
+  local f used
+  used=$(for l in "$CHAT_OPT"/bin/*; do [[ -L $l ]] && basename "$(readlink "$l")"; done; true)
+  for f in "$CHAT_OPT"/dl/*; do
+    [[ -f $f ]] || continue
+    grep -qxF -- "$(basename "$f")" <<<"$used" || rm -f "$f"
+  done
+}
+
+# Where the release's chat scripts are: deploy/stack/chat at its tag, or
+# RAVE_CHAT_SOURCE, or next to RAVE_SOURCE (deploy/lxc → deploy/stack/chat).
+chat_source() {
+  if [[ -n ${RAVE_CHAT_SOURCE:-} ]]; then
+    echo "${RAVE_CHAT_SOURCE%/}"
+  elif [[ -n ${RAVE_SOURCE:-} ]]; then
+    echo "${RAVE_SOURCE%/}/../stack/chat"
+  else
+    echo "https://raw.githubusercontent.com/$REPO/v$(current_version)/deploy/stack/chat"
+  fi
+}
+
+# Fetch init.sh and bridge-start.sh of the installed release. Checked as
+# refresh_self checks rave-admin: a shell script that parses, and one that
+# knows the LXC install's settings. Prints "changed" when one is new.
+chat_fetch_scripts() {
+  local src f tmp changed=0
+  src=$(chat_source)
+  install -d -m 0755 "$(dirname "$CHAT_LIB")" "$CHAT_LIB"
+  for f in init.sh bridge-start.sh; do
+    tmp=$(mktemp "$CHAT_LIB/.$f.XXXXXX")
+    if ! curl -fsSL --retry 3 -o "$tmp" "$src/$f"; then
+      rm -f "$tmp"
+      [[ -f $CHAT_LIB/$f ]] || die "could not download $src/$f"
+      note "could not download $src/$f; keeping the one in $CHAT_LIB"
+      continue
+    fi
+    if [[ $(head -n 1 "$tmp") != '#!/bin/sh' ]] || ! sh -n "$tmp" 2>/dev/null; then
+      rm -f "$tmp"
+      die "$src/$f is not the script"
+    fi
+    if ! grep -q 'CHAT_CONFIG_DIR' "$tmp"; then
+      rm -f "$tmp"
+      # A release before chat came to the LXC install (after a rollback, or
+      # this rave-admin copied onto an older Rave): the ones here, if any.
+      [[ -f $CHAT_LIB/$f ]] || die "$src/$f is from a release without chat for the LXC install: update Rave first (rave-admin update)"
+      note "$src/$f is from a release without chat for the LXC install; keeping the one in $CHAT_LIB"
+      continue
+    fi
+    if cmp -s "$tmp" "$CHAT_LIB/$f"; then
+      rm -f "$tmp"
+    else
+      chmod 0644 "$tmp"
+      mv -f "$tmp" "$CHAT_LIB/$f"
+      changed=1
+    fi
+  done
+  ((changed)) && echo changed
+  return 0
+}
+
+chat_user() { # chat_user <name>: a system user and group of that name
+  getent group "$1" >/dev/null || groupadd --system "$1"
+  getent passwd "$1" >/dev/null || useradd --system --gid "$1" --home-dir "/var/lib/$1" --no-create-home --shell /usr/sbin/nologin "$1"
+}
+
+# The units. Prints "changed" when one is new or different.
+chat_units() {
+  local dir=$ROOT/etc/systemd/system tmp changed=0 u
+  mkdir -p "$dir/rave.service.d"
+  # The sandbox both share (as rave.service's).
+  local sandbox
+  sandbox=$(
+    cat <<'EOF'
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+ProtectProc=invisible
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged
+CapabilityBoundingSet=
+AmbientCapabilities=
+UMask=0077
+EOF
+  )
+  write_unit() { # write_unit <file>: stdin, if different
+    tmp=$(mktemp "$dir/.unit.XXXXXX")
+    cat >"$tmp"
+    chmod 0644 "$tmp"
+    if cmp -s "$tmp" "$1"; then rm -f "$tmp"; else
+      mv -f "$tmp" "$1"
+      changed=1
+    fi
+  }
+  write_unit "$dir/$CHAT_UNIT_HS" <<EOF
+# Written by rave-admin chat enable (and rave-admin update); it rewrites this file.
+# The chat's internal Matrix homeserver: Continuwuity, server name
+# $CHAT_SERVER_NAME, not federated, on 127.0.0.1:$CHAT_HS_PORT only. Before each start,
+# rave-admin chat prepare writes its configuration and the bridges' (the
+# stack's chat/init.sh), as the stack's chat-init does.
+[Unit]
+Description=Rave chat: Matrix homeserver (Continuwuity)
+After=network.target
+
+[Service]
+Type=simple
+User=continuwuity
+Group=continuwuity
+ExecStartPre=+/usr/local/sbin/rave-admin chat prepare
+ExecStart=/opt/rave-chat/bin/continuwuity -c /var/lib/rave-chat/config/continuwuity.toml
+StateDirectory=continuwuity
+StateDirectoryMode=0700
+WorkingDirectory=/var/lib/continuwuity
+Restart=on-failure
+RestartSec=5
+TimeoutStopSec=30
+MemoryHigh=768M
+MemoryMax=1G
+TasksMax=512
+LimitNOFILE=65536
+
+$sandbox
+# Rave and the bridges only, as the stack's chat network without a way out.
+IPAddressAllow=localhost
+IPAddressDeny=any
+
+[Install]
+WantedBy=multi-user.target
+EOF
+  write_unit "$dir/$CHAT_UNIT_BRIDGE.service" <<EOF
+# Written by rave-admin chat enable (and rave-admin update); it rewrites this file.
+# A mautrix bridge (%i: whatsapp, signal, ...) on 127.0.0.1, with the
+# registration and secrets rave-admin chat prepare made; the stack's
+# chat/bridge-start.sh applies the settings to its config.yaml and runs it.
+# Its own settings: /var/lib/mautrix-%i/config.yaml. CHAT_BACKFILL_*,
+# CHAT_BRIDGE_ADMINS, CHAT_CONTACT_NAMES and TELEGRAM_API_* come from rave.env.
+[Unit]
+Description=Rave chat: mautrix bridge %i
+After=network-online.target $CHAT_UNIT_HS
+Wants=network-online.target $CHAT_UNIT_HS
+
+[Service]
+Type=simple
+User=mautrix-%i
+Group=mautrix-%i
+Environment=BRIDGE=%i BRIDGE_NATIVE=1 BRIDGE_DATA=/var/lib/mautrix-%i BRIDGE_BIN=/opt/rave-chat/bin/mautrix-%i
+Environment=CHAT_CONFIG_DIR=/var/lib/rave-chat/config PATH=/opt/rave-chat/bin:/usr/bin:/bin
+EnvironmentFile=-/var/lib/rave-chat/config/bridge-settings.env
+ExecStart=/bin/sh /usr/local/lib/rave/chat/bridge-start.sh
+StateDirectory=mautrix-%i
+StateDirectoryMode=0700
+WorkingDirectory=/var/lib/mautrix-%i
+Restart=on-failure
+RestartSec=10
+TimeoutStopSec=30
+MemoryHigh=384M
+MemoryMax=512M
+TasksMax=256
+
+$sandbox
+# yq -i (bridge-start.sh) keeps config.yaml's owner with chown.
+SystemCallFilter=@chown
+
+[Install]
+WantedBy=multi-user.target
+EOF
+  # Rave reads the chat secrets at its start and connects to the homeserver.
+  write_unit "$dir/rave.service.d/chat.conf" <<EOF
+# Written by rave-admin chat enable; chat disable removes it.
+[Unit]
+After=$CHAT_UNIT_HS
+Wants=$CHAT_UNIT_HS
+EOF
+  unset -f write_unit
+  ((changed)) && echo changed
+  return 0
+}
+
+# The chat block at the end of rave.env (after your settings, so it wins).
+chat_write_env() {
+  local bridges=$1 tmp
+  [[ -f $RAVE_ENV ]] || die "no $RAVE_ENV (run install.sh)"
+  tmp=$(mktemp "$CONF_DIR/.rave.env.XXXXXX")
+  awk -v b="$CHAT_BLOCK_BEGIN" -v e="$CHAT_BLOCK_END" '$0 == b { skip = 1 } !skip { print } $0 == e { skip = 0 }' "$RAVE_ENV" >"$tmp"
+  if [[ -n $bridges ]]; then
+    cat >>"$tmp" <<EOF
+$CHAT_BLOCK_BEGIN
+# Chat (beta) with the internal homeserver and the bridges (docs/chat.md).
+# CHAT_BACKFILL_*, CHAT_BRIDGE_ADMINS, CHAT_CONTACT_NAMES and TELEGRAM_API_*
+# go with your settings above; then: rave-admin chat enable
+MATRIX_MODE=internal
+MATRIX_HOMESERVER_URL=http://127.0.0.1:$CHAT_HS_PORT
+MATRIX_SERVER_NAME=$CHAT_SERVER_NAME
+CHAT_SECRETS_DIR=/var/lib/rave-chat/secrets
+CHAT_BRIDGES=$bridges
+$CHAT_BLOCK_END
+EOF
+  fi
+  chmod 0600 "$tmp"
+  mv -f "$tmp" "$RAVE_ENV"
+}
+
+# Run before each start of the homeserver (ExecStartPre): the stack's
+# chat/init.sh with this machine's paths, the bridges' settings from
+# rave.env, and owners and modes for the users that read them.
+cmd_chat_prepare() {
+  [[ -f $CHAT_LIB/init.sh ]] || die "no $CHAT_LIB/init.sh (rave-admin chat enable)"
+  install -d -m 0755 "$CHAT_STATE"
+  install -d -m 0711 "$CHAT_CONFIG"
+  env -i PATH=/usr/sbin:/usr/bin:/sbin:/bin \
+    CHAT_BRIDGES="$(chat_bridges | paste -sd, -)" \
+    TELEGRAM_API_ID="$(env_value TELEGRAM_API_ID)" TELEGRAM_API_HASH="$(env_value TELEGRAM_API_HASH)" \
+    MATRIX_SERVER_NAME=$CHAT_SERVER_NAME \
+    CHAT_CONFIG_DIR="$CHAT_CONFIG" CHAT_SECRETS_OUT="$CHAT_SECRETS" \
+    CHAT_HS_DATA="$CHAT_HS_DIR" CHAT_HS_DATABASE=/var/lib/continuwuity \
+    CHAT_HS_LISTEN=127.0.0.1 CHAT_HS_URL="http://127.0.0.1:$CHAT_HS_PORT" \
+    CHAT_BRIDGE_HOST=127.0.0.1 CHAT_BRIDGE_LISTEN=127.0.0.1 \
+    sh "$CHAT_LIB/init.sh"
+  # What bridge-start.sh reads besides bridge.env (the stack passes these
+  # from .env): only these lines of rave.env, not Rave's own secrets.
+  local v tmp
+  tmp=$(mktemp "$CHAT_CONFIG/.bridge-settings.XXXXXX")
+  {
+    echo "# Written by rave-admin chat prepare from $RAVE_ENV."
+    for v in $(sed -n 's/^[[:space:]]*\(CHAT_BACKFILL_[A-Z0-9_]*\)[[:space:]]*=.*/\1/p' "$RAVE_ENV" | sort -u) \
+      CHAT_BRIDGE_ADMINS TELEGRAM_API_ID TELEGRAM_API_HASH; do
+      printf '%s=%s\n' "$v" "$(env_value "$v")"
+    done
+    printf 'CONTACT_NAMES=%s\n' "$(env_value CHAT_CONTACT_NAMES)"
+  } >"$tmp"
+  chmod 0600 "$tmp"
+  mv -f "$tmp" "$CHAT_CONFIG/bridge-settings.env"
+  [[ -n $ROOT ]] && return 0
+  # The homeserver reads its configuration, each bridge its directory, Rave
+  # the secrets; secrets/ (every token and the admin password) stays root's.
+  chown root:continuwuity "$CHAT_CONFIG/continuwuity.toml"
+  chmod 0640 "$CHAT_CONFIG/continuwuity.toml"
+  local d id
+  for d in "$CHAT_CONFIG"/*/; do
+    id=$(basename "$d")
+    [[ $id == secrets || $id == doublepuppet ]] && continue
+    if getent group "mautrix-$id" >/dev/null; then
+      chown -R "root:mautrix-$id" "$d"
+      chmod 0750 "$d"
+      find "$d" -type f -exec chmod 0640 {} +
+    fi
+  done
+  chown -R root:rave "$CHAT_SECRETS"
+  chmod 0750 "$CHAT_SECRETS"
+  find "$CHAT_SECRETS" -type f -exec chmod 0640 {} +
+}
+
+# A variable as the running Rave has it (empty when it does not run).
+rave_running_env() {
+  local pid
+  pid=$(systemctl show -p MainPID --value rave 2>/dev/null)
+  [[ -n $pid && $pid != 0 && -r /proc/$pid/environ ]] || return 0
+  tr '\0' '\n' <"/proc/$pid/environ" | sed -n "s/^$1=//p" | tail -n 1
+}
+
+chat_hs_ready() {
+  local secs=$1
+  for _ in $(seq 1 "$secs"); do
+    curl -fsS -o /dev/null "http://127.0.0.1:$CHAT_HS_PORT/_matrix/client/versions" 2>/dev/null && return 0
+    sleep 1
+  done
+  return 1
+}
+
+chat_bridge_port() {
+  sed -n "s/^PORT='\([0-9]*\)'$/\1/p" "$CHAT_CONFIG/$1/bridge.env" 2>/dev/null || true
+}
+
+# A bridge answers once it has started its appservice listener (after it
+# reached the homeserver).
+chat_bridge_ready() {
+  local id=$1 secs=$2 port
+  port=$(chat_bridge_port "$id")
+  [[ -n $port ]] || return 1
+  for _ in $(seq 1 "$secs"); do
+    curl -s -o /dev/null "http://127.0.0.1:$port/_matrix/app/v1/ping" 2>/dev/null && return 0
+    sleep 1
+  done
+  return 1
+}
+
+# Start a unit; in a container without mount namespaces (status
+# 226/NAMESPACE) the file-system sandbox is relaxed for it, as install.sh
+# does for Rave's units.
+chat_start_unit() {
+  local unit=$1 base=$1 status
+  systemctl restart "$unit" || true
+  sleep 2
+  systemctl is-active -q "$unit" && return 0
+  status=$(systemctl show -p ExecMainStatus --value "$unit")
+  [[ $status == 226 ]] || return 1
+  [[ $unit == "$CHAT_UNIT_BRIDGE"* ]] && base=$CHAT_UNIT_BRIDGE.service
+  note "$unit: no mount namespaces here (LXC without nesting?); starting it without the file system sandbox"
+  mkdir -p "/etc/systemd/system/$base.d"
+  cat >"/etc/systemd/system/$base.d/no-namespaces.conf" <<'EOF'
+# Written by rave-admin chat: this container cannot set up mount namespaces
+# (status 226/NAMESPACE). Turn on "nesting" for the container and delete this
+# file to get the sandbox back.
+[Service]
+ProtectSystem=no
+ProtectHome=no
+PrivateTmp=no
+PrivateDevices=no
+ProtectKernelTunables=no
+ProtectKernelModules=no
+ProtectKernelLogs=no
+ProtectControlGroups=no
+ProtectClock=no
+ProtectHostname=no
+ProtectProc=default
+EOF
+  systemctl daemon-reload
+  systemctl restart "$unit" || true
+  sleep 2
+  systemctl is-active -q "$unit"
+}
+
+# Install or update everything for the given bridges (one per line) and
+# every one installed before, so a later update keeps it current (one taken
+# out of the list is stopped, but keeps its data and version). Prints
+# "changed" when a script, binary or unit changed.
+chat_install() {
+  local bridges=$1 changed=0 id
+  [[ -n $(current_version) ]] || die "Rave is not installed (rave-admin update)"
+  [[ $(printf '%s\n%s\n' 0.12.0 "$(current_version)" | sort -V | head -n 1) == 0.12.0 ]] ||
+    die "chat needs Rave 0.12.0 or newer (this is $(current_version)): rave-admin update"
+  # ffmpeg converts voice messages and GIFs, as in the bridges' images.
+  if ! command -v ffmpeg >/dev/null; then
+    echo "Installing ffmpeg (Debian's) for the bridges" >&2
+    apt-get update -qq || true
+    DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends ffmpeg >/dev/null ||
+      die "could not install ffmpeg (apt-get install ffmpeg)"
+  fi
+  chat_changed chat_fetch_scripts && changed=1
+  chat_changed chat_install_bin continuwuity && changed=1
+  chat_changed chat_install_bin yq && changed=1
+  chat_user continuwuity
+  for id in $(printf '%s\n%s\n' "$bridges" "$(chat_installed_bridges)" | sed '/^$/d' | sort -u); do
+    chat_pin "mautrix-$id" >/dev/null || continue
+    chat_user "mautrix-$id"
+    chat_changed chat_install_bin "mautrix-$id" && changed=1
+  done
+  chat_changed chat_units && changed=1
+  systemctl daemon-reload
+  chat_prune_bins
+  ((changed)) && echo changed
+  return 0
+}
+
+# (Re)start the homeserver and the bridges in rave.env, stop the others.
+# restart=1: restart them all, else only those that do not run. Fails when
+# a bridge does not answer.
+chat_start() {
+  local restart=$1 id bridges installed
+  bridges=$(chat_bridges)
+  installed=$(chat_installed_bridges)
+  # The homeserver: its start runs chat prepare, which registers the bridges.
+  systemctl enable -q "$CHAT_UNIT_HS"
+  if ((restart)) || ! systemctl is-active -q "$CHAT_UNIT_HS"; then
+    echo "Starting the homeserver"
+    chat_start_unit "$CHAT_UNIT_HS" || {
+      journalctl -u "$CHAT_UNIT_HS" -n 30 --no-pager >&2 || true
+      die "the homeserver did not start (journalctl -u $CHAT_UNIT_HS)"
+    }
+  fi
+  chat_hs_ready 60 || die "the homeserver does not answer on 127.0.0.1:$CHAT_HS_PORT (journalctl -u $CHAT_UNIT_HS)"
+  local failed=()
+  for id in $installed; do
+    if grep -qxF -- "$id" <<<"$bridges" && [[ -f $CHAT_CONFIG/$id/bridge.env ]]; then
+      systemctl enable -q "$CHAT_UNIT_BRIDGE$id"
+      if ((restart)) || ! systemctl is-active -q "$CHAT_UNIT_BRIDGE$id"; then
+        chat_start_unit "$CHAT_UNIT_BRIDGE$id" || true
+      fi
+    else
+      systemctl disable -q --now "$CHAT_UNIT_BRIDGE$id" 2>/dev/null || true
+    fi
+  done
+  for id in $bridges; do
+    [[ -f $CHAT_CONFIG/$id/bridge.env ]] || continue
+    if chat_bridge_ready "$id" 60; then
+      echo "  bridge $id: running"
+    else
+      failed+=("$id")
+      note "bridge $id did not answer (journalctl -u $CHAT_UNIT_BRIDGE$id)"
+    fi
+  done
+  ((${#failed[@]} == 0))
+}
+
+cmd_chat_enable() {
+  local list=${1:-} id bridges=() known
+  [[ -n $list ]] || list=$(chat_bridges | paste -sd, -)
+  # After chat disable: the bridges installed then.
+  [[ -n $list ]] || list=$(chat_installed_bridges | paste -sd, -)
+  [[ -n $list ]] || list=$CHAT_DEFAULT_BRIDGES
+  known=$(chat_known_bridges)
+  for id in $(tr ', ' '\n\n' <<<"${list,,}" | sed '/^$/d' | awk '!seen[$0]++'); do
+    grep -qxF -- "$id" <<<"$known" || die "no bridge '$id' (known: $(paste -sd' ' - <<<"$known"))"
+    bridges+=("$id")
+  done
+  ((${#bridges[@]})) || die "name at least one bridge (known: $(paste -sd' ' - <<<"$known"))"
+  if [[ " ${bridges[*]} " == *" telegram "* ]] && [[ -z $(env_value TELEGRAM_API_ID) || -z $(env_value TELEGRAM_API_HASH) ]]; then
+    die "telegram needs TELEGRAM_API_ID and TELEGRAM_API_HASH in $RAVE_ENV (from https://my.telegram.org/apps)"
+  fi
+  local joined
+  joined=$(IFS=,; echo "${bridges[*]}")
+  # Everything in place first: a failed download changes no setting.
+  chat_install "$(printf '%s\n' "${bridges[@]}")" >/dev/null
+  chat_write_env "$joined"
+  local rc=0
+  # Always restarted: settings in rave.env may have changed.
+  chat_start 1 || rc=$?
+  # Rave reads MATRIX_MODE and the bridge list at its start: restarted
+  # unless the running one has these already.
+  if [[ $(rave_running_env MATRIX_MODE) != internal || $(rave_running_env CHAT_BRIDGES) != "$joined" ]]; then
+    systemctl restart rave
+    wait_healthy 90 || die "Rave does not answer after the restart (journalctl -u rave)"
+  fi
+  echo
+  echo "Chat is on: homeserver $CHAT_SERVER_NAME (not federated), bridges: $joined."
+  echo "Each user: Settings → Chat → Turn on chat, then Add account for a network."
+  echo "More bridges later: rave-admin chat enable $joined,<bridge>. Off: rave-admin chat disable."
+  ((rc == 0)) || die "chat is on, but a bridge did not start (above)"
+}
+
+cmd_chat_disable() {
+  local id answer
+  if ((PURGE)) && ((!YES)); then
+    echo "This removes the internal homeserver's database, every bridge's data (all network"
+    echo "sign-ins) and the chat secrets. Users' chats on it are gone; Rave's own chat stores"
+    echo "then point at accounts that no longer exist."
+    [[ -t 0 ]] || die "no terminal to confirm; use --yes"
+    read -r -p "Type 'purge' to go on: " answer
+    [[ $answer == purge ]] || die "nothing changed"
+  fi
+  for id in $(chat_installed_bridges); do
+    systemctl disable -q --now "$CHAT_UNIT_BRIDGE$id" 2>/dev/null || true
+  done
+  systemctl disable -q --now "$CHAT_UNIT_HS" 2>/dev/null || true
+  rm -f "$ROOT/etc/systemd/system/rave.service.d/chat.conf"
+  chat_write_env ""
+  systemctl daemon-reload
+  if ((RESTART)) && [[ $(rave_running_env MATRIX_MODE) == internal ]]; then
+    systemctl restart rave
+    wait_healthy 90 || note "Rave did not answer after the restart (journalctl -u rave)"
+  fi
+  if ((PURGE)); then
+    for id in $(chat_installed_bridges); do
+      rm -rf "${ROOT:-}/var/lib/mautrix-$id" "${ROOT:-}/var/lib/private/mautrix-$id"
+      userdel "mautrix-$id" 2>/dev/null || true
+      getent group "mautrix-$id" >/dev/null && groupdel "mautrix-$id" 2>/dev/null || true
+    done
+    rm -rf "$CHAT_HS_DIR" "$CHAT_STATE" "$CHAT_OPT" "$CHAT_LIB"
+    rm -rf "$ROOT/etc/systemd/system/$CHAT_UNIT_HS" "$ROOT/etc/systemd/system/$CHAT_UNIT_BRIDGE.service" \
+      "$ROOT/etc/systemd/system/$CHAT_UNIT_HS.d" "$ROOT/etc/systemd/system/$CHAT_UNIT_BRIDGE.service.d"
+    userdel continuwuity 2>/dev/null || true
+    getent group continuwuity >/dev/null && groupdel continuwuity 2>/dev/null || true
+    systemctl daemon-reload
+    echo "Chat is off and its data removed."
+  else
+    echo "Chat is off. Users can still connect their own Matrix account if MATRIX_EXTERNAL=on."
+    echo "The homeserver's and bridges' data are kept ($CHAT_HS_DIR, /var/lib/mautrix-*,"
+    echo "$CHAT_STATE): rave-admin chat enable brings it all back; --purge removes them."
+  fi
+}
+
+cmd_chat_status() {
+  local id port
+  if chat_enabled; then
+    echo "Chat:      on, bridges: $(chat_bridges | paste -sd' ' -)"
+  else
+    echo "Chat:      off$([[ -d $CHAT_HS_DIR ]] && echo " (data kept: rave-admin chat enable)")"
+  fi
+  if systemctl cat "$CHAT_UNIT_HS" >/dev/null 2>&1; then
+    printf '  %-12s %s, %s\n' homeserver "$(systemctl is-active "$CHAT_UNIT_HS" || true)" \
+      "$(basename "$(readlink "$CHAT_OPT/bin/continuwuity" 2>/dev/null)")"
+    for id in $(chat_installed_bridges); do
+      port=$(chat_bridge_port "$id")
+      printf '  %-12s %s, %s%s\n' "$id" "$(systemctl is-active "$CHAT_UNIT_BRIDGE$id" || true)" \
+        "$(basename "$(readlink "$CHAT_OPT/bin/mautrix-$id" 2>/dev/null)")" "${port:+, 127.0.0.1:$port}"
+    done
+  fi
+}
+
+# After `rave-admin update`: this rave-admin (the new release's) installs its
+# versions and scripts, and restarts the chat services if any changed.
+chat_after_update() {
+  chat_enabled || return 0
+  echo "Chat: checking the homeserver and bridges against this release"
+  local restart=0 out
+  # Rave runs already: a failed download here only leaves chat as it was.
+  if ! out=$(chat_install "$(chat_bridges)"); then
+    note "chat: could not install this release's homeserver or bridges (above); chat runs as before, rave-admin chat enable tries again"
+    return 0
+  fi
+  [[ -n $out ]] && restart=1
+  if chat_start "$restart"; then
+    echo "Chat is up to date."
+  else
+    note "chat: a bridge did not start after the update (rave-admin chat status)"
+  fi
+}
+
+# Stop the chat services for a backup; prints the ones that ran.
+chat_stop_for_backup() {
+  local u
+  for u in $(systemctl list-units --plain --no-legend --state=active "$CHAT_UNIT_BRIDGE*" 2>/dev/null | awk '{ print $1 }') \
+    $(systemctl is-active -q "$CHAT_UNIT_HS" 2>/dev/null && echo "$CHAT_UNIT_HS"); do
+    systemctl stop "$u" && echo "$u"
+  done
+}
+
+cmd_chat() {
+  local sub=${1:-status}
+  [[ $# -gt 0 ]] && shift
+  case $sub in
+    enable) cmd_chat_enable "$@" ;;
+    disable) cmd_chat_disable ;;
+    status) cmd_chat_status ;;
+    prepare) cmd_chat_prepare ;;
+    *) die "rave-admin chat enable [bridges] | disable [--purge] | status" ;;
+  esac
 }
 
 cmd=${1:-}
@@ -1795,6 +2499,7 @@ case $cmd in
   mail-proxy) cmd_mail_proxy ;;
   reset-mail) cmd_reset_mail "$@" ;;
   mail-backup) cmd_mail_backup "$@" ;;
+  chat) cmd_chat "$@" ;;
   "" | help) usage ;;
   *)
     echo "rave-admin: unknown command $cmd" >&2

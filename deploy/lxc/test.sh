@@ -109,6 +109,14 @@ case " $* " in
 esac
 exit 0
 EOF2
+# Off Debian (a developer's machine): the architecture as dpkg names it.
+if ! command -v dpkg >/dev/null; then
+  cat >"$BIN/dpkg" <<'EOF'
+#!/usr/bin/env bash
+[[ $1 == --print-architecture ]] || exit 1
+case $(uname -m) in x86_64) echo amd64 ;; aarch64) echo arm64 ;; *) uname -m ;; esac
+EOF
+fi
 chmod +x "$BIN"/*
 export PATH="$BIN:$PATH" FAKE_LOG=$LOG FAKE_DIR=$TMP
 
@@ -742,6 +750,111 @@ echo junk >"$TMP/junk.tar.gz"
 check "update --file: not a package refused" fails ufile --file "$TMP/junk.tar.gz"
 check "update --file: still on the package's version" test "$(readlink "$O/current")" = "$O/1.0.1-local"
 check "update --file: only for update" bash -c "! RAVE_ADMIN_ROOT='$ROOT' bash '$ADMIN' status --file '$PKG' >/dev/null 2>&1"
+
+# --- Chat (beta): the stack's chat scripts, run for the LXC install -----------------
+STACK_CHAT=$HERE/../stack/chat
+COMPOSE=$HERE/../stack/docker-compose.yml
+# The pinned versions are the stack's images' (instagram: its ig- tag).
+pin_version() { awk -F'|' -v n="$1" '$1 == n || $1 ~ "^CHAT_PINS=.?" n "$" { print $2 }' <(sed "s/^CHAT_PINS='//" "$ADMIN"); }
+image_version() { sed -n "s|.*\${$1:-[^}]*:\(ig-\)\{0,1\}\(v[0-9.]*\)}.*|\2|p" "$COMPOSE"; }
+same_version() { [[ -n $(pin_version "$1") && $(pin_version "$1") == "$(image_version "$2")" ]]; }
+check "chat: Continuwuity is the stack's version" same_version continuwuity MATRIX_IMAGE
+for b in $(sed -n 's/^mautrix-\([a-z]*\)|.*/\1/p' "$ADMIN"); do
+  check "chat: $b is the stack's version" same_version "mautrix-$b" "MAUTRIX_${b^^}_IMAGE"
+done
+check "chat: every bridge of init.sh can be installed" test \
+  "$(sed -n 's/^\([a-z]*\)|[^|]*|[0-9]*|mautrix-.*/\1/p;s/^KNOWN_BRIDGES=.\([a-z]*\)|.*/\1/p' "$STACK_CHAT/init.sh" | sort | tr '\n' ' ')" = \
+  "$(sed -n 's/^mautrix-\([a-z]*\)|.*/\1/p' "$ADMIN" | sort | tr '\n' ' ')"
+check "chat: each pin has two SHA-256 sums" bash -c "sed -n \"/^CHAT_PINS='/,/'\$/p\" '$ADMIN' | sed \"s/^CHAT_PINS='//;s/'\$//\" |
+  awk -F'|' 'NF != 5 || \$4 !~ /^[0-9a-f]{64}\$/ || \$5 !~ /^[0-9a-f]{64}\$/ { bad = 1 } END { exit bad }'"
+
+# The stack's defaults are unchanged: what chat-init writes in the containers.
+S=$TMP/stack-chat
+mkdir -p "$S/hs"
+CHAT_CONFIG_DIR=$S/cfg CHAT_SECRETS_OUT=$S/out CHAT_HS_DATA=$S/hs CHAT_BRIDGES=whatsapp,signal \
+  sh "$STACK_CHAT/init.sh" >"$TMP/out" 2>&1
+check "chat, stack: the bridge at its service" grep -qx 'url: http://mautrix-whatsapp:29318' "$S/cfg/whatsapp/registration.yaml"
+check "chat, stack: Rave provisions it there" grep -q '"provisioning_url":"http://mautrix-signal:29328/_matrix/provision"' "$S/out/bridges.json"
+check "chat, stack: the homeserver on every address" grep -qx 'address = \["0.0.0.0"\]' "$S/cfg/continuwuity.toml"
+check "chat, stack: its database in its volume" grep -qx 'database_path = "/var/lib/continuwuity"' "$S/cfg/continuwuity.toml"
+check "chat, stack: bridges reach it at matrix" grep -qx "HOMESERVER_URL='http://matrix:8008'" "$S/cfg/whatsapp/bridge.env"
+check "chat, stack: bridges listen on every address" grep -qx "LISTEN='0.0.0.0'" "$S/cfg/whatsapp/bridge.env"
+
+# The LXC install: rave-admin chat prepare (the homeserver's ExecStartPre).
+ROOT=$TMP/chat-root
+mkdir -p "$ROOT/etc/rave" "$ROOT/usr/local/lib/rave/chat" "$ROOT/var/lib/continuwuity"
+cp "$STACK_CHAT/init.sh" "$STACK_CHAT/bridge-start.sh" "$ROOT/usr/local/lib/rave/chat/"
+cat >"$ROOT/etc/rave/rave.env" <<'EOF'
+# ---- END managed by install.sh ----
+GOOGLE_CLIENT_SECRET=not-for-bridges
+CHAT_BACKFILL_SLACK=5000
+CHAT_CONTACT_NAMES=true
+CHAT_BRIDGE_ADMINS=@admin:chat.internal
+# ---- BEGIN managed by rave-admin chat: rave-admin chat enable|disable changes these ----
+MATRIX_MODE=internal
+CHAT_BRIDGES=whatsapp,slack,telegram
+# ---- END managed by rave-admin chat ----
+EOF
+CFG=$ROOT/var/lib/rave-chat/config
+prep() { RAVE_ADMIN_ROOT=$ROOT bash "$ADMIN" chat prepare >"$TMP/out" 2>&1; }
+check "chat prepare: runs" prep
+check "chat prepare: the bridge on localhost" grep -qx 'url: http://127.0.0.1:29318' "$CFG/whatsapp/registration.yaml"
+check "chat prepare: Rave provisions it there" grep -q '"provisioning_url":"http://127.0.0.1:29335/_matrix/provision"' "$ROOT/var/lib/rave-chat/secrets/bridges.json"
+check "chat prepare: the homeserver on localhost" grep -qx 'address = \["127.0.0.1"\]' "$CFG/continuwuity.toml"
+check "chat prepare: its database in its state directory" grep -qx 'database_path = "/var/lib/continuwuity"' "$CFG/continuwuity.toml"
+check "chat prepare: the admin account on a new database" grep -q 'users create-user _rave_admin' "$CFG/continuwuity.toml"
+check "chat prepare: bridges reach it on localhost" grep -qx "HOMESERVER_URL='http://127.0.0.1:8008'" "$CFG/slack/bridge.env"
+check "chat prepare: bridges listen on localhost" grep -qx "LISTEN='127.0.0.1'" "$CFG/slack/bridge.env"
+check "chat prepare: telegram left out without its keys" test ! -e "$CFG/telegram/bridge.env"
+check "chat prepare: Rave gets the token" test -s "$ROOT/var/lib/rave-chat/secrets/registration_token"
+check "chat prepare: the bridges' settings from rave.env" grep -qx 'CHAT_BACKFILL_SLACK=5000' "$CFG/bridge-settings.env"
+check "chat prepare: contact names for the bridges" grep -qx 'CONTACT_NAMES=true' "$CFG/bridge-settings.env"
+check "chat prepare: bridge admins" grep -qx 'CHAT_BRIDGE_ADMINS=@admin:chat.internal' "$CFG/bridge-settings.env"
+check "chat prepare: none of Rave's own secrets" bash -c "! grep -q GOOGLE '$CFG/bridge-settings.env'"
+token=$(cat "$ROOT/var/lib/rave-chat/secrets/registration_token")
+as=$(grep '^as_token' "$CFG/whatsapp/registration.yaml")
+touch "$ROOT/var/lib/continuwuity/db"
+check "chat prepare again: runs" prep
+check "chat prepare again: the same token" test "$token" = "$(cat "$ROOT/var/lib/rave-chat/secrets/registration_token")"
+check "chat prepare again: the same bridge tokens" test "$as" = "$(grep '^as_token' "$CFG/whatsapp/registration.yaml")"
+check "chat prepare again: no admin account on an existing database" bash -c "! grep -q 'create-user' '$CFG/continuwuity.toml'"
+sed -i 's/^CHAT_BRIDGES=.*/CHAT_BRIDGES=whatsapp/' "$ROOT/etc/rave/rave.env"
+check "chat prepare, a bridge taken out: runs" prep
+check "chat prepare, a bridge taken out: not offered" bash -c "! grep -q slack '$ROOT/var/lib/rave-chat/secrets/bridges.json'"
+check "chat prepare, a bridge taken out: its tokens kept" test -s "$CFG/secrets/slack_as_token"
+
+# chat disable: the block goes, the rest of rave.env stays.
+mkdir -p "$ROOT/etc/systemd/system/rave.service.d"
+touch "$ROOT/etc/systemd/system/rave.service.d/chat.conf"
+before_block=$(sed '/^# ---- BEGIN managed by rave-admin chat/,$d' "$ROOT/etc/rave/rave.env")
+: >"$LOG"
+check "chat disable: runs" bash -c "RAVE_ADMIN_ROOT='$ROOT' bash '$ADMIN' chat disable --no-restart >'$TMP/out' 2>&1"
+check "chat disable: the block removed" bash -c "! grep -q 'MATRIX_MODE\|managed by rave-admin chat' '$ROOT/etc/rave/rave.env'"
+check "chat disable: your settings kept" diff <(echo "$before_block") "$ROOT/etc/rave/rave.env"
+check "chat disable: Rave no longer waits for the homeserver" test ! -e "$ROOT/etc/systemd/system/rave.service.d/chat.conf"
+check "chat disable: the homeserver stopped" grep -q "^systemctl disable -q --now rave-chat-matrix.service" "$LOG"
+check "chat disable: its data kept" test -s "$CFG/continuwuity.toml" -a -e "$ROOT/var/lib/continuwuity/db"
+check "chat disable: says how to come back" grep -q 'rave-admin chat enable' "$TMP/out"
+
+# bridge-start.sh as the LXC's bridge service, with a stand-in for the bridge.
+if command -v yq >/dev/null && yq --version 2>&1 | grep -q 'mikefarah'; then
+  D=$TMP/bridge-data
+  mkdir -p "$D"
+  cat >"$BIN/fake-bridge" <<'EOF'
+#!/usr/bin/env bash
+[[ $1 == -e ]] && { echo '{}' >"$3"; exit 0; }
+echo "ran $*" >"$FAKE_DIR/bridge.ran"
+EOF
+  chmod +x "$BIN/fake-bridge"
+  check "chat bridge-start: runs the bridge" env BRIDGE=whatsapp BRIDGE_NATIVE=1 BRIDGE_DATA="$D" BRIDGE_BIN="$BIN/fake-bridge" \
+    CHAT_CONFIG_DIR="$CFG" CONTACT_NAMES=false sh "$STACK_CHAT/bridge-start.sh"
+  check "chat bridge-start: with its config and registration" grep -qx "ran -c $D/config.yaml -r $D/registration.yaml" "$TMP/bridge.ran"
+  check "chat bridge-start: the homeserver on localhost" test "$(yq '.homeserver.address' "$D/config.yaml")" = http://127.0.0.1:8008
+  check "chat bridge-start: listens on localhost" test "$(yq '.appservice.hostname' "$D/config.yaml")" = 127.0.0.1
+  check "chat bridge-start: its database in its directory" test "$(yq '.database.uri' "$D/config.yaml")" = "file:$D/mautrix-whatsapp.db?_txlock=immediate"
+else
+  echo "skip chat bridge-start: needs mikefarah's yq v4 on the PATH"
+fi
 
 echo
 echo "$PASS passed, $FAIL failed"

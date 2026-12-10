@@ -36,6 +36,10 @@
 #   RAVE_ADMIN_PASSWORD  their password (default: a random one, printed at the end)
 #   RAVE_ADMIN_REQUIRE_2FA  true (default) or false
 #   RAVE_TIKA            0: no Tika (attachment names are indexed, not their text)
+#   RAVE_CHAT            chat (beta) with the internal homeserver and bridges:
+#                        1 for WhatsApp and Signal, or the bridges, e.g.
+#                        whatsapp,signal,slack (rave-admin chat enable; not
+#                        remembered: later it is rave-admin chat enable|disable)
 #   RAVE_RELEASE_BASE    where releases are downloaded from (default GitHub's
 #                        releases/download; file:///dir works for tests)
 #   RAVE_SOURCE          where rave-admin is fetched from when it is not next to
@@ -932,6 +936,20 @@ if [[ -n $RAVE_ADMIN_USER ]]; then
   /usr/local/sbin/rave-admin admin "$RAVE_ADMIN_USER" on >/dev/null
 fi
 
+# --- Chat (optional) ---------------------------------------------------------------------
+CHAT_NOTE=""
+if [[ -n ${RAVE_CHAT:-} && ${RAVE_CHAT:-} != 0 ]]; then
+  msg "Chat (beta): homeserver and bridges"
+  # From a checkout: the stack's chat scripts next to this one.
+  if [[ -n $here && -f $here/../stack/chat/init.sh && -z ${RAVE_CHAT_SOURCE:-} ]]; then
+    export RAVE_CHAT_SOURCE="file://$(cd "$here/../stack/chat" && pwd)"
+  fi
+  chat_list=$RAVE_CHAT
+  [[ $chat_list == 1 ]] && chat_list=""
+  /usr/local/sbin/rave-admin chat enable $chat_list
+  CHAT_NOTE="on (rave-admin chat status); each user: Settings → Chat → Turn on chat"
+fi
+
 # --- Summary -----------------------------------------------------------------------------
 echo
 echo "${C_B}Rave is installed.${C_0}"
@@ -949,5 +967,10 @@ echo "  Update:      rave-admin update   (keeps the previous version: rave-admin
 echo "  Backup:      rave-admin backup /path/to/dir"
 echo "  Data:        mail $MAIL_ROOT, users $PASSWD, Rave $DATA_DIR"
 [[ $RAVE_IMAPS == 1 ]] && echo "  IMAPS:       $RAVE_DOMAIN port 993, the Rave login and password"
+if [[ -n $CHAT_NOTE ]]; then
+  echo "  Chat:        $CHAT_NOTE"
+else
+  echo "  Chat:        rave-admin chat enable   (WhatsApp, Signal and more; docs/chat.md)"
+fi
 echo "  Next:        sign in, then Settings → My account → Accounts → Add account"
 echo

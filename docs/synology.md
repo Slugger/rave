@@ -92,7 +92,7 @@ An empty value (`""`) means the default. The file has:
 | `MAIL_UID`, `MAIL_GID` | `1026` and `100`: the owner of the mail files. DSM numbers its users from 1024 up (the first one you make is usually 1026) and its `users` group is 100; `id` over SSH shows yours. Use an account that has read/write on the `docker` shared folder. Only a new mail folder is handed to them; an existing one keeps its owner |
 | `FETCH_MAX_PARALLEL_DOWNLOADS` | Empty (4): messages fetched at once from your other accounts. `"2"` lowers the memory a first import takes |
 | `WEBAUTHN_RP_ID`, `WEBAUTHN_RP_ORIGIN` | Passkeys behind HTTPS |
-| `MATRIX_EXTERNAL` | `"on"`: chat (beta), users can connect their own Matrix account (matrix.org or another homeserver) under Settings → Chat. `"off"`: no one can. The internal homeserver and bridges (WhatsApp, Signal, ...) need the Docker stack ([docs/chat.md](chat.md)) |
+| `MATRIX_EXTERNAL` | `"on"`: chat (beta), users can connect their own Matrix account (matrix.org or another homeserver) under Settings → Chat. `"off"`: no one can. The internal homeserver and bridges (WhatsApp, Signal, ...) need the Docker stack or the LXC install ([docs/chat.md](chat.md)) |
 
 Any other of Rave's [settings](configuration.md) can be added the same way, for example
 `GOOGLE_CLIENT_ID` for *Sign in with Google* ([other accounts](other-accounts.md)). The image's own
