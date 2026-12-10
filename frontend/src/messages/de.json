@@ -3783,6 +3783,7 @@
     "unsnooze": "Jetzt wieder einschalten",
     "notifyFailed": "Benachrichtigungen des Chats konnten nicht geändert werden: {error}",
     "directFailed": "Chat mit dieser Person konnte nicht geöffnet werden: {error}",
+    "openChatWith": "Chat mit {name} öffnen",
     "directUnsupported": "Rave kann keinen Chat mit dieser Person beginnen",
     "notifyMenu": "Benachrichtigungen für {name}",
     "notifyButton": "Benachrichtigungen: {state}",

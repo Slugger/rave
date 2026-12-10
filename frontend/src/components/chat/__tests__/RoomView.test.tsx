@@ -369,5 +369,36 @@ describe("RoomView", () => {
     await waitFor(() => expect(toast.error).toHaveBeenCalledWith("Rave cannot start a chat with this person"));
     expect(useUiStore.getState().chatRoomId).toBe(dmRoom);
   });
+
+  it("opens the chat with the sender from their picture or name", async () => {
+    const { useUiStore } = await import("@/stores/useUiStore");
+    const dmRoom = "!bo:chat.example.com";
+    const fetchMock = stubChatServer({
+      [`GET /chat/rooms/${enc}/timeline?back=50`]: () =>
+        json(200, {
+          messages: [msg(1, { sender: "@whatsapp_bo:chat.example.com", sender_name: "Bo", own: false, body: "Hi" })],
+          utd: 0,
+          prev_available: false,
+        }),
+      [`POST /chat/rooms/${enc}/read`]: () => json(200, { status: "ok" }),
+      "POST /chat/viewing": () => json(200, { status: "ok" }),
+      "GET /chat/rooms": () => json(200, { rooms: [ROOM, { ...ROOM, id: dmRoom, name: "Bo", is_group: false }], invite_list: [] }),
+      "POST /chat/direct": () => json(200, { room: dmRoom, created: false, joined: true }),
+    });
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={client}>
+        <RoomView room={ROOM} />
+      </QueryClientProvider>,
+    );
+    const directCalls = () => callsTo(fetchMock, "POST", "/chat/direct");
+    await screen.findAllByRole("button", { name: "Open chat with Bo" });
+    await waitFor(() => {
+      if (directCalls().length === 0) fireEvent.click(screen.getAllByRole("button", { name: "Open chat with Bo" })[0]);
+      expect(directCalls()).toHaveLength(1);
+    });
+    await waitFor(() => expect(useUiStore.getState().chatRoomId).toBe(dmRoom));
+    expect(JSON.parse(String((directCalls()[0][1] as RequestInit).body))).toEqual({ user_id: "@whatsapp_bo:chat.example.com", room: ROOM.id });
+  });
 });
 

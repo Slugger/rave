@@ -3783,6 +3783,7 @@
     "unsnooze": "Poista mykistys nyt",
     "notifyFailed": "Keskustelun ilmoituksia ei voitu muuttaa: {error}",
     "directFailed": "Keskustelua tämän henkilön kanssa ei voitu avata: {error}",
+    "openChatWith": "Avaa keskustelu: {name}",
     "directUnsupported": "Rave ei voi aloittaa keskustelua tämän henkilön kanssa",
     "notifyMenu": "Ilmoitukset: {name}",
     "notifyButton": "Ilmoitukset: {state}",

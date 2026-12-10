@@ -3783,6 +3783,7 @@
     "unsnooze": "Slå lyden til nu",
     "notifyFailed": "Kunne ikke ændre chattens notifikationer: {error}",
     "directFailed": "Kunne ikke åbne en chat med denne person: {error}",
+    "openChatWith": "Åbn chat med {name}",
     "directUnsupported": "Rave kan ikke starte en chat med denne person",
     "notifyMenu": "Notifikationer for {name}",
     "notifyButton": "Notifikationer: {state}",

@@ -3783,6 +3783,7 @@
     "unsnooze": "Réactiver maintenant",
     "notifyFailed": "Impossible de modifier les notifications de la discussion : {error}",
     "directFailed": "Impossible d'ouvrir une discussion avec cette personne : {error}",
+    "openChatWith": "Ouvrir la discussion avec {name}",
     "directUnsupported": "Rave ne peut pas démarrer de discussion avec cette personne",
     "notifyMenu": "Notifications pour {name}",
     "notifyButton": "Notifications : {state}",

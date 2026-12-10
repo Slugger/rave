@@ -1,6 +1,6 @@
 "use client";
 
-import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { Fragment, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { AtSign, Bell, BellOff, ChevronLeft, File, Film, Image as ImageIcon, Loader2, MessageSquareText, Music, X } from "lucide-react";
 import { ChatAvatar } from "./ChatAvatar";
 import { ChatMediaView, LinkPreviewCard } from "./ChatMedia";
@@ -168,6 +168,26 @@ function MessageInner({ m, room }: { m: ChatMessage; room: string }) {
 }
 
 /**
+ * The sender's picture or name as a button that opens the chat with them
+ * (as a click on a mention does); plain for the user's own messages.
+ */
+function SenderLink({ m, children, className }: { m: ChatMessage; children: ReactNode; className?: string }) {
+  const t = useTranslations("chat");
+  const onOpen = useContext(MentionContext);
+  if (m.own || !onOpen) return <>{children}</>;
+  return (
+    <button
+      type="button"
+      className={cn("shrink-0 cursor-pointer rounded-full text-left hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring", className)}
+      aria-label={t("openChatWith", { name: m.sender_name || m.sender })}
+      onClick={() => onOpen(m.sender)}
+    >
+      {children}
+    </button>
+  );
+}
+
+/**
  * Bubbles: own messages on the right with an accent tint, the others on the left; in groups with
  * the sender's name and picture at the first message of a run (the rest of the run keeps the space).
  */
@@ -179,7 +199,11 @@ function Bubble({ m, room, group, showSender, below }: { m: ChatMessage; room: s
     // as wide as its content made the percentage circular and wrapped short
     // messages ("He he") onto two lines.
     <div className={cn("flex w-full min-w-0 flex-col", m.own ? "items-end" : "items-start", withAvatar && "flex-1")}>
-      {withAvatar && showSender && <span className="mb-0.5 px-1 text-xs font-medium text-muted-foreground">{name}</span>}
+      {withAvatar && showSender && (
+        <SenderLink m={m} className="rounded-sm">
+          <span className="mb-0.5 block px-1 text-xs font-medium text-muted-foreground">{name}</span>
+        </SenderLink>
+      )}
       <div
         className={cn(
           "max-w-[85%] rounded-2xl px-3 py-1.5 text-sm text-foreground md:max-w-[70%]",
@@ -202,7 +226,9 @@ function Bubble({ m, room, group, showSender, below }: { m: ChatMessage; room: s
   return (
     <div className="flex items-start gap-2" data-testid="chat-message" data-own={m.own}>
       {showSender ? (
-        <ChatAvatar avatar={m.sender_avatar} name={name} seed={m.sender} className="mt-0.5 size-7 text-xs" testId="chat-sender-avatar" />
+        <SenderLink m={m}>
+          <ChatAvatar avatar={m.sender_avatar} name={name} seed={m.sender} className="mt-0.5 size-7 text-xs" testId="chat-sender-avatar" />
+        </SenderLink>
       ) : (
         <span className="w-7 shrink-0" aria-hidden />
       )}
@@ -217,14 +243,18 @@ function CompactRow({ m, room, header, below }: { m: ChatMessage; room: string; 
   return (
     <div className={cn("flex gap-2.5", header && "mt-2")} data-testid="chat-message" data-own={m.own}>
       {header ? (
-        <ChatAvatar avatar={m.sender_avatar} name={name} seed={m.sender} className="mt-0.5 size-8 text-xs" testId="chat-sender-avatar" />
+        <SenderLink m={m} className="self-start">
+          <ChatAvatar avatar={m.sender_avatar} name={name} seed={m.sender} className="mt-0.5 size-8 text-xs" testId="chat-sender-avatar" />
+        </SenderLink>
       ) : (
         <span className="w-8 shrink-0" aria-hidden />
       )}
       <div className="min-w-0 flex-1 text-sm">
         {header && (
           <div className="mb-0.5 flex items-baseline gap-2" data-testid="chat-run-header">
-            <span className="truncate font-bold">{name}</span>
+            <SenderLink m={m} className="min-w-0 truncate rounded-sm">
+              <span className="font-bold">{name}</span>
+            </SenderLink>
             <span className="shrink-0 text-xs text-muted-foreground">{formatTime(new Date(m.ts))}</span>
           </div>
         )}
