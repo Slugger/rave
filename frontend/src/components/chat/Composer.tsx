@@ -29,6 +29,7 @@ import {
 import { toast } from "sonner";
 import { useChatMembers, type ChatSendText } from "@/hooks/useChat";
 import { useIsMobile } from "@/hooks/useIsMobile";
+import { isNativeApp } from "@/lib/nativeBridge";
 import { useVoiceRecorder, voiceRecordingSupported, type VoiceClip } from "@/hooks/useVoiceRecorder";
 import {
   allowedFormats,
@@ -208,6 +209,7 @@ function AddSheet({
   const videoCam = useRef<HTMLInputElement>(null);
   const gallery = useRef<HTMLInputElement>(null);
   const any = useRef<HTMLInputElement>(null);
+  const recorderApp = useRef<HTMLInputElement>(null);
   const root = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -293,9 +295,14 @@ function AddSheet({
         </div>
         <div className="border-t border-border pt-1">
           {row(<Mic className="size-4" />, t("recordAudio"), () => {
+            // Without recording here (the Android app), the phone's sound recorder.
+            if (!canRecord) {
+              recorderApp.current?.click();
+              return;
+            }
             onClose();
             onRecordAudio();
-          }, "chat-add-audio", !canRecord)}
+          }, "chat-add-audio")}
           {row(<Video className="size-4" />, t("recordVideo"), () => videoCam.current?.click(), "chat-add-video")}
           {row(<Paperclip className="size-4" />, t("uploadFile"), () => any.current?.click(), "chat-add-file")}
         </div>
@@ -303,6 +310,7 @@ function AddSheet({
         {input(videoCam, "chat-video-input", { accept: "video/*", capture: "user" })}
         {input(gallery, "chat-gallery-input", { accept: "image/*,video/*", multiple: true })}
         {input(any, "chat-file-input", { multiple: true })}
+        {input(recorderApp, "chat-audio-input", { accept: "audio/*", capture: "user" })}
       </div>
     </>
   );
@@ -394,7 +402,8 @@ export function Composer({
   const area = useRef<HTMLTextAreaElement>(null);
   const emojiAnchor = useRef<HTMLSpanElement>(null);
   const recorder = useVoiceRecorder();
-  const canRecord = voiceRecordingSupported();
+  // The Android app's WebView gets no microphone: its "Record an audio clip" opens a recorder app.
+  const canRecord = voiceRecordingSupported() && !isNativeApp();
 
   // A share brings its text.
   const [lastInitial, setLastInitial] = useState(initialText);
@@ -543,7 +552,7 @@ export function Composer({
     </ToolButton>
   );
   const micButton = (
-    <ToolButton label={t("recordVoice")} onClick={startRecording} disabled={!canRecord || recorder.state === "starting"} testId="chat-mic" keepFocus={false}>
+    <ToolButton label={t("recordVoice")} onClick={startRecording} disabled={recorder.state === "starting"} testId="chat-mic" keepFocus={false}>
       <Mic className="size-4" />
     </ToolButton>
   );
@@ -636,7 +645,7 @@ export function Composer({
               : "max-h-9 min-h-9 rounded-full border border-border px-4 py-2",
           )}
         />
-        {!expanded && micButton}
+        {!expanded && canRecord && micButton}
       </div>
 
       {expanded && (
@@ -670,7 +679,7 @@ export function Composer({
             </label>
           )}
           <span className="flex-1" />
-          {micButton}
+          {canRecord && micButton}
           <button
             type="button"
             aria-label={t("send")}

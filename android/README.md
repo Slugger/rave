@@ -149,7 +149,8 @@ script the app injects for `blob:` downloads.
 `singleTask`; `VIEW`+`mailto:` (DEFAULT, BROWSABLE), `SENDTO`+`mailto:`, `SEND`/`SEND_MULTIPLE`
 (`*/*`), `MAIN`+`CATEGORY_APP_EMAIL`, and the OAuth bounce scheme. The mailto URI (RFC 6068, `+`
 literal) and the extras (`EXTRA_EMAIL/CC/BCC/SUBJECT/TEXT/HTML_TEXT/STREAM`) are merged into one
-`compose` message (recipients never go into a URL). Shared files are read at once; only `content:`
+`compose` message (recipients never go into a URL); a share is marked `share: true`, so the web
+app can offer to send it in a chat instead. Shared files are read at once; only `content:`
 URIs from other apps (no `file:`, none of this app's own authorities), at most 10 files, 25 MB each,
 50 MB in all (Rave's share-target limits); rejected files are counted in a toast. Intents arriving
 before setup are kept and handled after it.
@@ -237,7 +238,12 @@ screen / Banner / App icon badges); apps cannot set it. The first time notificat
 ### Files and downloads
 
 `onShowFileChooser` → the system picker (single or multiple); the callback always gets an answer
-(null on cancel). Downloads happen in the app with the WebView's cookies and the app's network
+(null on cancel). For inputs that take pictures or videos (`accept` with `image/…`/`video/…`, or
+none) the chooser also offers the camera (`ACTION_IMAGE_CAPTURE`/`ACTION_VIDEO_CAPTURE` as
+`EXTRA_INITIAL_INTENTS`); with `capture` set the camera opens at once (for `audio/…` a sound
+recorder app, if there is one, else the picker). The camera writes to `cache/capture/` through the
+FileProvider (`<package>.files`, files swept after a day). No `CAMERA` permission is declared, so
+the capture intents need none; the WebView's own camera and microphone requests stay denied. Downloads happen in the app with the WebView's cookies and the app's network
 security config (user CAs work, unlike the system DownloadManager) into `MediaStore.Downloads`
 (API 29+) or the public Downloads folder (API 26–28, asking for `WRITE_EXTERNAL_STORAGE`); a
 notification opens the file. `blob:` URLs are read by an injected script and sent back in base64

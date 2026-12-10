@@ -29,6 +29,19 @@ version may change configuration or behaviour. Details of each change are in
   device out and deletes its keys here. `MATRIX_EXTERNAL=off` turns it off;
   `MATRIX_PUBLIC_URL` and `MATRIX_ALLOWED_PRIVATE_HOSTS` in
   [configuration](docs/configuration.md).
+- **Chat (experimental): a new composer.** On a phone a "+" and one line until you type; then a
+  toolbar: **+** (camera, choose photo or video, record an audio or video clip, upload a file),
+  **Aa** (bold, italic, strikethrough, code, code block, link, lists, quote; `*bold*`, `_italic_`,
+  `~strike~` and `` `code` `` work as you type), emoji, and **@** to mention someone in the chat.
+  Formatting a network does not support (WhatsApp has no links or quotes) is greyed out. Files wait
+  in the composer until you send. **Voice messages** from the microphone (sent as voice notes),
+  **replies** (hover a message or long-press it, then Reply: the answered message shows above
+  yours) and **threads** (Reply in thread: a panel beside the chat, with "Also send to" the chat).
+- **Share to chat:** with chat on, sharing to Rave (Android's share sheet, the app or the
+  installed web app) asks "New mail" or "Send in chat…"; the chosen chat opens with the text and
+  files in its composer, to check and send.
+- **Android app: the camera in file pickers.** Choosing a picture or video (also in mail
+  attachments) offers the camera next to the files; the chat's "Camera" opens it directly.
 
 ### Changed
 
