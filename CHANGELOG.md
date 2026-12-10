@@ -6,6 +6,9 @@ version may change configuration or behaviour. Details of each change are in
 
 ## [Unreleased]
 
+- Message lists and search results show up to six named labels below the subject, with an
+  ellipsis when there are more.
+
 ## [0.11.0] – 2026-12-09
 
 ### Upgrading

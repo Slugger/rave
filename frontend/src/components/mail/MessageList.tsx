@@ -24,7 +24,7 @@ import { useUiStore } from "@/stores/useUiStore";
 import { useIsMobile } from "@/hooks/useIsMobile";
 import { useLayoutPrefs } from "@/hooks/useLayoutPrefs";
 import { useComposeStore } from "@/stores/useComposeStore";
-import { MessageListItem } from "./MessageListItem";
+import { MessageListItem, messageRowHeight } from "./MessageListItem";
 import { ConversationSubRow, newestFirst } from "./ConversationSubRow";
 import type { MessageHeader, ThreadMessage } from "@/types/message";
 import { useConversationThreads } from "@/hooks/useConversationThreads";
@@ -350,7 +350,7 @@ export function MessageList() {
     () => (isTagView ? refetch() : refreshFolder(activeFolder)),
     isMobile && !isLoading && !isError && messages.length > 0,
   );
-  const rowHeight = density === "compact" ? 36 : isMobile ? 84 : 64;
+  const rowHeight = messageRowHeight(density, isMobile);
   // An expanded conversation's messages are one line each.
   const subRowHeight = density === "compact" ? 28 : isMobile ? 52 : 36;
   // The row last scrolled into view, as "open|cursor" (see below).
@@ -466,10 +466,12 @@ export function MessageList() {
   }, [messages, expandedRows, threads, openDetail, isTagView]);
 
   const sizeOf = useCallback(
-    (row: DisplayRow | undefined) => (row && row.kind !== "message" ? subRowHeight : rowHeight),
-    [rowHeight, subRowHeight],
+    (row: DisplayRow | undefined) => row && row.kind !== "message"
+      ? subRowHeight
+      : messageRowHeight(density, isMobile, row?.message.tags),
+    [density, isMobile, subRowHeight],
   );
-  // Where each line starts: the lines are of two heights.
+  // Where each line starts, including the extra height for tagged messages.
   const rowStarts = useMemo(() => {
     const starts: number[] = [];
     let top = 0;
@@ -565,9 +567,8 @@ export function MessageList() {
     ui.selectMessage(m.uid);
   }, []);
 
-  // A new key function when the lines change: the virtualizer then measures
-  // them again (sub-rows are lower than rows).
-  const rowKeyAt = useCallback((i: number) => String(rows[i]?.key ?? i), [rows]);
+  // Refresh the virtualizer's estimates when the rows or their layout change.
+  const rowKeyAt = useCallback((i: number) => String(rows[i]?.key ?? i), [rows, sizeOf]);
   const lastScrollRef = useRef<{ offset: number; at: number } | null>(null);
   // eslint-disable-next-line react-hooks/incompatible-library -- useVirtualizer is designed for this usage
   const virtualizer = useVirtualizer({

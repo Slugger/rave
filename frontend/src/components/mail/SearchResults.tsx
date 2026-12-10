@@ -6,7 +6,7 @@ import { AnimatePresence } from "framer-motion";
 import { AnimatedDiv } from "@/lib/motion/AnimatedDiv";
 import { ArrowDown, ArrowUp, Loader2, Paperclip, SearchX, Star } from "lucide-react";
 import { Chip } from "@/components/ui/Chip";
-import { TagDots } from "./TagDots";
+import { TagChips } from "./TagChips";
 import { Highlighted } from "./Highlighted";
 import { cn } from "@/lib/utils";
 import { useUiStore } from "@/stores/useUiStore";
@@ -212,11 +212,12 @@ function SearchResultRow({
           )}>
             {result.subject ? <Highlighted text={result.subject} ranges={hl?.subject} /> : tm("noSubject")}
           </span>
-          <TagDots tags={result.tags} />
           {result.has_attachments && (
             <Paperclip className="size-3.5 shrink-0 text-muted-foreground" />
           )}
         </div>
+
+        <TagChips tags={result.tags} className="ml-3.5" />
 
         {/* Snippet */}
         {result.snippet && !result.attachment_match?.snippet && (
