@@ -172,6 +172,36 @@ describe("BridgeLoginDialog", () => {
     expect(screen.getByRole("button", { name: /another/i })).toBeTruthy();
   });
 
+  it("Slack token & cookie: its own steps, the fields at once, both from a pasted cURL", async () => {
+    const fetchMock = setup(bridge("slack", [{ id: "token", name: "Auth token & cookie" }]), {
+      type: "cookies",
+      step_id: "fi.mau.slack.login.auth_token",
+      cookies: {
+        url: "https://slack.example.com/signin",
+        fields: [
+          { id: "auth_token", required: true, pattern: "^xoxc-.+$", sources: [{ type: "special", name: "fi.mau.slack.auth_token" }, { type: "request_body", name: "token", request_url_regex: "^https://.+?\\.slack\\.com/api/.+$" }] },
+          { id: "cookie_token", required: true, pattern: "^xoxd-[a-zA-Z0-9/+=]+$", sources: [{ type: "cookie", name: "d", cookie_domain: "slack.com" }] },
+        ],
+      },
+    });
+    fireEvent.click(screen.getByRole("button", { name: /Auth token & cookie/ }));
+    const steps = await screen.findByTestId("bridge-slack-steps");
+    expect(steps.textContent).toMatch(/Copy as cURL/);
+    expect(screen.getByTestId("bridge-slack-script").textContent).toContain("localConfig_v2");
+    // The fields are there before anything is pasted.
+    expect(screen.getByLabelText("token")).toBeTruthy();
+    expect(screen.getByLabelText("d")).toBeTruthy();
+    fireEvent.change(screen.getByLabelText(/Copied request/), {
+      target: { value: "curl 'https://team.slack.com/api/client.counts' -H 'cookie: b=1; d=xoxd-AbC%2Bd%3D' --data-raw 'token=xoxc-123-456'" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: /Continue/ }));
+    await waitFor(() => expect(callsTo(fetchMock, "POST", "/chat/bridges/slack/login/login-1/input")).toHaveLength(1));
+    expect(JSON.parse(String(callsTo(fetchMock, "POST", "/chat/bridges/slack/login/login-1/input")[0][1]?.body))).toEqual({
+      auth_token: "xoxc-123-456",
+      cookie_token: "xoxd-AbC+d=",
+    });
+  });
+
   it("prefills Bluesky's server", async () => {
     setup(bridge("bluesky", [{ id: "password", name: "Username & password" }]), {
       type: "user_input",

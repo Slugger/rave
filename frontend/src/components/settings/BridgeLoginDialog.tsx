@@ -203,7 +203,9 @@ function CookiesStep({
   const required = fields.filter((f) => f.required);
   const ok = (f: (typeof fields)[number]) => !!value(f) && fieldValueOk(f, value(f));
   // Inputs for what the paste lacks (required ones), once something is pasted.
-  const missing = paste.trim() ? required.filter((f) => !found[f.id] || !fieldValueOk(f, fieldValueFor(f, found[f.id]))) : [];
+  // Slack: always, as its steps also say how to fill them in by hand.
+  const missing =
+    paste.trim() || network === "slack" ? required.filter((f) => !found[f.id] || !fieldValueOk(f, fieldValueFor(f, found[f.id]))) : [];
 
   const submit = (e: FormEvent) => {
     e.preventDefault();
@@ -229,6 +231,10 @@ function CookiesStep({
 
   return (
     <form onSubmit={submit} className="space-y-3" data-testid="bridge-cookies-step">
+      {network === "slack" ? (
+        <SlackCookieSteps />
+      ) : (
+        <>
       <p className="text-sm">{t("cookiesIntro", { network: name })}</p>
       <ol className="list-decimal space-y-1.5 pl-5 text-xs text-muted-foreground">
         <li>
@@ -245,6 +251,8 @@ function CookiesStep({
         <li>{t("cookiesStepPaste")}</li>
       </ol>
       {hint && <p className="text-xs text-muted-foreground">{t(hint, { host })}</p>}
+        </>
+      )}
       <div>
         <label htmlFor="bridge-cookies-paste" className={fieldLabelClass}>
           {t("cookiesPasteLabel")}
@@ -270,7 +278,7 @@ function CookiesStep({
       </ul>
       {missing.length > 0 && (
         <div className="space-y-2">
-          <p className="text-xs text-muted-foreground">{t("cookiesMissing")}</p>
+          <p className="text-xs text-muted-foreground">{network === "slack" && !paste.trim() ? t("cookiesSlackFields") : t("cookiesMissing")}</p>
           {missing.map((f) => (
             <div key={f.id}>
               <label htmlFor={`bridge-cookie-${f.id}`} className={`${fieldLabelClass} font-mono`}>
@@ -300,6 +308,57 @@ function CookiesStep({
         </Button>
       </div>
     </form>
+  );
+}
+
+/** Copies the user's Slack tokens (xoxc-…, one per workspace) in the browser's console. */
+export const SLACK_TOKEN_SCRIPT =
+  'copy(Object.values(JSON.parse(localStorage.localConfig_v2).teams).map((t) => t.name + ": " + t.token).join("\\n"))';
+
+/**
+ * Slack's own steps: a copied request to its API carries both values (the
+ * token in the body, the d cookie); by hand, the token comes from a line in
+ * the console and d from the cookie list (it is HttpOnly: no script reads it).
+ */
+function SlackCookieSteps() {
+  const t = useTranslations("settings.chat");
+  const [copied, setCopied] = useState(false);
+  const copyScript = () => {
+    void navigator.clipboard?.writeText(SLACK_TOKEN_SCRIPT).then(() => setCopied(true));
+  };
+  return (
+    <div className="space-y-2" data-testid="bridge-slack-steps">
+      <p className="text-sm">
+        {t("cookiesSlackIntro")}{" "}
+        <a href="https://app.slack.com/" target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-0.5 text-primary underline">
+          app.slack.com
+          <ExternalLink className="size-3" aria-hidden />
+        </a>
+      </p>
+      <ol className="list-decimal space-y-1.5 pl-5 text-xs text-muted-foreground">
+        <li>{t("cookiesSlackDevtools")}</li>
+        <li>{t("cookiesSlackCopy")}</li>
+      </ol>
+      <details className="text-xs text-muted-foreground">
+        <summary className="cursor-pointer select-none">{t("cookiesSlackManual")}</summary>
+        <ul className="mt-1.5 list-disc space-y-1.5 pl-5">
+          <li>
+            {t("cookiesSlackToken")}
+            <div className="mt-1 flex items-start gap-1.5">
+              <code className="min-w-0 flex-1 break-all rounded bg-muted px-1.5 py-1 font-mono text-[11px] text-foreground" data-testid="bridge-slack-script">
+                {SLACK_TOKEN_SCRIPT}
+              </code>
+              <Button type="button" size="sm" variant="outline" className="h-7 shrink-0 px-2 text-xs" onClick={copyScript}>
+                {copied ? <Check className="size-3.5" aria-hidden /> : null}
+                {copied ? t("cookiesSlackCopied") : t("cookiesSlackCopyScript")}
+              </Button>
+            </div>
+          </li>
+          <li>{t("cookiesSlackCookie")}</li>
+        </ul>
+      </details>
+      <p className="text-xs text-muted-foreground">{t("cookiesSlackKeep")}</p>
+    </div>
   );
 }
 

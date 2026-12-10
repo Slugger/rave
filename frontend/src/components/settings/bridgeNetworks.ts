@@ -35,9 +35,8 @@ export const FLOW_NOTES: Record<string, Record<string, "flowNoteSlackEmail" | "f
 };
 
 /** The cookie-sign-in hint for a network, as a translation key, if it has one. */
-export const COOKIE_HINTS: Record<string, "cookiesHintGmessages" | "cookiesHintSlack" | "cookiesHintMeta" | "cookiesHintSession"> = {
+export const COOKIE_HINTS: Record<string, "cookiesHintGmessages" | "cookiesHintMeta" | "cookiesHintSession"> = {
   gmessages: "cookiesHintGmessages",
-  slack: "cookiesHintSlack",
   facebook: "cookiesHintMeta",
   instagram: "cookiesHintMeta",
   linkedin: "cookiesHintSession",
