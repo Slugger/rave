@@ -208,6 +208,13 @@ version may change configuration or behaviour. Details of each change are in
   an update in between) no longer goes out without encryption: it stays in the outbox as failed.
 - Mailbox usage and other numbers keep the language’s decimal separator when ISO dates and
   24-hour times are enabled.
+- **Chat follows the user's account:** disabling a user, or an administrator resetting their
+  password or two-step sign-in, stops their chat at once; disabled users' chat no longer starts at
+  boot and starts again at their next sign-in. Deleting a user logs out every bridged network
+  login (WhatsApp, Signal and other linked devices are removed), deactivates their account on the
+  built-in chat server and logs out their own Matrix device, best effort and never blocking the
+  delete (not yet for the command-line `deluser`/`purge`). A data directory moved by
+  `LOGIN_CASE=lower` keeps its chat connection.
 
 ### Known limits (chat beta)
 
