@@ -537,6 +537,9 @@ impl MatrixManager {
         let user_id = session.meta().user_id.to_string();
         self.save_session(user, Account::External, &session, homeserver)?;
         drop(client);
+        // A new device on a fresh store: what the chat index holds of an
+        // account connected before goes too.
+        super::index::forget(user, Account::External, self.get(user).await.is_some()).await;
         self.start_account(user, Account::External).await?;
         tracing::info!(user = %super::short(user), "Matrix: external account connected");
         Ok(user_id)
