@@ -83,6 +83,9 @@ export const useSecurityReauthStore = createReauthStore();
 
 export const reauthenticateSecurity = reauthAt("/mfa/reauth");
 
+/** Settings → AI agents: giving a token more permissions (same re-authentication). */
+export const useAgentsReauthStore = createReauthStore();
+
 export function securityCall<T>(fn: () => Promise<T>): Promise<T> {
   return withReauth(useSecurityReauthStore, fn);
 }

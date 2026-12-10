@@ -161,8 +161,12 @@ version may change configuration or behaviour. Details of each change are in
   (`chat.send`: send a message as you, find or start a one-to-one chat). Both are off for new
   tokens and are offered only on servers with chat. A chat message goes at once (no delay or
   undo), so sending needs the chat's exact id, is capped at 4000 characters and 10 messages a
-  minute and 100 a day per token, is refused in chats of your own external Matrix account, and is
-  logged without its text. See [docs/mcp.md](docs/mcp.md#chat).
+  minute and 100 a day per token, and is logged without its text. See [docs/mcp.md](docs/mcp.md#chat).
+- **AI agents (MCP): a token's permissions can be changed** with *Edit permissions* in Settings →
+  AI agents (`PATCH /api/tokens/{id}`), instead of making a new token. Adding a permission asks
+  for your password again (and your second step), as sign-in changes do; removing one does not.
+  Each change is logged under Activity with the old and new scopes. Badge tokens cannot be
+  changed into agent tokens. See [docs/mcp.md](docs/mcp.md#scopes).
 - **Chat: link previews** that the bridges send (Slack unfurls, WhatsApp and Signal previews) show
   as cards under the message, with the picture (a GIF moves); Rave never fetches the links itself.
   The "400x216px image" text Slack's bridge adds for a picture-only unfurl is left out (that

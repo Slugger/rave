@@ -95,7 +95,14 @@ agents, so your password is never sent to another server.
 New tokens have the reading scopes ticked (`mail.read`, `calendar.read`, `tasks.read`,
 `contacts.read`, `settings.read`) and `mail.draft`; `mail.organize`, `mail.send` and the scopes
 that change the calendar, tasks or contacts are not ticked. Tokens made before a scope existed do
-not get it: create a new token for the new tools.
+not get it: add it with **Edit permissions** on the token, or create a new token.
+
+**Edit permissions** on a token in Settings → AI agents changes its scopes; the token itself stays
+the same, so the agent keeps working with the new permissions from its next call. Removing a
+permission takes effect at once. Adding one asks for your password again (and your second step,
+if you have one), as changes to how you sign in do; you are not asked again for ten minutes.
+Each change is logged under Activity as `scopes_changed` with the old and new scopes. Badge
+tokens have no permissions to edit and never become agent tokens.
 
 The chat scopes exist only on servers built with chat (the `matrix` feature), and Settings → AI
 agents offers them only when chat is set up. Neither is ticked for a new token: chats are
@@ -283,9 +290,10 @@ How chat sending is kept safe:
 - **Exact chat id.** The tool takes the chat's id (from `chat_list_rooms` or `chat_search`),
   never a name to look up, so a similar name cannot send to the wrong chat. Muted chats are not
   excluded: you may ask an agent to answer in one.
-- **Your own Matrix account is read-only for agents.** Chats of an external Matrix account
-  (your identity on another homeserver, often in large public rooms) can be read and searched
-  but not sent in, and no direct chat is opened from them.
+- **Your own Matrix account is treated like the bridged chats.** Chats of an external Matrix
+  account (your identity on another homeserver, often in large public rooms) can be read,
+  searched and sent in, and direct chats can be opened from them, with the same limits and
+  activity log. Keep `chat.send` off if you do not want an agent to write there.
 - **Limits**: at most 10 chat messages a minute and 100 a day per token (`chat_open_direct`
   counts too), on top of the general call limit.
 - **Activity log**: a chat message is logged with the chat's id and network and whether it was
