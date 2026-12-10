@@ -1,10 +1,12 @@
 "use client";
 
+import { useCallback } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { apiPost } from "@/lib/api";
-import { chatUnread } from "@/lib/chatBadge";
+import { chatUnread, nextUnreadChat } from "@/lib/chatBadge";
 import { CHAT_ROOMS_KEY, useChatConnected, useChatRooms } from "@/hooks/useChat";
 import { useNotificationPreferences } from "@/hooks/useNotificationPreferences";
+import { useUiStore } from "@/stores/useUiStore";
 import type { ChatRoomsResponse } from "@/types/chat";
 
 /**
@@ -41,4 +43,23 @@ export function useMarkAllChatsRead() {
       );
     },
   });
+}
+
+/**
+ * Open the next unread chat (see `nextUnreadChat`); false when there is none,
+ * so the Chat icon does what it does without unread chats.
+ */
+export function useOpenNextUnreadChat(): () => boolean {
+  const qc = useQueryClient();
+  const { data: prefs } = useNotificationPreferences();
+  return useCallback(() => {
+    const rooms = qc.getQueryData<ChatRoomsResponse>(CHAT_ROOMS_KEY)?.rooms ?? [];
+    const ui = useUiStore.getState();
+    const open = ui.viewMode === "chat" ? ui.chatRoomId : null;
+    const next = nextUnreadChat(rooms, prefs?.chat_muted_networks ?? [], prefs?.chat_muted_logins ?? [], open);
+    if (!next) return false;
+    ui.setViewMode("chat");
+    ui.setChatRoom(next.id);
+    return true;
+  }, [qc, prefs]);
 }

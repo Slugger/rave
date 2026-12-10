@@ -38,3 +38,20 @@ export function chatUnread(
     return sum + Math.max(0, r.unread, r.notifications);
   }, 0);
 }
+
+/**
+ * The next unread chat for the Chat icon (as Mail's icon opens the oldest
+ * unread mail): of the rooms the badge counts, the one whose newest message is
+ * the oldest (the chat waiting longest), past the room that is open (its read
+ * receipt may not have come back yet), so repeated taps work through them.
+ */
+export function nextUnreadChat<R extends Pick<ChatRoom, "id" | "ts" | "network" | "unread" | "notifications" | "muted" | "notify" | "low_priority" | "logins">>(
+  rooms: R[],
+  mutedNetworks: string[],
+  mutedLogins: string[] = [],
+  open: string | null = null,
+): R | null {
+  const waiting = rooms.filter((r) => r.id !== open && chatUnread([r], mutedNetworks, mutedLogins) > 0);
+  waiting.sort((a, b) => (a.ts ?? 0) - (b.ts ?? 0));
+  return waiting[0] ?? null;
+}

@@ -68,6 +68,32 @@ describe("Chat icon badge", () => {
   });
 });
 
+describe("Chat icon tap", () => {
+  const cache = () => {
+    const qc = new QueryClient();
+    qc.setQueryData(CHAT_ROOMS_KEY, { rooms: chat.rooms, invites: 0 });
+    return qc;
+  };
+
+  it("opens the unread chat waiting longest, then the next one, past the open room", () => {
+    chat.rooms = [room("new", 1, { ts: 30 }), room("old", 2, { ts: 10 }), room("read", 0, { ts: 5 }), room("off", 3, { ts: 1, notify: "off" })];
+    renderWithIntl(withQuery(<NavRail />, cache()));
+    const button = screen.getByRole("button", { name: "Chat, 3 unread" });
+    fireEvent.click(button);
+    expect(useUiStore.getState()).toMatchObject({ viewMode: "chat", chatRoomId: "old" });
+    fireEvent.click(button);
+    expect(useUiStore.getState().chatRoomId).toBe("new");
+  });
+
+  it("on the phone too; without unread chats the tab just opens chat", () => {
+    chat.rooms = [room("a", 0)];
+    act(() => useUiStore.setState({ chatRoomId: null }));
+    renderWithIntl(withQuery(<BottomTabBar />, cache()));
+    fireEvent.click(screen.getByRole("button", { name: "Chat" }));
+    expect(useUiStore.getState()).toMatchObject({ viewMode: "chat", chatRoomId: null });
+  });
+});
+
 describe("useMarkAllChatsRead", () => {
   it("clears the rooms' counts once the server has marked them", async () => {
     api.apiPost.mockResolvedValue({ rooms: 2, failed: 0 });

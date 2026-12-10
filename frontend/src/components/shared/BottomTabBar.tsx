@@ -10,6 +10,7 @@ import { useIsCompactDesktop } from "@/hooks/useMediaQuery";
 import { cn } from "@/lib/utils";
 import { useTranslations } from "@/lib/i18n";
 import { useChatConnected } from "@/hooks/useChat";
+import { useOpenNextUnreadChat } from "@/hooks/useChatBadge";
 import { NavBadge, useNavItemMenu, type NavMenuItem } from "@/components/shared/NavBadge";
 import { useChatNavBadge, useMailNavBadge } from "@/components/shared/NavMarkRead";
 import { CalendarDot, useCalendarNavBadge } from "@/components/shared/CalendarNavBadge";
@@ -135,6 +136,7 @@ export function BottomTabBar() {
   const visibleTabs = useBottomTabs();
   const mail = useMailNavBadge();
   const openOldestUnread = useOpenOldestUnread();
+  const openNextUnreadChat = useOpenNextUnreadChat();
   const calendar = useCalendarNavBadge();
   const chat = useChatNavBadge();
   const badges: Record<string, TabExtras | undefined> = { mail, chat, calendar: { ...calendar, dot: calendar.state } };
@@ -159,6 +161,8 @@ export function BottomTabBar() {
         setViewMode("tasks");
         break;
       case "chat":
+        // Unread chats: the one waiting longest opens (repeated taps work through them).
+        if ((chat.unread ?? 0) > 0 && openNextUnreadChat()) break;
         setViewMode("chat");
         break;
       case "search":

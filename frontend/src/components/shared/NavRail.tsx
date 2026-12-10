@@ -23,6 +23,7 @@ import { ConnectionStatus } from "@/components/shared/ConnectionStatus";
 import { useWsStatus } from "@/lib/ws-context";
 import { useTranslations } from "@/lib/i18n";
 import { useChatConnected } from "@/hooks/useChat";
+import { useOpenNextUnreadChat } from "@/hooks/useChatBadge";
 import { NavBadge, useNavItemMenu, type NavMenuItem } from "@/components/shared/NavBadge";
 import { useChatNavBadge, useMailNavBadge } from "@/components/shared/NavMarkRead";
 import { CalendarDot, useCalendarNavBadge } from "@/components/shared/CalendarNavBadge";
@@ -121,6 +122,7 @@ export function NavRail() {
   const chat = useChatConnected();
   const mail = useMailNavBadge();
   const openOldestUnread = useOpenOldestUnread();
+  const openNextUnreadChat = useOpenNextUnreadChat();
   const calendar = useCalendarNavBadge();
   const chatBadge = useChatNavBadge();
 
@@ -210,7 +212,11 @@ export function NavRail() {
               icon={<MessageCircle className="size-5" />}
               label={chatBadge.label}
               active={viewMode === "chat"}
-              onClick={() => setViewMode(viewMode === "chat" ? "mail" : "chat")}
+              onClick={() => {
+                // Unread chats: the one waiting longest opens (repeated clicks work through them).
+                if (chatBadge.unread > 0 && openNextUnreadChat()) return;
+                setViewMode(viewMode === "chat" ? "mail" : "chat");
+              }}
               badge={chatBadge.unread}
               menu={chatBadge.items}
             />
