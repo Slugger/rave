@@ -1,7 +1,7 @@
 "use client";
 
 import { useMemo, useState } from "react";
-import { Loader2, Search } from "lucide-react";
+import { Bookmark, Loader2, Search } from "lucide-react";
 import { filterRooms, networkName, roomNetworks, roomTitle, type ChatFilter } from "@/lib/chat";
 import { formatListDate } from "@/lib/i18n/format";
 import { useTranslations } from "@/lib/i18n";
@@ -11,6 +11,7 @@ import type { ChatRoom } from "@/types/chat";
 import { ChatAvatar } from "./ChatAvatar";
 import { NetworkIcon } from "./NetworkIcon";
 import { useShownLabel } from "./useShownLabel";
+import { SavedList } from "./SavedList";
 
 /** The room's network; for the user's own Matrix account also its homeserver. */
 export function NetworkBadge({ network, server, className }: { network: string | null; server?: string | null; className?: string }) {
@@ -56,6 +57,7 @@ function RoomRow({ room, active, onOpen }: { room: ChatRoom; active: boolean; on
   const labelOf = useShownLabel();
   const last = room.last;
   const unread = Math.max(room.unread, room.notifications);
+  const marked = unread === 0 && !!room.marked_unread;
   const label = last ? labelOf(last) : null;
   const text = !last
     ? ""
@@ -86,13 +88,16 @@ function RoomRow({ room, active, onOpen }: { room: ChatRoom; active: boolean; on
         <RoomAvatar room={room} />
         <div className="min-w-0 flex-1">
           <div className="flex items-center gap-1.5">
-            <span className={cn("min-w-0 truncate text-sm", unread > 0 ? "font-semibold" : "font-medium")}>{roomTitle(room)}</span>
+            <span className={cn("min-w-0 truncate text-sm", unread > 0 || marked ? "font-semibold" : "font-medium")}>{roomTitle(room)}</span>
             <NetworkBadge network={room.network} server={room.homeserver} />
             <span className="ml-auto shrink-0 text-xs text-muted-foreground">{room.ts ? formatListDate(new Date(room.ts)) : ""}</span>
           </div>
           <div className="flex items-center gap-2">
             <span className={cn("min-w-0 flex-1 truncate text-xs", unread > 0 ? "text-foreground" : "text-muted-foreground")}>{preview}</span>
             {unread > 0 && <UnreadBadge count={unread} className="shrink-0" />}
+            {marked && (
+              <span className="size-2.5 shrink-0 rounded-full bg-primary" role="img" aria-label={t("markedUnreadLabel")} data-testid="chat-marked-unread" />
+            )}
           </div>
         </div>
       </button>
@@ -120,10 +125,15 @@ export function RoomList({
 }) {
   const t = useTranslations("chat");
   const [filter, setFilter] = useState<ChatFilter | null>(null);
+  // The saved messages instead of the chats.
+  const [saved, setSaved] = useState(false);
   const [query, setQuery] = useState("");
   const networks = useMemo(() => roomNetworks(rooms), [rooms]);
   const shown = useMemo(() => filterRooms(rooms, filter, query), [rooms, filter, query]);
-  const toggle = (f: ChatFilter) => setFilter((cur) => (cur === f ? null : f));
+  const toggle = (f: ChatFilter) => {
+    setSaved(false);
+    setFilter((cur) => (cur === f ? null : f));
+  };
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
@@ -144,6 +154,18 @@ export function RoomList({
               </span>
             </FilterButton>
           ))}
+          <FilterButton
+            active={saved}
+            onClick={() => {
+              setFilter(null);
+              setSaved((s) => !s);
+            }}
+          >
+            <span className="inline-flex items-center gap-1" data-testid="chat-filter-saved">
+              <Bookmark className="size-3.5" />
+              {t("savedFilter")}
+            </span>
+          </FilterButton>
         </div>
         <div className="relative">
           <Search className="pointer-events-none absolute left-2.5 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" aria-hidden />
@@ -158,7 +180,9 @@ export function RoomList({
         </div>
       </div>
       <div className="min-h-0 flex-1 overflow-y-auto">
-        {loading ? (
+        {saved ? (
+          <SavedList />
+        ) : loading ? (
           <div className="flex justify-center p-6">
             <Loader2 className="size-5 animate-spin text-muted-foreground" />
           </div>

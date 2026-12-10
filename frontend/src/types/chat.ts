@@ -125,6 +125,8 @@ export interface ChatRoom {
   account?: ChatAccount;
   /** The external account's server name, else null. */
   homeserver?: string | null;
+  /** Marked unread by the user (cleared when the room is read). */
+  marked_unread?: boolean;
 }
 
 /** Per message type (`m.image`, `m.file`, ...): which file types and how large. */
@@ -143,6 +145,20 @@ export interface RoomFeatures {
   formatting?: Record<string, number>;
   reply?: number;
   thread?: number;
+  reaction?: number;
+  /** Reactions one person may have on a message (WhatsApp: 1; the oldest makes way). */
+  reaction_count?: number;
+  /** The only reactions the network takes. */
+  allowed_reactions?: string[];
+  /** Custom emoji (mxc://) as reactions (Slack). */
+  custom_emoji_reactions?: boolean;
+  edit?: number;
+  edit_max_count?: number;
+  /** Seconds. */
+  edit_max_age?: number;
+  delete?: number;
+  delete_max_age?: number;
+  delete_for_me?: boolean;
   [key: string]: unknown;
 }
 
@@ -193,6 +209,42 @@ export interface ChatMessage extends ChatShown {
   link_previews?: ChatLinkPreview[];
   /** The event (the message or its edit) whose previews these are: their pictures are asked for by it. */
   previews_event?: string | null;
+  /** Reactions, one entry per key, in the order they came (older servers leave it out). */
+  reactions?: ChatReaction[];
+  /** The text was corrected (body and formatted are the latest). */
+  edited?: boolean;
+  /** The user may edit / delete it (their own); the room's features may still say no (lib/chatActions). */
+  editable?: boolean;
+  redactable?: boolean;
+}
+
+/** One reaction key on a message and who reacted with it. */
+export interface ChatReaction {
+  /** An emoji, a shortcode, or for a custom emoji (Slack) an mxc:// URI. */
+  key: string;
+  count: number;
+  /** The user is among them (a click takes it back). */
+  own: boolean;
+  /** Up to 30 of them (`own`: the user). */
+  senders: { user_id: string; name: string; own?: boolean }[];
+  /** A custom emoji's picture (a path under /api, see ChatAvatar), else null. */
+  image?: string | null;
+  /** A custom emoji's `:name:`, when known. */
+  shortcode?: string | null;
+}
+
+/** A saved message (GET /chat/saved), as it shows now; `kind` "missing" when it cannot be had. */
+export interface ChatSavedMessage extends ChatShown {
+  room: string;
+  event_id: string;
+  saved_at: number;
+  room_name?: string | null;
+  network?: string | null;
+  sender?: string;
+  sender_name?: string | null;
+  own?: boolean;
+  ts?: number | null;
+  formatted?: string | null;
 }
 
 /** A link preview as the bridge sent it (`com.beeper.linkpreviews`); nothing is fetched from the link. */
@@ -353,4 +405,6 @@ export type ChatWsEvent =
       };
     }
   | { type: "ChatRoomUpdate"; data: { room: ChatRoom } }
+  /** A reaction came or went, or a message was deleted: the room's timeline loads again. */
+  | { type: "ChatTimelineChange"; data: { room: string; kind: "reaction" | "redaction" | string } }
   | { type: "ChatBridgeLogin"; data: { bridge: string; login_id: string; step: BridgeStep } };

@@ -1,7 +1,7 @@
 "use client";
 
 import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { ChevronLeft, CornerUpLeft, File, Film, Image as ImageIcon, Loader2, MessageSquareText, Music, X } from "lucide-react";
+import { ChevronLeft, File, Film, Image as ImageIcon, Loader2, MessageSquareText, Music, X } from "lucide-react";
 import { ChatAvatar } from "./ChatAvatar";
 import { ChatMediaView, LinkPreviewCard } from "./ChatMedia";
 import { withoutUnfurlFallback } from "@/lib/chatMedia";
@@ -23,11 +23,21 @@ import type { ChatMessage, ChatRoom } from "@/types/chat";
 import { MessageBody } from "./MessageBody";
 import { NetworkBadge, RoomAvatar } from "./RoomList";
 import { useShownLabel } from "./useShownLabel";
+import { MessageReactions } from "./MessageReactions";
+import { MessageActionSheet, MessageToolbar } from "./MessageToolbar";
+import { useMessageActions } from "./useMessageActions";
+import { allowedReactions, lastEditable } from "@/lib/chatActions";
+import { fromMatrix } from "@/lib/chatFormat";
+import { useUiStore } from "@/stores/useUiStore";
+import type { RoomFeatures } from "@/types/chat";
 
 /** Closer to the top than this (px) loads older messages. */
 const LOAD_OLDER_AT = 48;
 /** Closer to the bottom than this (px) follows new messages. */
 const STICK_TO_BOTTOM = 80;
+/** Looking for a linked message: how many more messages each step loads, and how far back at most. */
+const FOCUS_STEP = 100;
+const FOCUS_MAX_BACK = 1000;
 
 interface Pending {
   key: number;
@@ -74,10 +84,16 @@ function ReplyQuote({ m }: { m: ChatMessage }) {
 
 /** A message's content: its text, the file (picture, player or file card, then the caption), or a label. */
 function MessageContent({ m, room }: { m: ChatMessage; room: string }) {
+  const t = useTranslations("chat");
   return (
     <>
       <ReplyQuote m={m} />
       <MessageInner m={m} room={room} />
+      {m.edited && m.kind !== "redacted" && (
+        <span className="text-[11px] text-muted-foreground" data-testid="chat-edited">
+          {t("edited")}
+        </span>
+      )}
     </>
   );
 }
@@ -139,11 +155,14 @@ function MessageInner({ m, room }: { m: ChatMessage; room: string }) {
  * Bubbles: own messages on the right with an accent tint, the others on the left; in groups with
  * the sender's name and picture at the first message of a run (the rest of the run keeps the space).
  */
-function Bubble({ m, room, group, showSender }: { m: ChatMessage; room: string; group: boolean; showSender: boolean }) {
+function Bubble({ m, room, group, showSender, below }: { m: ChatMessage; room: string; group: boolean; showSender: boolean; below?: ReactNode }) {
   const withAvatar = group && !m.own;
   const name = m.sender_name || m.sender;
   const bubble = (
-    <div className={cn("flex min-w-0 flex-col", m.own ? "items-end" : "items-start", withAvatar && "flex-1")}>
+    // Full width, so the bubble's max-width is a share of the row: a wrapper
+    // as wide as its content made the percentage circular and wrapped short
+    // messages ("He he") onto two lines.
+    <div className={cn("flex w-full min-w-0 flex-col", m.own ? "items-end" : "items-start", withAvatar && "flex-1")}>
       {withAvatar && showSender && <span className="mb-0.5 px-1 text-xs font-medium text-muted-foreground">{name}</span>}
       <div
         className={cn(
@@ -154,11 +173,12 @@ function Bubble({ m, room, group, showSender }: { m: ChatMessage; room: string; 
         <MessageContent m={m} room={room} />
         <div className="mt-0.5 text-right text-[10px] text-muted-foreground">{formatTime(new Date(m.ts))}</div>
       </div>
+      {below}
     </div>
   );
   if (!withAvatar) {
     return (
-      <div className={cn("flex flex-col", m.own ? "items-end" : "items-start")} data-testid="chat-message" data-own={m.own}>
+      <div className={cn("flex w-full flex-col", m.own ? "items-end" : "items-start")} data-testid="chat-message" data-own={m.own}>
         {bubble}
       </div>
     );
@@ -176,7 +196,7 @@ function Bubble({ m, room, group, showSender }: { m: ChatMessage; room: string; 
 }
 
 /** Compact: every message on the left; the first of a run gets the sender's circle, name and time. */
-function CompactRow({ m, room, header }: { m: ChatMessage; room: string; header: boolean }) {
+function CompactRow({ m, room, header, below }: { m: ChatMessage; room: string; header: boolean; below?: ReactNode }) {
   const name = m.sender_name || m.sender;
   return (
     <div className={cn("flex gap-2.5", header && "mt-2")} data-testid="chat-message" data-own={m.own}>
@@ -195,54 +215,43 @@ function CompactRow({ m, room, header }: { m: ChatMessage; room: string; header:
         <div title={header ? undefined : formatTime(new Date(m.ts))}>
           <MessageContent m={m} room={room} />
         </div>
+        {below}
       </div>
     </div>
   );
 }
 
-/** Reply and reply-in-thread: shown on hover, or after a long press (context menu) on a phone. */
-function MessageActions({
-  m,
-  open,
-  onReply,
-  onThread,
-}: {
-  m: ChatMessage;
-  open: boolean;
-  onReply: ((m: ChatMessage) => void) | null;
-  onThread: ((m: ChatMessage) => void) | null;
-}) {
+type Actions = ReturnType<typeof useMessageActions>;
+
+/** A message being edited in its place: the composer with its text, Cancel and Save. */
+function InlineEditor({ m, room, actions }: { m: ChatMessage; room: ChatRoom; actions: Actions }) {
   const t = useTranslations("chat");
-  if (!onReply && !onThread) return null;
-  const btn = (label: string, icon: ReactNode, onClick: () => void, testId: string) => (
-    <button
-      type="button"
-      aria-label={label}
-      title={label}
-      data-testid={testId}
-      onClick={onClick}
-      className="flex size-7 items-center justify-center rounded text-muted-foreground hover:bg-accent hover:text-foreground"
-    >
-      {icon}
-    </button>
-  );
+  const [initial] = useState(() => fromMatrix(m.body ?? "", m.formatted));
   return (
-    <div
-      role="toolbar"
-      aria-label={t("messageActions")}
-      className={cn(
-        "absolute -top-3 z-10 flex gap-0.5 rounded-md border border-border bg-popover p-0.5 shadow-sm",
-        m.own ? "left-2" : "right-2",
-        open ? "flex" : "hidden group-focus-within:flex group-hover:flex",
-      )}
-    >
-      {onReply && btn(t("reply"), <CornerUpLeft className="size-4" />, () => onReply(m), "chat-action-reply")}
-      {onThread && btn(t("replyInThread"), <MessageSquareText className="size-4" />, () => onThread(m), "chat-action-thread")}
+    <div className="-mx-1 rounded-lg bg-primary/5 p-1.5 ring-1 ring-primary/20" data-testid="chat-inline-editor">
+      <Composer
+        room={room}
+        placeholder={t("editPlaceholder")}
+        testId="chat-edit-composer"
+        autoFocus
+        initialText={initial.text}
+        initialMentions={initial.mentions}
+        staged={[]}
+        onStage={() => {}}
+        onUnstage={() => {}}
+        onVoice={() => {}}
+        edit={{ onCancel: actions.cancelEdit }}
+        onSend={(out) => {
+          if (out.text) actions.saveEdit(m, out.text);
+          else actions.cancelEdit();
+        }}
+      />
+      <p className="px-1 pt-1 text-[11px] text-muted-foreground">{t("editHint")}</p>
     </div>
   );
 }
 
-/** One message with its actions and, on a thread's first message, the answers' count. */
+/** One message with its reactions, its toolbar (hover, focus) and, on a thread's first message, the answers' count. */
 function MessageRow({
   m,
   prev,
@@ -251,8 +260,8 @@ function MessageRow({
   replies,
   actionsOpen,
   onActions,
-  onReply,
-  onThread,
+  actions,
+  mobile,
 }: {
   m: ChatMessage;
   prev: ChatMessage | undefined;
@@ -261,35 +270,49 @@ function MessageRow({
   replies: number;
   actionsOpen: boolean;
   onActions: (id: string | null) => void;
-  onReply: ((m: ChatMessage) => void) | null;
-  onThread: ((m: ChatMessage) => void) | null;
+  actions: Actions;
+  mobile: boolean;
 }) {
   const t = useTranslations("chat");
   const newDay = !prev || dayKey(prev.ts) !== dayKey(m.ts);
   const newRun = newDay || prev.sender !== m.sender || m.ts - prev.ts > RUN_GAP;
-  const canAct = !!m.event_id && m.kind !== "redacted" && !m.kind.startsWith("utd");
+  const canAct = !!m.event_id && !m.event_id.startsWith("~");
+  const h = actions.handlersFor(m);
+  const onThread = h.thread;
+  if (actions.editing === m.event_id) {
+    return (
+      <div data-event-id={m.event_id} className="py-0.5">
+        <InlineEditor m={m} room={room} actions={actions} />
+      </div>
+    );
+  }
+  const reactions = <ReactionsUnder m={m} features={room.features} align={layout === "bubbles" && m.own ? "end" : "start"} onToggle={h.react} />;
   return (
     <div
       className="group relative rounded-md"
       data-event-id={m.event_id}
+      onMouseEnter={() => actions.setCurrent(m)}
+      onMouseLeave={() => actions.setCurrent(null)}
+      onFocus={() => actions.setCurrent(m)}
       onContextMenu={(e) => {
-        if (!canAct || (!onReply && !onThread)) return;
+        if (!canAct) return;
         // A long press on a phone (or a right click): the actions, not the browser's menu.
         if ((e.target as HTMLElement).closest("a, img, video, audio")) return;
         e.preventDefault();
-        onActions(m.event_id);
+        if (mobile) actions.setSheetFor(m.event_id);
+        else onActions(m.event_id);
       }}
     >
       {layout === "bubbles" ? (
-        <Bubble m={m} room={room.id} group={room.is_group} showSender={newDay || prev.sender !== m.sender} />
+        <Bubble m={m} room={room.id} group={room.is_group} showSender={newDay || prev.sender !== m.sender} below={reactions} />
       ) : (
-        <CompactRow m={m} room={room.id} header={newRun} />
+        <CompactRow m={m} room={room.id} header={newRun} below={reactions} />
       )}
       {replies > 0 && onThread && (
         <div className={cn("mt-0.5 flex", layout === "bubbles" ? (m.own ? "justify-end" : "justify-start") : "pl-10")}>
           <button
             type="button"
-            onClick={() => onThread(m)}
+            onClick={onThread}
             data-testid="chat-thread-summary"
             className="flex items-center gap-1 rounded px-1.5 py-0.5 text-xs font-medium text-primary hover:bg-accent"
           >
@@ -298,9 +321,28 @@ function MessageRow({
           </button>
         </div>
       )}
-      {canAct && <MessageActions m={m} open={actionsOpen} onReply={onReply} onThread={onThread} />}
+      {canAct && !mobile && <MessageToolbar h={h} features={room.features} open={actionsOpen} />}
+      {canAct && mobile && actions.sheetFor === m.event_id && (
+        <MessageActionSheet h={h} features={room.features} allowed={allowedReactions(room.features)} onClose={() => actions.setSheetFor(null)} />
+      )}
     </div>
   );
+}
+
+/** The reactions under a message, in the bubble's or the row's column (a click toggles the user's own). */
+function ReactionsUnder({
+  m,
+  features,
+  align,
+  onToggle,
+}: {
+  m: ChatMessage;
+  features: RoomFeatures | null | undefined;
+  align: "start" | "end";
+  onToggle: ((key: string) => void) | null;
+}) {
+  if (!m.reactions?.length) return null;
+  return <MessageReactions m={m} features={features} align={align} onToggle={(k) => onToggle?.(k)} />;
 }
 
 /** Messages on their way (text and files), until the timeline has them. */
@@ -379,6 +421,7 @@ function ThreadPanel({
   onVoice,
   onDismissFile,
   accept,
+  onReact,
 }: {
   room: ChatRoom;
   root: ChatMessage;
@@ -391,6 +434,7 @@ function ThreadPanel({
   onVoice: (clip: VoiceClip, target: SendTarget) => void;
   onDismissFile: (key: number) => void;
   accept: (files: File[]) => File[];
+  onReact: (m: ChatMessage, key: string) => void;
 }) {
   const t = useTranslations("chat");
   const mobile = useIsMobile();
@@ -429,9 +473,20 @@ function ThreadPanel({
             <Fragment key={m.event_id}>
               <div data-event-id={m.event_id} className="rounded-md">
                 {layout === "bubbles" ? (
-                  <Bubble m={m} room={room.id} group={room.is_group} showSender={i === 0 || list[i - 1].sender !== m.sender} />
+                  <Bubble
+                    m={m}
+                    room={room.id}
+                    group={room.is_group}
+                    showSender={i === 0 || list[i - 1].sender !== m.sender}
+                    below={<ReactionsUnder m={m} features={room.features} align={m.own ? "end" : "start"} onToggle={(k) => onReact(m, k)} />}
+                  />
                 ) : (
-                  <CompactRow m={m} room={room.id} header={i === 0 || list[i - 1].sender !== m.sender || m.ts - list[i - 1].ts > RUN_GAP} />
+                  <CompactRow
+                    m={m}
+                    room={room.id}
+                    header={i === 0 || list[i - 1].sender !== m.sender || m.ts - list[i - 1].ts > RUN_GAP}
+                    below={<ReactionsUnder m={m} features={room.features} align="start" onToggle={(k) => onReact(m, k)} />}
+                  />
                 )}
               </div>
               {i === 0 && (
@@ -473,6 +528,7 @@ function ThreadPanel({
  */
 export function RoomView({ room, onBack }: { room: ChatRoom; onBack?: () => void }) {
   const t = useTranslations("chat");
+  const mobile = useIsMobile();
   const { data: prefs } = useDisplayPreferences();
   const layout: ChatLayout = chatLayoutFor(prefs?.chat_layout, room.network);
   const [back, setBack] = useState(TIMELINE_PAGE);
@@ -617,6 +673,36 @@ export function RoomView({ room, onBack }: { room: ChatRoom; onBack?: () => void
     setActionsFor(null);
     setReplyTo(m);
   };
+  const actions = useMessageActions({ room, onReply: canReply ? startReply : null, onThread: canThread ? openThread : null });
+
+  // A link to a message (or a saved one): load back until it is there, then show it.
+  const focusId = useUiStore((s) => s.chatFocusEventId);
+  const setFocus = useUiStore((s) => s.setChatFocus);
+  const focusFound = !!focusId && all.some((m) => m.event_id === focusId);
+  useEffect(() => {
+    if (!focusId || timeline.isFetching) return;
+    if (focusFound) {
+      const target = all.find((m) => m.event_id === focusId);
+      // A message in a thread shows in the thread's panel.
+      // eslint-disable-next-line react-hooks/set-state-in-effect
+      if (target?.thread_root) setThreadRoot(target.thread_root);
+      requestAnimationFrame(() => {
+        const el = document.querySelector(`[data-event-id="${CSS.escape(focusId)}"]`);
+        if (el) {
+          atBottom.current = false;
+          el.scrollIntoView({ block: "center" });
+          el.classList.add("ring-2", "ring-primary/50", "bg-primary/5");
+          setTimeout(() => el.classList.remove("ring-2", "ring-primary/50", "bg-primary/5"), 2500);
+        }
+      });
+      setFocus(null);
+    } else if (timeline.data?.prev_available && back < FOCUS_MAX_BACK) {
+      setBack((b) => b + FOCUS_STEP);
+    } else if (timeline.data) {
+      setFocus(null);
+      toast(t("messageNotFound"));
+    }
+  }, [focusId, focusFound, all, timeline.isFetching, timeline.data, back, setFocus, t]);
 
   const dropProps = dropHandlers(files.setDragging, (f) => setStaged((s) => [...s, ...files.accept(f)]));
 
@@ -693,8 +779,8 @@ export function RoomView({ room, onBack }: { room: ChatRoom; onBack?: () => void
                       replies={Math.max(m.thread_replies ?? 0, threadReplies.get(m.event_id)?.length ?? 0)}
                       actionsOpen={actionsFor === m.event_id}
                       onActions={setActionsFor}
-                      onReply={canReply ? startReply : null}
-                      onThread={canThread ? openThread : null}
+                      actions={actions}
+                      mobile={mobile}
                     />
                   </Fragment>
                 );
@@ -718,6 +804,11 @@ export function RoomView({ room, onBack }: { room: ChatRoom; onBack?: () => void
           replyTo={replyTo}
           onCancelReply={() => setReplyTo(null)}
           initialText={shareText}
+          onEditLast={() => {
+            const last = lastEditable(messages, room.features);
+            if (last) actions.startEdit(last.event_id);
+            return !!last;
+          }}
           onSend={(out) => {
             submit(out, { replyTo: replyTo?.event_id ?? null, thread: null, alsoInRoom: false });
             setStaged([]);
@@ -744,8 +835,10 @@ export function RoomView({ room, onBack }: { room: ChatRoom; onBack?: () => void
           onVoice={sendVoice}
           onDismissFile={files.dismiss}
           accept={files.accept}
+          onReact={(m, k) => actions.toggleReaction(m, k)}
         />
       )}
+      {actions.dialogs}
     </div>
   );
 }

@@ -8,7 +8,7 @@
  *   #/contacts
  *   #/calendar
  *   #/tasks[/<listId>[/<taskId>]]
- *   #/chat[/<roomId>]
+ *   #/chat[/<roomId>[/<eventId>]]   (the event is shown once, not kept in the URL)
  *
  * Folder names are the raw IMAP names, URI-encoded (a "/" in a path becomes %2F).
  * `year` is one year of the archive (archive by year); it is a parameter, not a
@@ -40,6 +40,8 @@ export interface UrlView {
   taskId: string | null;
   /** Chat view: the open room. */
   chatRoomId: string | null;
+  /** Chat view: a message of the room a link points to (read from the URL only). */
+  chatEventId?: string | null;
 }
 
 export const DEFAULT_VIEW: UrlView = {
@@ -114,7 +116,7 @@ export function hashToView(hash: string): UrlView | null {
     case "calendar":
       return { ...DEFAULT_VIEW, viewMode: "calendar" };
     case "chat":
-      return { ...DEFAULT_VIEW, viewMode: "chat", chatRoomId: decoded[1] || null };
+      return { ...DEFAULT_VIEW, viewMode: "chat", chatRoomId: decoded[1] || null, ...(decoded[1] && decoded[2] ? { chatEventId: decoded[2] } : {}) };
     case "tasks": {
       const listId = decoded[1] !== undefined && /^[1-9]\d{0,15}$/.test(decoded[1]) ? Number(decoded[1]) : null;
       const taskId = listId !== null && decoded[2] ? decoded[2] : null;
