@@ -1,10 +1,8 @@
 "use client";
 
 import { useRef, useState, type ClipboardEvent, type DragEvent } from "react";
-import { Paperclip } from "lucide-react";
 import { toast } from "sonner";
-import { Button } from "@/components/ui/button";
-import { useSendChatFile } from "@/hooks/useChat";
+import { useSendChatFile, type ChatFileOptions } from "@/hooks/useChat";
 import { ApiRequestError } from "@/lib/apiErrors";
 import { checkChatFile, type FileRefusal } from "@/lib/chatMedia";
 import { formatFileSize } from "@/lib/i18n/format";
@@ -16,15 +14,18 @@ export interface PendingFile {
   key: number;
   name: string;
   failed: boolean;
+  /** Sent in this thread (null: the room). */
+  thread: string | null;
 }
 
 const hasFiles = (e: DragEvent) => Array.from(e.dataTransfer?.types ?? []).includes("Files");
 
 /**
- * Sending files to a room: from the attach button, pasted or dropped. Each
- * is checked against what the room's network takes (its room features) and
- * this server's limit before it goes up, then sent one after another; a
- * refusal or failure names the file.
+ * Sending files to a room: what the composer staged (picked, taken with the
+ * camera, recorded, pasted, dropped or shared). Each is checked against what
+ * the room's network takes (its room features) and this server's limit
+ * before it is staged, then sent one after another; a refusal or failure
+ * names the file.
  */
 export function useChatFiles(room: ChatRoom, onQueued?: () => void) {
   const t = useTranslations("chat");
@@ -38,19 +39,22 @@ export function useChatFiles(room: ChatRoom, onQueued?: () => void) {
   const refusalText = (name: string, r: FileRefusal) =>
     r.reason === "tooLarge" ? t("fileTooLarge", { name, max: formatFileSize(r.max) }) : t("fileNotAllowed", { name });
 
-  const addFiles = (files: File[]) => {
-    for (const file of files) {
-      const refusal = checkChatFile(room.features, file);
-      if (refusal) {
-        toast.error(refusalText(file.name, refusal));
-        continue;
-      }
+  /** The files this room takes; a toast names each one it does not. */
+  const accept = (files: File[], voice = false): File[] =>
+    files.filter((file) => {
+      const refusal = checkChatFile(room.features, file, voice);
+      if (refusal) toast.error(refusalText(file.name, refusal));
+      return !refusal;
+    });
+
+  const addFiles = (files: File[], options?: ChatFileOptions) => {
+    for (const file of accept(files, !!options?.voice)) {
       const key = nextKey.current++;
-      setPending((p) => [...p, { key, name: file.name, failed: false }]);
+      setPending((p) => [...p, { key, name: file.name, failed: false, thread: options?.thread ?? null }]);
       onQueued?.();
       queue.current = queue.current.then(async () => {
         try {
-          await sendAsync(file);
+          await sendAsync({ file, options });
           setPending((p) => p.filter((x) => x.key !== key));
         } catch (err) {
           setPending((p) => p.map((x) => (x.key === key ? { ...x, failed: true } : x)));
@@ -63,14 +67,22 @@ export function useChatFiles(room: ChatRoom, onQueued?: () => void) {
     }
   };
 
-  const onPaste = (e: ClipboardEvent) => {
-    const files = Array.from(e.clipboardData?.files ?? []);
-    if (files.length === 0) return;
-    e.preventDefault();
-    addFiles(files);
-  };
+  const dismiss = (key: number) => setPending((p) => p.filter((x) => x.key !== key));
 
-  const dropProps = {
+  return { pending, addFiles, accept, dragging, setDragging, dismiss };
+}
+
+/** Pasted files (null: a plain paste, left to the text field). */
+export function pastedFiles(e: ClipboardEvent): File[] | null {
+  const files = Array.from(e.clipboardData?.files ?? []);
+  if (files.length === 0) return null;
+  e.preventDefault();
+  return files;
+}
+
+/** Dropping files on an area: shows the hint while dragging, hands the files over. */
+export function dropHandlers(setDragging: (on: boolean) => void, onFiles: (files: File[]) => void) {
+  return {
     onDragOver: (e: DragEvent) => {
       if (!hasFiles(e)) return;
       e.preventDefault();
@@ -84,36 +96,7 @@ export function useChatFiles(room: ChatRoom, onQueued?: () => void) {
       if (!hasFiles(e)) return;
       e.preventDefault();
       setDragging(false);
-      addFiles(Array.from(e.dataTransfer.files));
+      onFiles(Array.from(e.dataTransfer.files));
     },
   };
-
-  const dismiss = (key: number) => setPending((p) => p.filter((x) => x.key !== key));
-
-  return { pending, addFiles, onPaste, dropProps, dragging, dismiss };
-}
-
-/** The composer's paperclip: pick files to send. */
-export function AttachButton({ onFiles }: { onFiles: (files: File[]) => void }) {
-  const t = useTranslations("chat");
-  const input = useRef<HTMLInputElement>(null);
-  return (
-    <>
-      <input
-        ref={input}
-        type="file"
-        multiple
-        hidden
-        data-testid="chat-file-input"
-        onChange={(e) => {
-          const files = Array.from(e.target.files ?? []);
-          e.target.value = "";
-          if (files.length) onFiles(files);
-        }}
-      />
-      <Button type="button" variant="ghost" size="icon" aria-label={t("attach")} title={t("attach")} onClick={() => input.current?.click()}>
-        <Paperclip className="size-4" />
-      </Button>
-    </>
-  );
 }

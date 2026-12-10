@@ -14,6 +14,7 @@ import type {
   ChatCryptoState,
   ChatDeviceLogin,
   ChatDiscovery,
+  ChatMember,
   ChatVerification,
   ChatRoom,
   ChatRoomsResponse,
@@ -240,13 +241,31 @@ export function useChatTimeline(room: string | null, back: number) {
   });
 }
 
+/** A text message as the composer sends it (a bare string: Markdown, as older callers did). */
+export interface ChatSendText {
+  body: string;
+  formatted?: string | null;
+  plain?: boolean;
+  mentions?: string[];
+  reply_to?: string | null;
+  thread?: string | null;
+  also_in_room?: boolean;
+}
+
 export function useSendChatMessage(room: string) {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (body: string) =>
-      apiPost<{ status: string }>(`/chat/rooms/${encodeURIComponent(room)}/messages`, { body }),
+    mutationFn: (msg: string | ChatSendText) =>
+      apiPost<{ status: string }>(`/chat/rooms/${encodeURIComponent(room)}/messages`, typeof msg === "string" ? { body: msg } : { ...msg }),
     onSuccess: () => qc.invalidateQueries({ queryKey: chatTimelineKey(room) }),
   });
+}
+
+/** Where a file goes in the room, and whether it is a recorded voice message. */
+export interface ChatFileOptions {
+  replyTo?: string | null;
+  thread?: string | null;
+  voice?: { waveform: number[]; duration?: number } | null;
 }
 
 /**
@@ -256,9 +275,22 @@ export function useSendChatMessage(room: string) {
 export function useSendChatFile(room: string) {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: async (file: File) =>
-      apiPostFormData<{ status: string }>(`/chat/rooms/${encodeURIComponent(room)}/attachments`, chatFileForm(file, await fileExtras(file))),
+    mutationFn: async ({ file, options }: { file: File; options?: ChatFileOptions }) =>
+      apiPostFormData<{ status: string }>(
+        `/chat/rooms/${encodeURIComponent(room)}/attachments`,
+        chatFileForm(file, await fileExtras(file), options),
+      ),
     onSuccess: () => qc.invalidateQueries({ queryKey: chatTimelineKey(room) }),
+  });
+}
+
+/** The room's members who can be mentioned (loaded when the picker first opens). */
+export function useChatMembers(room: string, enabled: boolean) {
+  return useQuery({
+    queryKey: ["chat", "members", room],
+    queryFn: () => apiGet<{ members: ChatMember[] }>(`/chat/rooms/${encodeURIComponent(room)}/members`).then((r) => r.members),
+    enabled,
+    staleTime: 5 * 60_000,
   });
 }
 

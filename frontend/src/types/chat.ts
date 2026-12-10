@@ -138,6 +138,10 @@ export interface RoomFileFeatures {
 /** What a bridged network supports in a room (mautrix bridgev2), as far as Rave reads it. */
 export interface RoomFeatures {
   file?: Record<string, RoomFileFeatures>;
+  /** Formatting kind (`bold`, `inline_code`, `user_link`, ...) → support level. */
+  formatting?: Record<string, number>;
+  reply?: number;
+  thread?: number;
   [key: string]: unknown;
 }
 
@@ -176,6 +180,26 @@ export interface ChatMessage extends ChatShown {
   msgtype: string | null;
   /** For media and stickers: the file (GET /chat/rooms/{room}/media/{event_id}). */
   media?: ChatMedia | null;
+  /** The message this one answers (older servers leave it out). */
+  in_reply_to?: ChatReplyTo | null;
+  /** In a thread: the thread's first message. */
+  thread_root?: string | null;
+  /** On a thread's first message: how many answers the server counts. */
+  thread_replies?: number | null;
+}
+
+/** The message a message answers, as far as it could be loaded (sender null: not loaded). */
+export interface ChatReplyTo extends ChatShown {
+  event_id: string;
+  sender: string | null;
+  sender_name: string | null;
+  own?: boolean;
+}
+
+/** Someone in a room who can be mentioned (GET /chat/rooms/{room}/members). */
+export interface ChatMember {
+  user_id: string;
+  name: string;
 }
 
 export interface ChatTimeline {

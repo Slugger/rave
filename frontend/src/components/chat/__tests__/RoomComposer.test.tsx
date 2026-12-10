@@ -1,0 +1,176 @@
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { RoomView } from "../RoomView";
+import { json, stubChatServer } from "@/test/chatServer";
+import type { ChatMessage, ChatRoom } from "@/types/chat";
+
+vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
+
+const T0 = new Date(2026, 5, 1, 12, 0).getTime();
+const ROOM: ChatRoom = {
+  id: "!team:chat.example.com",
+  name: "Team",
+  network: null,
+  is_group: true,
+  direct: false,
+  unread: 0,
+  notifications: 0,
+  ts: T0,
+  last: null,
+  avatar: null,
+};
+const enc = encodeURIComponent(ROOM.id);
+const msg = (n: number, over: Partial<ChatMessage> = {}): ChatMessage => ({
+  event_id: `$e${n}`,
+  sender: "@bob:chat.example.com",
+  sender_name: "Bob",
+  own: false,
+  ts: T0 + n * 60_000,
+  body: `message ${n}`,
+  formatted: null,
+  kind: "message",
+  msgtype: "m.text",
+  ...over,
+});
+
+function setup(messages: ChatMessage[], room: ChatRoom = ROOM) {
+  const sent: Record<string, unknown>[] = [];
+  const fetchMock = stubChatServer({
+    [`GET /chat/rooms/${enc}/timeline?back=50`]: () => json(200, { messages, utd: 0, prev_available: false }),
+    [`POST /chat/rooms/${enc}/messages`]: (body) => {
+      sent.push(body as Record<string, unknown>);
+      return json(200, { status: "queued" });
+    },
+    [`GET /chat/rooms/${enc}/members`]: () =>
+      json(200, {
+        members: [
+          { user_id: "@bob:chat.example.com", name: "Bob Smith" },
+          { user_id: "@carol:chat.example.com", name: "Carol" },
+        ],
+      }),
+    [`POST /chat/rooms/${enc}/read`]: () => json(200, { status: "ok" }),
+    "POST /chat/viewing": () => json(200, { status: "ok" }),
+  });
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  render(
+    <QueryClientProvider client={client}>
+      <RoomView room={room} />
+    </QueryClientProvider>,
+  );
+  return { fetchMock, sent };
+}
+
+const box = () => screen.getByLabelText("Write a message") as HTMLTextAreaElement;
+
+afterEach(() => vi.unstubAllGlobals());
+
+describe("chat composer", () => {
+  it("formats the selection from the Aa bar and sends HTML with the text as typed", async () => {
+    const { sent } = setup([msg(1)]);
+    await screen.findByText("message 1");
+    fireEvent.change(box(), { target: { value: "hello world" } });
+    box().setSelectionRange(6, 11);
+    fireEvent.click(screen.getByTestId("chat-format-toggle"));
+    fireEvent.click(within(screen.getByTestId("chat-format-bar")).getByLabelText("Bold"));
+    expect(box().value).toBe("hello *world*");
+    fireEvent.click(screen.getByTestId("chat-send"));
+    await waitFor(() => expect(sent).toHaveLength(1));
+    expect(sent[0]).toMatchObject({ body: "hello *world*", formatted: "hello <strong>world</strong>", plain: false, mentions: [] });
+  });
+
+  it("greys out what the network does not take", async () => {
+    setup([msg(1)], { ...ROOM, network: "whatsapp", features: { formatting: { bold: 2, italic: 2, strikethrough: 2, inline_code: 2, code_block: 2 }, reply: 2 } });
+    await screen.findByText("message 1");
+    fireEvent.click(screen.getByTestId("chat-format-toggle"));
+    const bar = screen.getByTestId("chat-format-bar");
+    expect((within(bar).getByTestId("chat-format-bold") as HTMLButtonElement).disabled).toBe(false);
+    expect((within(bar).getByTestId("chat-format-link") as HTMLButtonElement).disabled).toBe(true);
+    expect((within(bar).getByTestId("chat-format-quote") as HTMLButtonElement).disabled).toBe(true);
+    expect(within(bar).getByTestId("chat-format-link").getAttribute("aria-label")).toBe("Link: not supported in this chat");
+    // Replies yes, threads no.
+    expect(screen.getByTestId("chat-action-reply")).toBeTruthy();
+    expect(screen.queryByTestId("chat-action-thread")).toBeNull();
+  });
+
+  it("mentions a member picked after @ (a link and m.mentions)", async () => {
+    const { sent } = setup([msg(1)]);
+    await screen.findByText("message 1");
+    fireEvent.focus(box());
+    fireEvent.change(box(), { target: { value: "hi @ca", selectionStart: 6 } });
+    const list = await screen.findByTestId("chat-mention-list");
+    await within(list).findByText("Carol");
+    expect(within(list).queryByText("Bob Smith")).toBeNull();
+    fireEvent.keyDown(box(), { key: "Enter" });
+    expect(box().value).toBe("hi @Carol ");
+    expect(screen.queryByTestId("chat-mention-list")).toBeNull();
+    fireEvent.keyDown(box(), { key: "Enter" });
+    await waitFor(() => expect(sent).toHaveLength(1));
+    expect(sent[0]).toMatchObject({
+      body: "hi @Carol",
+      formatted: 'hi <a href="https://matrix.to/#/@carol:chat.example.com">Carol</a>',
+      mentions: ["@carol:chat.example.com"],
+    });
+  });
+
+  it("answers a message: a quote above the composer, reply_to on the message, the quote in the timeline", async () => {
+    const { sent } = setup([
+      msg(1, { body: "lunch?" }),
+      msg(2, {
+        own: true,
+        sender: "@alice:chat.example.com",
+        body: "yes",
+        in_reply_to: { event_id: "$e1", sender: "@bob:chat.example.com", sender_name: "Bob", kind: "message", body: "lunch?" },
+      }),
+    ]);
+    await screen.findByText("yes");
+    const quote = screen.getByTestId("chat-reply-quote");
+    expect(quote.textContent).toBe("Boblunch?");
+
+    const row = screen.getAllByTestId("chat-message")[0].closest("[data-event-id]") as HTMLElement;
+    fireEvent.click(within(row).getByTestId("chat-action-reply"));
+    expect(screen.getByTestId("chat-reply-preview").textContent).toContain("Replying to Bob");
+    fireEvent.change(box(), { target: { value: "at noon" } });
+    fireEvent.keyDown(box(), { key: "Enter" });
+    await waitFor(() => expect(sent).toHaveLength(1));
+    expect(sent[0]).toMatchObject({ body: "at noon", reply_to: "$e1", thread: null });
+    expect(screen.queryByTestId("chat-reply-preview")).toBeNull();
+  });
+
+  it("keeps thread answers in the thread panel and answers there, also to the room when asked", async () => {
+    const { sent } = setup([
+      msg(1, { body: "plan for friday" }),
+      msg(2, { body: "in thread one", thread_root: "$e1" }),
+      msg(3, { body: "in thread two", thread_root: "$e1" }),
+      msg(4, { body: "something else" }),
+    ]);
+    await screen.findByText("plan for friday");
+    // The room shows the first message with a count, not the answers.
+    expect(screen.queryByText("in thread one")).toBeNull();
+    fireEvent.click(screen.getByTestId("chat-thread-summary"));
+    const panel = screen.getByTestId("chat-thread");
+    expect(within(panel).getByText("in thread one")).toBeTruthy();
+    expect(within(panel).getByText("in thread two")).toBeTruthy();
+    expect(screen.getByTestId("chat-thread-summary").textContent).toBe("2 replies");
+
+    const tbox = within(panel).getByLabelText("Reply in thread");
+    fireEvent.click(within(panel).getByRole("checkbox"));
+    fireEvent.change(tbox, { target: { value: "count me in" } });
+    fireEvent.keyDown(tbox, { key: "Enter" });
+    await waitFor(() => expect(sent).toHaveLength(1));
+    expect(sent[0]).toMatchObject({ body: "count me in", thread: "$e1", reply_to: "$e3", also_in_room: true });
+    // Pending in the thread, not in the room.
+    expect(within(panel).getByTestId("chat-pending")).toBeTruthy();
+    fireEvent.click(within(panel).getByLabelText("Close thread"));
+    expect(screen.queryByTestId("chat-thread")).toBeNull();
+  });
+
+  it("starts a mention at the cursor from the @ button", async () => {
+    setup([msg(1)]);
+    await screen.findByText("message 1");
+    fireEvent.change(box(), { target: { value: "ab" } });
+    box().setSelectionRange(1, 1);
+    fireEvent.click(screen.getByTestId("chat-mention"));
+    expect(box().value).toBe("a @b");
+  });
+});

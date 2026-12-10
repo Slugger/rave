@@ -1,0 +1,690 @@
+"use client";
+
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import dynamic from "next/dynamic";
+import {
+  AtSign,
+  Bold,
+  Camera,
+  Code,
+  File as FileIcon,
+  Image as ImageIcon,
+  Italic,
+  Link as LinkIcon,
+  List,
+  ListOrdered,
+  Mic,
+  Paperclip,
+  Plus,
+  Quote,
+  SendHorizontal,
+  Smile,
+  SquareCode,
+  Strikethrough,
+  Trash2,
+  Type,
+  Video,
+  X,
+} from "lucide-react";
+import { toast } from "sonner";
+import { useChatMembers, type ChatSendText } from "@/hooks/useChat";
+import { useIsMobile } from "@/hooks/useIsMobile";
+import { useVoiceRecorder, voiceRecordingSupported, type VoiceClip } from "@/hooks/useVoiceRecorder";
+import {
+  allowedFormats,
+  codeBlock,
+  insertLink,
+  mentionAt,
+  prefixLines,
+  toMatrix,
+  wrapSelection,
+  type FormatKind,
+  type Mention,
+  type TextEdit,
+} from "@/lib/chatFormat";
+import { roomTitle } from "@/lib/chat";
+import { formatFileSize } from "@/lib/i18n/format";
+import { useTranslations } from "@/lib/i18n";
+import { cn } from "@/lib/utils";
+import type { ChatMember, ChatMessage, ChatRoom } from "@/types/chat";
+import { pastedFiles } from "./ChatFiles";
+import { useShownLabel } from "./useShownLabel";
+
+const EmojiPicker = dynamic(() => import("@/components/mail/EmojiPicker").then((m) => m.EmojiPicker), { ssr: false });
+
+/** What the composer hands over: the text as a Matrix message, the staged files, a voice clip. */
+export interface ComposerSend {
+  text: ChatSendText | null;
+  files: File[];
+}
+
+const fold = (s: string) => s.toLowerCase().normalize("NFD").replace(/\p{M}/gu, "");
+
+const clock = (ms: number) => {
+  const s = Math.floor(ms / 1000);
+  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
+};
+
+/** A round icon button of the composer. */
+function ToolButton({
+  label,
+  onClick,
+  disabled,
+  active,
+  children,
+  className,
+  testId,
+  keepFocus = true,
+}: {
+  label: string;
+  onClick: () => void;
+  disabled?: boolean;
+  active?: boolean;
+  children: ReactNode;
+  className?: string;
+  testId?: string;
+  /** Keep the text field's cursor (mousedown does not take the focus). */
+  keepFocus?: boolean;
+}) {
+  return (
+    <button
+      type="button"
+      aria-label={label}
+      title={label}
+      disabled={disabled}
+      aria-pressed={active}
+      data-testid={testId}
+      onMouseDown={keepFocus ? (e) => e.preventDefault() : undefined}
+      onClick={onClick}
+      className={cn(
+        "flex size-8 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground disabled:pointer-events-none disabled:opacity-40",
+        active && "bg-accent text-foreground",
+        className,
+      )}
+    >
+      {children}
+    </button>
+  );
+}
+
+const FORMAT_BUTTONS: { kind: FormatKind; icon: typeof Bold }[] = [
+  { kind: "bold", icon: Bold },
+  { kind: "italic", icon: Italic },
+  { kind: "strike", icon: Strikethrough },
+  { kind: "code", icon: Code },
+  { kind: "codeBlock", icon: SquareCode },
+  { kind: "link", icon: LinkIcon },
+  { kind: "bulletList", icon: List },
+  { kind: "numberedList", icon: ListOrdered },
+  { kind: "quote", icon: Quote },
+];
+
+function applyFormat(kind: FormatKind, text: string, start: number, end: number): TextEdit {
+  switch (kind) {
+    case "bold":
+      return wrapSelection(text, start, end, "*");
+    case "italic":
+      return wrapSelection(text, start, end, "_");
+    case "strike":
+      return wrapSelection(text, start, end, "~");
+    case "code":
+      return wrapSelection(text, start, end, "`");
+    case "codeBlock":
+      return codeBlock(text, start, end);
+    case "link":
+      return insertLink(text, start, end);
+    case "bulletList":
+      return prefixLines(text, start, end, () => "- ");
+    case "numberedList":
+      return prefixLines(text, start, end, (n) => `${n}. `);
+    case "quote":
+      return prefixLines(text, start, end, () => "> ");
+    default:
+      return { text, start, end };
+  }
+}
+
+/** The members matching a typed @-query. */
+function MentionList({
+  members,
+  loading,
+  active,
+  onPick,
+  onHover,
+}: {
+  members: ChatMember[];
+  loading: boolean;
+  active: number;
+  onPick: (m: ChatMember) => void;
+  onHover: (i: number) => void;
+}) {
+  const t = useTranslations("chat");
+  return (
+    <div
+      role="listbox"
+      aria-label={t("mention")}
+      data-testid="chat-mention-list"
+      className="absolute bottom-full left-2 z-30 mb-1 max-h-64 w-72 max-w-[calc(100%-1rem)] overflow-y-auto rounded-lg border border-border bg-popover p-1 shadow-lg"
+    >
+      {members.length === 0 ? (
+        <p className="px-2 py-1.5 text-xs text-muted-foreground">{loading ? t("membersLoading") : t("noMembers")}</p>
+      ) : (
+        members.map((m, i) => (
+          <button
+            key={m.user_id}
+            type="button"
+            role="option"
+            aria-selected={i === active}
+            onMouseDown={(e) => e.preventDefault()}
+            onMouseEnter={() => onHover(i)}
+            onClick={() => onPick(m)}
+            className={cn("flex w-full min-w-0 flex-col items-start rounded px-2 py-1 text-left", i === active && "bg-accent")}
+          >
+            <span className="w-full truncate text-sm">{m.name}</span>
+            <span className="w-full truncate text-[11px] text-muted-foreground">{m.user_id}</span>
+          </button>
+        ))
+      )}
+    </div>
+  );
+}
+
+/** "+": the camera, a picture or video, a recording, a file. A sheet from the bottom on a phone, a menu on a computer. */
+function AddSheet({
+  mobile,
+  onClose,
+  onFiles,
+  onRecordAudio,
+  canRecord,
+}: {
+  mobile: boolean;
+  onClose: () => void;
+  onFiles: (files: File[]) => void;
+  onRecordAudio: () => void;
+  canRecord: boolean;
+}) {
+  const t = useTranslations("chat");
+  const camera = useRef<HTMLInputElement>(null);
+  const videoCam = useRef<HTMLInputElement>(null);
+  const gallery = useRef<HTMLInputElement>(null);
+  const any = useRef<HTMLInputElement>(null);
+  const root = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    const onKey = (e: globalThis.KeyboardEvent) => {
+      if (e.key === "Escape") onClose();
+    };
+    const onDown = (e: MouseEvent) => {
+      if (root.current && !root.current.contains(e.target as Node)) onClose();
+    };
+    document.addEventListener("keydown", onKey);
+    document.addEventListener("mousedown", onDown);
+    return () => {
+      document.removeEventListener("keydown", onKey);
+      document.removeEventListener("mousedown", onDown);
+    };
+  }, [onClose]);
+
+  const input = (ref: React.RefObject<HTMLInputElement | null>, testId: string, props: React.InputHTMLAttributes<HTMLInputElement>) => (
+    <input
+      ref={ref}
+      type="file"
+      hidden
+      data-testid={testId}
+      {...props}
+      onChange={(e) => {
+        const files = Array.from(e.target.files ?? []);
+        e.target.value = "";
+        if (files.length) onFiles(files);
+        onClose();
+      }}
+    />
+  );
+
+  const row = (icon: ReactNode, label: string, onClick: () => void, testId: string, disabled = false) => (
+    <button
+      type="button"
+      data-testid={testId}
+      disabled={disabled}
+      onClick={onClick}
+      className="flex w-full items-center gap-3 rounded-md px-3 py-2.5 text-left text-sm hover:bg-accent disabled:opacity-40"
+    >
+      <span className="flex size-8 items-center justify-center rounded-full bg-muted text-foreground">{icon}</span>
+      {label}
+    </button>
+  );
+
+  return (
+    <>
+      {mobile && <div className="fixed inset-0 z-40 bg-black/40" aria-hidden />}
+      <div
+        ref={root}
+        role="dialog"
+        aria-label={t("addMenu")}
+        data-testid="chat-add-sheet"
+        className={cn(
+          "z-50 border border-border bg-popover p-2 shadow-xl",
+          mobile
+            ? "fixed inset-x-0 bottom-0 rounded-t-2xl pb-[max(0.5rem,env(safe-area-inset-bottom))]"
+            : "absolute bottom-full left-2 mb-2 w-80 rounded-xl",
+        )}
+      >
+        {mobile && <div className="mx-auto mb-2 h-1 w-10 rounded-full bg-muted-foreground/30" aria-hidden />}
+        <p className="px-3 pb-1 pt-1 text-xs font-semibold text-muted-foreground">{t("photosVideos")}</p>
+        <div className="grid grid-cols-3 gap-2 px-2 pb-2">
+          <button
+            type="button"
+            data-testid="chat-add-camera"
+            onClick={() => camera.current?.click()}
+            className="flex aspect-square flex-col items-center justify-center gap-1 rounded-lg bg-muted text-xs hover:bg-accent"
+          >
+            <Camera className="size-6" aria-hidden />
+            {t("camera")}
+          </button>
+          <button
+            type="button"
+            data-testid="chat-add-gallery"
+            onClick={() => gallery.current?.click()}
+            className="col-span-2 flex flex-col items-center justify-center gap-1 rounded-lg bg-muted text-xs hover:bg-accent"
+          >
+            <ImageIcon className="size-6" aria-hidden />
+            {t("choosePhoto")}
+          </button>
+        </div>
+        <div className="border-t border-border pt-1">
+          {row(<Mic className="size-4" />, t("recordAudio"), () => {
+            onClose();
+            onRecordAudio();
+          }, "chat-add-audio", !canRecord)}
+          {row(<Video className="size-4" />, t("recordVideo"), () => videoCam.current?.click(), "chat-add-video")}
+          {row(<Paperclip className="size-4" />, t("uploadFile"), () => any.current?.click(), "chat-add-file")}
+        </div>
+        {input(camera, "chat-camera-input", { accept: "image/*", capture: "environment" })}
+        {input(videoCam, "chat-video-input", { accept: "video/*", capture: "user" })}
+        {input(gallery, "chat-gallery-input", { accept: "image/*,video/*", multiple: true })}
+        {input(any, "chat-file-input", { multiple: true })}
+      </div>
+    </>
+  );
+}
+
+/** Recording a voice message: time, live levels, throw away or send. */
+function RecordingBar({ elapsed, levels, onCancel, onSend }: { elapsed: number; levels: number[]; onCancel: () => void; onSend: () => void }) {
+  const t = useTranslations("chat");
+  return (
+    <div className="flex items-center gap-2 px-2 py-1.5" data-testid="chat-recording">
+      <ToolButton label={t("cancelRecording")} onClick={onCancel} keepFocus={false}>
+        <Trash2 className="size-4" />
+      </ToolButton>
+      <span className="size-2.5 shrink-0 animate-pulse rounded-full bg-red-500" aria-hidden />
+      <span className="w-12 shrink-0 text-sm tabular-nums" aria-live="off">
+        {clock(elapsed)}
+      </span>
+      <span className="sr-only">{t("recording")}</span>
+      <div className="flex h-6 min-w-0 flex-1 items-center gap-[2px] overflow-hidden" aria-hidden>
+        {levels.map((l, i) => (
+          <span key={i} className="w-[3px] shrink-0 rounded-full bg-primary/70" style={{ height: `${Math.max(8, Math.min(100, l * 300))}%` }} />
+        ))}
+      </div>
+      <button
+        type="button"
+        aria-label={t("sendRecording")}
+        title={t("sendRecording")}
+        onClick={onSend}
+        className="flex size-9 shrink-0 items-center justify-center rounded-full bg-primary text-primary-foreground"
+      >
+        <SendHorizontal className="size-4" />
+      </button>
+    </div>
+  );
+}
+
+/**
+ * The chat composer, Slack-style: on a phone a "+" and one line until it is
+ * used; then a growing text field with a toolbar ("+" for the camera,
+ * pictures, recordings and files; Aa for formatting; emoji; @ to mention;
+ * send). On a computer it is always open; Enter sends, Shift+Enter is a new
+ * line (on a phone Enter is a new line). Formatting a network does not take
+ * is greyed out (its room features).
+ */
+export function Composer({
+  room,
+  placeholder,
+  onSend,
+  onVoice,
+  staged,
+  onStage,
+  onUnstage,
+  replyTo,
+  onCancelReply,
+  thread,
+  initialText,
+  autoFocus,
+  testId = "chat-composer",
+}: {
+  room: ChatRoom;
+  placeholder: string;
+  onSend: (send: ComposerSend) => void;
+  onVoice: (clip: VoiceClip) => void;
+  staged: File[];
+  onStage: (files: File[]) => void;
+  onUnstage: (index: number) => void;
+  replyTo?: ChatMessage | null;
+  onCancelReply?: () => void;
+  /** A thread's composer: offers "Also send to the room". */
+  thread?: { alsoInRoom: boolean; setAlsoInRoom: (on: boolean) => void } | null;
+  /** Text to start with (a share); taken when it changes. */
+  initialText?: string | null;
+  autoFocus?: boolean;
+  testId?: string;
+}) {
+  const t = useTranslations("chat");
+  const labelOf = useShownLabel();
+  const mobile = useIsMobile();
+  const allowed = useMemo(() => allowedFormats(room.features), [room.features]);
+  const [text, setText] = useState(initialText ?? "");
+  const [mentions, setMentions] = useState<Mention[]>([]);
+  const [focused, setFocused] = useState(false);
+  const [formatBar, setFormatBar] = useState(false);
+  const [emojiOpen, setEmojiOpen] = useState(false);
+  const [addOpen, setAddOpen] = useState(false);
+  const [cursor, setCursor] = useState(0);
+  const [mentionIdx, setMentionIdx] = useState(0);
+  const [mentionDismissed, setMentionDismissed] = useState<number | null>(null);
+  const area = useRef<HTMLTextAreaElement>(null);
+  const emojiAnchor = useRef<HTMLSpanElement>(null);
+  const recorder = useVoiceRecorder();
+  const canRecord = voiceRecordingSupported();
+
+  // A share brings its text.
+  const [lastInitial, setLastInitial] = useState(initialText);
+  if (initialText !== lastInitial) {
+    setLastInitial(initialText);
+    if (initialText) setText(initialText);
+  }
+
+  useEffect(() => {
+    if (autoFocus || replyTo) area.current?.focus();
+  }, [autoFocus, replyTo]);
+
+  const expanded = !mobile || focused || text !== "" || staged.length > 0 || formatBar || !!replyTo || !!thread;
+
+  const typing = mentionAt(text, cursor);
+  const mentionOpen = !!typing && focused && mentionDismissed !== typing.start;
+  const members = useChatMembers(room.id, mentionOpen);
+  const matches = useMemo(() => {
+    if (!typing) return [];
+    const q = fold(typing.query);
+    return (members.data ?? []).filter((m) => !q || fold(m.name).includes(q) || m.user_id.toLowerCase().includes(q)).slice(0, 8);
+  }, [members.data, typing]);
+
+  /** Change the text and put the selection where the edit says (after React has rendered it). */
+  const edit = (e: TextEdit) => {
+    setText(e.text);
+    setCursor(e.end);
+    requestAnimationFrame(() => {
+      const el = area.current;
+      if (!el) return;
+      el.focus();
+      el.setSelectionRange(e.start, e.end);
+    });
+  };
+
+  const insert = (s: string) => {
+    const el = area.current;
+    const start = el?.selectionStart ?? text.length;
+    const end = el?.selectionEnd ?? text.length;
+    const at = start + s.length;
+    edit({ text: text.slice(0, start) + s + text.slice(end), start: at, end: at });
+  };
+
+  const pickMention = (m: ChatMember) => {
+    if (!typing) return;
+    const name = m.name || m.user_id;
+    const token = `@${name} `;
+    const next = text.slice(0, typing.start) + token + text.slice(cursor);
+    setMentions((list) => (list.some((x) => x.userId === m.user_id) ? list : [...list, { userId: m.user_id, name }]));
+    setMentionIdx(0);
+    const at = typing.start + token.length;
+    edit({ text: next, start: at, end: at });
+  };
+
+  const format = (kind: FormatKind) => {
+    const el = area.current;
+    edit(applyFormat(kind, text, el?.selectionStart ?? text.length, el?.selectionEnd ?? text.length));
+  };
+
+  const reset = () => {
+    setText("");
+    setMentions([]);
+    setCursor(0);
+  };
+
+  const canSend = text.trim() !== "" || staged.length > 0;
+
+  const submit = () => {
+    if (!canSend) return;
+    const out = text.trim() ? toMatrix(text, { allowed, mentions }) : null;
+    onSend({
+      text: out ? { body: out.body, formatted: out.formatted, plain: out.formatted === null, mentions: out.mentions } : null,
+      files: staged,
+    });
+    reset();
+  };
+
+  const onKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
+    if (mentionOpen && matches.length > 0) {
+      if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+        e.preventDefault();
+        setMentionIdx((i) => (i + (e.key === "ArrowDown" ? 1 : matches.length - 1)) % matches.length);
+        return;
+      }
+      if (e.key === "Enter" || e.key === "Tab") {
+        e.preventDefault();
+        pickMention(matches[Math.min(mentionIdx, matches.length - 1)]);
+        return;
+      }
+    }
+    if (e.key === "Escape") {
+      if (mentionOpen && typing) {
+        e.preventDefault();
+        setMentionDismissed(typing.start);
+        return;
+      }
+      if (replyTo && onCancelReply) {
+        e.preventDefault();
+        onCancelReply();
+        return;
+      }
+    }
+    if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing && !mobile) {
+      e.preventDefault();
+      submit();
+      return;
+    }
+    // Shortcuts for the marks (Ctrl/Cmd + B, I, Shift+X, E).
+    if ((e.ctrlKey || e.metaKey) && !e.altKey) {
+      const k = e.key.toLowerCase();
+      const kind: FormatKind | null = k === "b" ? "bold" : k === "i" ? "italic" : k === "e" ? "code" : k === "x" && e.shiftKey ? "strike" : null;
+      if (kind && allowed.has(kind)) {
+        e.preventDefault();
+        format(kind);
+      }
+    }
+  };
+
+  const startRecording = () => {
+    recorder.start().catch((err: unknown) => {
+      toast.error(t("micUnavailable", { error: err instanceof Error ? err.message : String(err) }));
+    });
+  };
+
+  const sendRecording = async () => {
+    const clip = await recorder.stop();
+    if (clip) onVoice(clip);
+  };
+
+  const anyFormat = FORMAT_BUTTONS.some((b) => allowed.has(b.kind));
+  const replyName = replyTo ? (replyTo.own ? t("you") : replyTo.sender_name || replyTo.sender) : "";
+  const replyText = replyTo ? (labelOf(replyTo) ?? replyTo.body ?? "") : "";
+
+  if (recorder.state === "recording") {
+    return (
+      <div className="relative border-t border-border" data-testid={testId}>
+        <RecordingBar elapsed={recorder.elapsed} levels={recorder.levels} onCancel={recorder.cancel} onSend={() => void sendRecording()} />
+      </div>
+    );
+  }
+
+  const plusButton = (
+    <ToolButton label={t("addMenu")} onClick={() => setAddOpen((o) => !o)} active={addOpen} testId="chat-add" keepFocus={false}
+      className={cn(!expanded && "rounded-full bg-muted")}>
+      <Plus className="size-4" />
+    </ToolButton>
+  );
+  const micButton = (
+    <ToolButton label={t("recordVoice")} onClick={startRecording} disabled={!canRecord || recorder.state === "starting"} testId="chat-mic" keepFocus={false}>
+      <Mic className="size-4" />
+    </ToolButton>
+  );
+
+  return (
+    <div
+      className="relative border-t border-border bg-background"
+      data-testid={testId}
+      data-expanded={expanded}
+    >
+      {addOpen && (
+        <AddSheet
+          mobile={mobile}
+          onClose={() => setAddOpen(false)}
+          onFiles={onStage}
+          onRecordAudio={startRecording}
+          canRecord={canRecord}
+        />
+      )}
+      {mentionOpen && <MentionList members={matches} loading={members.isLoading} active={Math.min(mentionIdx, Math.max(0, matches.length - 1))} onPick={pickMention} onHover={setMentionIdx} />}
+
+      {replyTo && (
+        <div className="mx-2 mt-2 flex items-start gap-2 rounded-md border-l-2 border-primary bg-muted/60 px-2 py-1 text-xs" data-testid="chat-reply-preview">
+          <div className="min-w-0 flex-1">
+            <div className="font-medium">{t("replyingTo", { name: replyName })}</div>
+            <div className="truncate text-muted-foreground">{replyText}</div>
+          </div>
+          <button type="button" aria-label={t("cancelReply")} title={t("cancelReply")} onClick={onCancelReply} className="rounded p-0.5 hover:bg-accent">
+            <X className="size-3.5" />
+          </button>
+        </div>
+      )}
+
+      {staged.length > 0 && (
+        <div className="flex flex-wrap gap-1.5 px-2 pt-2" data-testid="chat-staged">
+          {staged.map((f, i) => (
+            <span key={`${f.name}-${i}`} className="flex max-w-full items-center gap-1.5 rounded-md border border-border bg-muted/50 py-1 pl-2 pr-1 text-xs">
+              <FileIcon className="size-3.5 shrink-0 opacity-70" aria-hidden />
+              <span className="min-w-0 truncate">{f.name}</span>
+              <span className="shrink-0 text-muted-foreground">{formatFileSize(f.size)}</span>
+              <button type="button" aria-label={t("removeFile", { name: f.name })} onClick={() => onUnstage(i)} className="rounded p-0.5 hover:bg-accent">
+                <X className="size-3" />
+              </button>
+            </span>
+          ))}
+        </div>
+      )}
+
+      {expanded && formatBar && (
+        <div className="flex items-center gap-0.5 overflow-x-auto px-2 pt-1.5" role="toolbar" aria-label={t("formatting")} data-testid="chat-format-bar">
+          {FORMAT_BUTTONS.map(({ kind, icon: Icon }) => (
+            <ToolButton
+              key={kind}
+              label={allowed.has(kind) ? t(`format.${kind}`) : t("formatUnsupported", { format: t(`format.${kind}`) })}
+              onClick={() => format(kind)}
+              disabled={!allowed.has(kind)}
+              testId={`chat-format-${kind}`}
+            >
+              <Icon className="size-4" />
+            </ToolButton>
+          ))}
+        </div>
+      )}
+
+      <div className={cn("flex gap-1.5 px-2", expanded ? "items-end pt-2" : "items-center py-2")}>
+        {!expanded && plusButton}
+        <textarea
+          ref={area}
+          value={text}
+          onChange={(e) => {
+            setText(e.target.value);
+            setCursor(e.target.selectionStart ?? e.target.value.length);
+            setMentionIdx(0);
+          }}
+          onSelect={(e) => setCursor(e.currentTarget.selectionStart ?? 0)}
+          onKeyDown={onKeyDown}
+          onPaste={(e) => {
+            const files = pastedFiles(e);
+            if (files) onStage(files);
+          }}
+          onFocus={() => setFocused(true)}
+          onBlur={() => setFocused(false)}
+          rows={1}
+          placeholder={placeholder}
+          aria-label={placeholder}
+          className={cn(
+            "min-w-0 flex-1 resize-none bg-background text-sm [field-sizing:content] focus:outline-none",
+            expanded
+              ? "max-h-48 min-h-9 rounded-md border border-border px-3 py-2 focus:ring-2 focus:ring-primary/50"
+              : "max-h-9 min-h-9 rounded-full border border-border px-4 py-2",
+          )}
+        />
+        {!expanded && micButton}
+      </div>
+
+      {expanded && (
+        <div className="flex items-center gap-0.5 px-2 pb-2 pt-1" data-testid="chat-toolbar">
+          {plusButton}
+          <ToolButton label={t("formatting")} onClick={() => setFormatBar((o) => !o)} active={formatBar} disabled={!anyFormat} testId="chat-format-toggle">
+            <Type className="size-4" />
+          </ToolButton>
+          <span ref={emojiAnchor} className="inline-flex">
+            <ToolButton label={t("emoji")} onClick={() => setEmojiOpen((o) => !o)} active={emojiOpen} testId="chat-emoji">
+              <Smile className="size-4" />
+            </ToolButton>
+          </span>
+          {emojiOpen && <EmojiPicker anchor={emojiAnchor} onPick={(emoji) => insert(emoji)} onClose={() => setEmojiOpen(false)} />}
+          <ToolButton
+            label={t("mention")}
+            testId="chat-mention"
+            onClick={() => {
+              const el = area.current;
+              const at = el?.selectionStart ?? text.length;
+              insert(at > 0 && !/\s/.test(text[at - 1]) ? " @" : "@");
+              setMentionDismissed(null);
+            }}
+          >
+            <AtSign className="size-4" />
+          </ToolButton>
+          {thread && (
+            <label className="ml-2 flex min-w-0 cursor-pointer items-center gap-1.5 text-xs text-muted-foreground" data-testid="chat-also-in-room">
+              <input type="checkbox" checked={thread.alsoInRoom} onChange={(e) => thread.setAlsoInRoom(e.target.checked)} className="size-3.5" />
+              <span className="truncate">{t("alsoSendToRoom", { room: roomTitle(room) })}</span>
+            </label>
+          )}
+          <span className="flex-1" />
+          {micButton}
+          <button
+            type="button"
+            aria-label={t("send")}
+            title={t("send")}
+            disabled={!canSend}
+            onMouseDown={(e) => e.preventDefault()}
+            onClick={submit}
+            data-testid="chat-send"
+            className="flex size-8 shrink-0 items-center justify-center rounded-md bg-primary text-primary-foreground transition-opacity disabled:bg-muted disabled:text-muted-foreground"
+          >
+            <SendHorizontal className="size-4" />
+          </button>
+        </div>
+      )}
+    </div>
+  );
+}

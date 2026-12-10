@@ -102,7 +102,14 @@ describe("RoomView", () => {
 
     fireEvent.keyDown(box, { key: "Enter" });
     await waitFor(() => expect(callsTo(fetchMock, "POST", `/chat/rooms/${enc}/messages`)).toHaveLength(1));
-    expect(JSON.parse(String(callsTo(fetchMock, "POST", `/chat/rooms/${enc}/messages`)[0][1]?.body))).toEqual({ body: "hello\nthere" });
+    expect(JSON.parse(String(callsTo(fetchMock, "POST", `/chat/rooms/${enc}/messages`)[0][1]?.body))).toEqual({
+      body: "hello\nthere",
+      formatted: null,
+      plain: true,
+      mentions: [],
+      reply_to: null,
+      thread: null,
+    });
     expect((box as HTMLTextAreaElement).value).toBe("");
     // Pending until the timeline has it, then the real message (refetched after sending).
     await waitFor(() => expect(screen.queryByTestId("chat-pending")).toBeNull());
@@ -229,20 +236,31 @@ describe("RoomView", () => {
       </QueryClientProvider>,
     );
     await screen.findByText("message 1");
+    // "+" → Upload a file.
+    fireEvent.click(screen.getByTestId("chat-add"));
+    expect(screen.getByTestId("chat-add-sheet").textContent).toContain("Photos & videos");
+    expect(screen.getByTestId("chat-camera-input").getAttribute("capture")).toBe("environment");
+    expect(screen.getByTestId("chat-camera-input").getAttribute("accept")).toBe("image/*");
     const input = screen.getByTestId("chat-file-input");
     const ok = new File(["hello"], "notes.txt", { type: "text/plain" });
     const webp = new File(["x"], "pic.webp", { type: "image/webp" });
     const huge = new File([new Uint8Array(2000)], "big.jpg", { type: "image/jpeg" });
     fireEvent.change(input, { target: { files: [ok, webp, huge] } });
-    // Refused before anything goes up.
+    // Refused before anything goes up; the rest waits in the composer until sent.
     expect(toast.error).toHaveBeenCalledWith("This chat does not take files like pic.webp");
     expect(toast.error).toHaveBeenCalledWith(expect.stringContaining("big.jpg is too large for this chat"));
+    expect(screen.queryByTestId("chat-add-sheet")).toBeNull();
+    expect(screen.getByTestId("chat-staged").textContent).toContain("notes.txt");
+    expect(sent).toHaveLength(0);
+    fireEvent.click(screen.getByTestId("chat-send"));
     await waitFor(() => expect(sent).toHaveLength(1));
     expect((sent[0].get("file") as File).name).toBe("notes.txt");
+    expect(screen.queryByTestId("chat-staged")).toBeNull();
     await waitFor(() => expect(screen.queryByTestId("chat-pending-file")).toBeNull());
 
     // Pasted into the composer; the server's refusal is named too.
     fireEvent.paste(screen.getByLabelText("Write a message"), { clipboardData: { files: [new File(["x"], "big.txt", { type: "text/plain" })] } });
+    fireEvent.keyDown(screen.getByLabelText("Write a message"), { key: "Enter" });
     await waitFor(() => expect(sent).toHaveLength(2));
     await waitFor(() => expect(toast.error).toHaveBeenCalledWith("big.txt is too large for this chat"));
     expect(screen.getByTestId("chat-pending-file").textContent).toContain("Not sent");
