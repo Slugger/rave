@@ -248,7 +248,27 @@ pub fn file_failed(conn: &Connection, account: &str, event_id: &str, now: i64) -
     .map_err(err("Failed to record a chat file failure"))
 }
 
-/// Forget everything about one account (disconnected).
+/// The file's text is to be read again (its document was written again
+/// with only the stored part of the text).
+pub fn file_again(conn: &Connection, account: &str, event_id: &str) -> Result<(), String> {
+    conn.execute(
+        "UPDATE chat_index_files SET state = 0, attempts = 0, retry_at = 0 WHERE account = ?1 AND event_id = ?2",
+        params![account, event_id],
+    )
+    .map(|_| ())
+    .map_err(err("Failed to queue a chat file again"))
+}
+
+/// The index was made new: read every room's history again (files are
+/// noted again as their messages are read). Undecrypted messages stay.
+pub fn restart_account(conn: &Connection, account: &str) -> Result<(), String> {
+    for table in ["chat_index_rooms", "chat_index_files"] {
+        conn.execute(&format!("DELETE FROM {table} WHERE account = ?1"), params![account])
+            .map_err(err("Failed to restart the chat index"))?;
+    }
+    Ok(())
+}
+
 /// Rooms the index has state for.
 pub fn rooms(conn: &Connection, account: &str) -> Result<Vec<String>, String> {
     let mut stmt = conn
@@ -269,6 +289,7 @@ pub fn clear_room(conn: &Connection, account: &str, room: &str) -> Result<(), St
     Ok(())
 }
 
+/// Forget everything about one account (disconnected).
 pub fn clear_account(conn: &Connection, account: &str) -> Result<(), String> {
     for table in ["chat_index_rooms", "chat_index_utd", "chat_index_files"] {
         conn.execute(&format!("DELETE FROM {table} WHERE account = ?1"), params![account])
@@ -351,5 +372,26 @@ mod tests {
         add_file(&conn, "main", "!r:example.com", "$g", 6).unwrap();
         file_done(&conn, "main", "$g").unwrap();
         assert_eq!(progress(&conn, &["main"]).unwrap().pending_files, 0);
+        // Read again (its document lost the rest of the text).
+        file_again(&conn, "main", "$g").unwrap();
+        assert_eq!(files_due(&conn, "main", 0, 10).unwrap(), vec![("!r:example.com".into(), "$g".into())]);
+    }
+
+    #[test]
+    fn a_new_index_reads_history_again_but_keeps_undecrypted_messages() {
+        let conn = crate::db::pool::open_test_db();
+        add_rooms(&conn, "main", &[("!a:example.com".into(), 10)]).unwrap();
+        page_read(&conn, "main", "!a:example.com", None, 5, true, 1).unwrap();
+        add_file(&conn, "main", "!a:example.com", "$f", 5).unwrap();
+        file_done(&conn, "main", "$f").unwrap();
+        add_utd(&conn, "main", "!a:example.com", "$u", "s", 0).unwrap();
+        add_rooms(&conn, "external", &[("!x:example.org".into(), 10)]).unwrap();
+        page_read(&conn, "external", "!x:example.org", None, 5, true, 1).unwrap();
+        restart_account(&conn, "main").unwrap();
+        add_rooms(&conn, "main", &[("!a:example.com".into(), 10)]).unwrap();
+        assert_eq!(next_room(&conn, "main").unwrap(), Some(("!a:example.com".into(), None)));
+        assert!(add_file(&conn, "main", "!a:example.com", "$f", 5).unwrap());
+        assert_eq!(progress(&conn, &["main"]).unwrap().pending_decrypt, 1);
+        assert_eq!(next_room(&conn, "external").unwrap(), None);
     }
 }

@@ -13,11 +13,19 @@
 //! One document per message (`account|event_id`). An edit (`m.replace`)
 //! replaces the message's text; whichever text is newest wins, so history
 //! read backwards (edits before the message they edit) ends the same as
-//! live order. A redaction deletes the document.
+//! live order. Only the message's sender, in its room, can edit it. A
+//! redaction deletes the document (when it comes from the message's room);
+//! a redacted edit brings the message's own text back.
+//!
+//! A file's text is indexed in full, but only its first
+//! [`FILE_HEAD_BYTES`] are stored (for snippets): a document written again
+//! (an edit, a redacted edit) then holds only that part, and the file is
+//! read again ([`ChatIndex::apply_if`] says which).
 
 // Without chat (feature `matrix`) only the tests use it.
 #![cfg_attr(not(feature = "matrix"), allow(dead_code))]
 
+use std::collections::{HashMap, HashSet};
 use std::ops::Bound;
 use std::sync::{Arc, Mutex};
 
@@ -31,6 +39,8 @@ use super::highlight::{Highlighter, Target};
 
 /// Most body text indexed per message (as the chat timeline caps it).
 pub const MAX_BODY: usize = 64 * 1024;
+/// File text stored for snippets (the whole text is indexed).
+pub const FILE_HEAD_BYTES: usize = 16 * 1024;
 /// Longest snippet around a match, in characters.
 const SNIPPET_CHARS: usize = 200;
 /// Most results on one page.
@@ -64,13 +74,31 @@ pub struct ChatDoc {
     pub body: String,
     pub filename: String,
     /// Text Tika extracted from the file; `None`: keep what is indexed.
+    /// Read back from the index: its stored first part only.
     pub file_text: Option<String>,
+    /// The file's text is longer than what is stored
+    /// ([`FILE_HEAD_BYTES`]).
+    pub file_cut: bool,
     /// When the text was written: `ts` for the message, the edit's time
     /// for an edit.
     pub content_ts: i64,
     /// From an edit: `ts` and the sender are the edit's until the message
     /// itself is seen.
     pub is_edit: bool,
+    /// The edit event whose text `body` is (empty: the message's own).
+    pub edit_id: String,
+    /// The message's own text (to come back when its edit is redacted);
+    /// empty while only an edit is known.
+    pub orig_body: String,
+}
+
+/// A redaction: delete `event_id` (or bring back the text an edit with this
+/// ID replaced), if it is in `room`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Removal {
+    pub account: String,
+    pub room: String,
+    pub event_id: String,
 }
 
 impl ChatDoc {
@@ -208,8 +236,12 @@ struct Fields {
     body: Field,
     filename: Field,
     file_text: Field,
+    file_head: Field,
+    file_cut: Field,
     content_ts: Field,
     is_edit: Field,
+    edit_id: Field,
+    orig_body: Field,
 }
 
 fn build_schema() -> (Schema, Fields) {
@@ -228,9 +260,13 @@ fn build_schema() -> (Schema, Fields) {
         msgtype: b.add_text_field("msgtype", STRING | STORED),
         body: b.add_text_field("body", TEXT | STORED),
         filename: b.add_text_field("filename", TEXT | STORED),
-        file_text: b.add_text_field("file_text", TEXT | STORED),
+        file_text: b.add_text_field("file_text", TEXT),
+        file_head: b.add_text_field("file_head", STORED),
+        file_cut: b.add_u64_field("file_cut", STORED),
         content_ts: b.add_i64_field("content_ts", STORED),
         is_edit: b.add_u64_field("is_edit", STORED),
+        edit_id: b.add_text_field("edit_id", STRING | STORED),
+        orig_body: b.add_text_field("orig_body", STORED),
     };
     (b.build(), fields)
 }
@@ -243,6 +279,9 @@ pub struct ChatIndex {
     reader: IndexReader,
     fields: Fields,
     write_lock: Arc<Mutex<()>>,
+    /// Made new on opening (none was there, or one with other fields): what
+    /// was indexed before is to be read again.
+    pub created: bool,
 }
 
 impl ChatIndex {
@@ -251,23 +290,23 @@ impl ChatIndex {
     pub fn open(dir: &std::path::Path, write_lock: Arc<Mutex<()>>) -> Result<Self, String> {
         std::fs::create_dir_all(dir).map_err(|e| format!("Failed to create the chat index directory: {e}"))?;
         let (schema, fields) = build_schema();
-        let index = match Index::open_in_dir(dir) {
-            Ok(existing) if existing.schema() == schema => existing,
+        let (index, created) = match Index::open_in_dir(dir) {
+            Ok(existing) if existing.schema() == schema => (existing, false),
             Ok(old) => {
                 drop(old);
                 tracing::info!("Chat search index has an older schema; recreating it");
                 std::fs::remove_dir_all(dir).map_err(|e| e.to_string())?;
                 std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
-                Index::create_in_dir(dir, schema).map_err(|e| format!("Failed to create the chat index: {e}"))?
+                (Index::create_in_dir(dir, schema).map_err(|e| format!("Failed to create the chat index: {e}"))?, true)
             }
-            Err(_) => Index::create_in_dir(dir, schema).map_err(|e| format!("Failed to create the chat index: {e}"))?,
+            Err(_) => (Index::create_in_dir(dir, schema).map_err(|e| format!("Failed to create the chat index: {e}"))?, true),
         };
         let reader = index
             .reader_builder()
             .reload_policy(ReloadPolicy::Manual)
             .try_into()
             .map_err(|e| format!("Failed to create the chat index reader: {e}"))?;
-        Ok(Self { index, reader, fields, write_lock })
+        Ok(Self { index, reader, fields, write_lock, created })
     }
 
     pub fn num_docs(&self) -> u64 {
@@ -295,7 +334,7 @@ impl ChatIndex {
         let s = |f: Field| doc.get_first(f).and_then(|v| v.as_str()).unwrap_or("").to_string();
         let i = |f: Field| doc.get_first(f).and_then(|v| v.as_i64()).unwrap_or(0);
         let u = |f: Field| doc.get_first(f).and_then(|v| v.as_u64()).unwrap_or(0);
-        let file_text = s(self.fields.file_text);
+        let file_text = s(self.fields.file_head);
         ChatDoc {
             account: s(self.fields.account),
             room: s(self.fields.room),
@@ -310,8 +349,11 @@ impl ChatIndex {
             body: s(self.fields.body),
             filename: s(self.fields.filename),
             file_text: (!file_text.is_empty()).then_some(file_text),
+            file_cut: u(self.fields.file_cut) == 1,
             content_ts: i(self.fields.content_ts),
             is_edit: u(self.fields.is_edit) == 1,
+            edit_id: s(self.fields.edit_id),
+            orig_body: s(self.fields.orig_body),
         }
     }
 
@@ -333,50 +375,149 @@ impl ChatIndex {
         doc.add_text(f.filename, &d.filename);
         if let Some(t) = d.file_text.as_deref().filter(|t| !t.is_empty()) {
             doc.add_text(f.file_text, t);
+            let head = head(t, FILE_HEAD_BYTES);
+            doc.add_text(f.file_head, head);
+            doc.add_u64(f.file_cut, u64::from(d.file_cut || head.len() < t.len()));
         }
         doc.add_i64(f.content_ts, d.content_ts);
         doc.add_u64(f.is_edit, u64::from(d.is_edit));
+        doc.add_text(f.edit_id, &d.edit_id);
+        doc.add_text(f.orig_body, &d.orig_body);
         doc
     }
 
-    /// Add or update messages and delete others (`account`, `event_id`), in
-    /// one commit. Deletes apply after the upserts of the same batch.
-    pub fn apply(&self, upserts: Vec<ChatDoc>, deletes: &[(String, String)]) -> Result<(), String> {
-        if upserts.is_empty() && deletes.is_empty() {
-            return Ok(());
+    /// The message an edit with this ID gave its text, if any.
+    fn edited_by(&self, searcher: &tantivy::Searcher, account: &str, edit_id: &str) -> Option<ChatDoc> {
+        if edit_id.is_empty() {
+            return None;
+        }
+        let q = BooleanQuery::new(vec![
+            (Occur::Must, Box::new(TermQuery::new(Term::from_field_text(self.fields.account, account), IndexRecordOption::Basic)) as Box<dyn Query>),
+            (Occur::Must, Box::new(TermQuery::new(Term::from_field_text(self.fields.edit_id, edit_id), IndexRecordOption::Basic))),
+        ]);
+        let (_, address) = searcher.search(&q, &TopDocs::with_limit(1).order_by_score()).ok()?.into_iter().next()?;
+        let doc: TantivyDocument = searcher.doc(address).ok()?;
+        Some(self.read_doc(&doc))
+    }
+
+    /// Add or update messages and apply redactions, in one commit.
+    /// Redactions apply after the upserts of the same batch.
+    #[cfg(test)]
+    pub fn apply(&self, upserts: Vec<ChatDoc>, removals: &[Removal]) -> Result<(), String> {
+        self.apply_if(upserts, removals, &|| true).map(|_| ())
+    }
+
+    /// [`Self::apply`] if `current()` still holds once the write lock is
+    /// taken (the account was not disconnected meanwhile): `None` if it
+    /// did not, else the event IDs of files whose text has to be read again
+    /// (their document was written again with only the stored part).
+    pub fn apply_if(&self, upserts: Vec<ChatDoc>, removals: &[Removal], current: &dyn Fn() -> bool) -> Result<Option<Vec<String>>, String> {
+        if upserts.is_empty() && removals.is_empty() {
+            return Ok(Some(Vec::new()));
         }
         let _writing = self.write_lock.lock().unwrap_or_else(|e| e.into_inner());
+        if !current() {
+            return Ok(None);
+        }
         let writer = self.writer()?;
         let searcher = self.reader.searcher();
-        // Documents written in this batch, by key (not visible to the searcher yet).
-        let mut pending: std::collections::HashMap<String, ChatDoc> = std::collections::HashMap::new();
+        // Documents changed in this batch, by key (not visible to the
+        // searcher yet), with what was stored before.
+        let mut pending: HashMap<String, (Option<ChatDoc>, ChatDoc)> = HashMap::new();
+        let mut deleted: HashSet<String> = HashSet::new();
         for new in upserts {
             let key = new.key();
-            let old = pending.remove(&key).or_else(|| self.stored(&searcher, &key));
-            pending.insert(key, merge(old, new));
+            let (stored, old) = match pending.remove(&key) {
+                Some((stored, cur)) => (stored, Some(cur)),
+                None => {
+                    let stored = self.stored(&searcher, &key);
+                    (stored.clone(), stored)
+                }
+            };
+            deleted.remove(&key);
+            pending.insert(key, (stored, merge(old, new)));
         }
-        for (account, event_id) in deletes {
-            pending.remove(&doc_key(account, event_id));
-            writer.delete_term(Term::from_field_text(self.fields.key, &doc_key(account, event_id)));
+        for r in removals {
+            let key = doc_key(&r.account, &r.event_id);
+            let target = match pending.get(&key) {
+                Some((_, cur)) => Some(cur.clone()),
+                None if deleted.contains(&key) => None,
+                None => self.stored(&searcher, &key),
+            };
+            if let Some(doc) = target {
+                // A redaction counts only in the message's own room.
+                if doc.room == r.room {
+                    pending.remove(&key);
+                    deleted.insert(key.clone());
+                    writer.delete_term(Term::from_field_text(self.fields.key, &key));
+                }
+                continue;
+            }
+            // A redacted edit: the message shows its own text again.
+            let edited = pending
+                .iter()
+                .find(|(_, (_, d))| d.account == r.account && d.edit_id == r.event_id)
+                .map(|(k, (stored, d))| (k.clone(), stored.clone(), d.clone()))
+                .or_else(|| {
+                    let d = self.edited_by(&searcher, &r.account, &r.event_id)?;
+                    let k = d.key();
+                    (!deleted.contains(&k)).then(|| (k, Some(d.clone()), d))
+                });
+            let Some((k, stored, mut doc)) = edited else { continue };
+            if doc.room != r.room {
+                continue;
+            }
+            if doc.is_edit {
+                // Only the edit was known: nothing of the message is left.
+                pending.remove(&k);
+                deleted.insert(k.clone());
+                writer.delete_term(Term::from_field_text(self.fields.key, &k));
+            } else {
+                doc.body = doc.orig_body.clone();
+                doc.content_ts = doc.ts;
+                doc.edit_id.clear();
+                pending.insert(k, (stored, doc));
+            }
         }
-        for (key, doc) in &pending {
+        let mut file_again = Vec::new();
+        for (key, (stored, doc)) in &pending {
+            if stored.as_ref() == Some(doc) {
+                continue;
+            }
+            if doc.file_cut && doc.file_text.is_some() {
+                file_again.push(doc.event_id.clone());
+            }
             writer.delete_term(Term::from_field_text(self.fields.key, key));
             writer.add_document(self.to_doc(doc)).map_err(|e| format!("Failed to add a chat message: {e}"))?;
         }
-        self.commit(writer)
+        self.commit(writer)?;
+        Ok(Some(file_again))
     }
 
     /// The indexed message, if any.
+    #[cfg(test)]
     pub fn get(&self, account: &str, event_id: &str) -> Option<ChatDoc> {
         self.stored(&self.reader.searcher(), &doc_key(account, event_id))
     }
 
     /// Set the text of a message's file (it is kept when the message is
     /// indexed again without one).
+    #[cfg(test)]
     pub fn set_file_text(&self, account: &str, event_id: &str, text: String) -> Result<bool, String> {
-        let Some(mut doc) = self.get(account, event_id) else { return Ok(false) };
-        doc.file_text = Some(text);
+        self.set_file_text_if(account, event_id, text, &|| true)
+    }
+
+    /// [`Self::set_file_text`] if `current()` still holds once the write lock
+    /// is taken (see [`Self::apply_if`]). The message is read under the lock,
+    /// so a redaction committed meanwhile is not undone.
+    pub fn set_file_text_if(&self, account: &str, event_id: &str, text: String, current: &dyn Fn() -> bool) -> Result<bool, String> {
         let _writing = self.write_lock.lock().unwrap_or_else(|e| e.into_inner());
+        if !current() {
+            return Ok(false);
+        }
+        let Some(mut doc) = self.stored(&self.reader.searcher(), &doc_key(account, event_id)) else { return Ok(false) };
+        doc.file_text = Some(text);
+        doc.file_cut = false;
         let writer = self.writer()?;
         writer.delete_term(Term::from_field_text(self.fields.key, &doc.key()));
         writer.add_document(self.to_doc(&doc)).map_err(|e| e.to_string())?;
@@ -479,43 +620,78 @@ impl ChatIndex {
     }
 }
 
+/// The longest start of `s` of at most `max` bytes, at a character boundary.
+fn head(s: &str, max: usize) -> &str {
+    if s.len() <= max {
+        return s;
+    }
+    let mut end = max;
+    while !s.is_char_boundary(end) {
+        end -= 1;
+    }
+    &s[..end]
+}
+
+/// Sent by the same account in the same room: only then may one edit the
+/// other.
+fn same_author(a: &ChatDoc, b: &ChatDoc) -> bool {
+    a.room == b.room && a.sender == b.sender
+}
+
 /// The document after `new` arrives where `old` was indexed: the newest
-/// text wins; the message itself gives the time and sender.
+/// text wins; the message itself gives the time and sender. An edit from
+/// anyone but the message's sender, or from another room, is ignored.
 fn merge(old: Option<ChatDoc>, new: ChatDoc) -> ChatDoc {
-    let Some(old) = old else { return new };
-    let newer_text = new.content_ts >= old.content_ts;
-    let (mut out, text_from) = if new.is_edit {
-        // An edit keeps what the message gave (time, sender, room facts).
-        let mut base = old.clone();
-        base.room_name = new.room_name.clone();
-        (base, if newer_text { Some(new) } else { None })
-    } else {
-        // The message: its facts, the newer text.
-        let mut base = new.clone();
-        if !newer_text {
-            base.body = old.body.clone();
-            base.filename = old.filename.clone();
-            base.msgtype = old.msgtype.clone();
-            base.content_ts = old.content_ts;
+    let Some(old) = old else {
+        let mut doc = new;
+        if !doc.is_edit {
+            doc.orig_body = doc.body.clone();
+            doc.edit_id.clear();
         }
-        base.is_edit = false;
-        if base.file_text.is_none() {
-            base.file_text = old.file_text.clone();
-        }
-        (base, None)
+        return doc;
     };
-    if let Some(edit) = text_from {
-        out.body = edit.body;
-        out.content_ts = edit.content_ts;
-        if !edit.filename.is_empty() {
-            out.filename = edit.filename;
+    if new.is_edit {
+        if !same_author(&old, &new) || new.content_ts < old.content_ts {
+            return old;
         }
-        if !edit.msgtype.is_empty() {
-            out.msgtype = edit.msgtype;
+        // An edit keeps what the message gave (time, sender, room facts).
+        let mut out = old;
+        out.room_name = new.room_name;
+        out.body = new.body;
+        out.content_ts = new.content_ts;
+        out.edit_id = new.edit_id;
+        if !new.filename.is_empty() {
+            out.filename = new.filename;
         }
-        if edit.file_text.is_some() {
-            out.file_text = edit.file_text;
+        if !new.msgtype.is_empty() {
+            out.msgtype = new.msgtype;
         }
+        if new.file_text.is_some() {
+            out.file_text = new.file_text;
+            out.file_cut = new.file_cut;
+        }
+        return out;
+    }
+    // The message: its facts and own text; a newer edit's text if the edit
+    // is the sender's own.
+    let mut out = new;
+    out.is_edit = false;
+    out.orig_body = out.body.clone();
+    out.edit_id.clear();
+    if (old.is_edit || !old.edit_id.is_empty()) && old.content_ts > out.content_ts && same_author(&old, &out) {
+        out.body = old.body;
+        out.content_ts = old.content_ts;
+        out.edit_id = old.edit_id;
+        if !old.filename.is_empty() {
+            out.filename = old.filename;
+        }
+        if !old.msgtype.is_empty() {
+            out.msgtype = old.msgtype;
+        }
+    }
+    if out.file_text.is_none() {
+        out.file_text = old.file_text;
+        out.file_cut = old.file_cut;
     }
     out
 }
@@ -611,6 +787,7 @@ mod tests {
         let (_d, ix) = setup();
         let mut edit = msg("$1", 5000, "corrected text");
         edit.is_edit = true;
+        edit.edit_id = "$1e".into();
         edit.sender_name = String::new();
         // Read backwards: the edit before the message.
         ix.apply(vec![edit.clone()], &[]).unwrap();
@@ -623,16 +800,117 @@ mod tests {
         ix.apply(vec![msg("$2", 1000, "first words")], &[]).unwrap();
         let mut e2 = msg("$2", 2000, "second words");
         e2.is_edit = true;
+        e2.edit_id = "$2e".into();
         ix.apply(vec![e2], &[]).unwrap();
         assert_eq!(ids(&ix, &q("second")), ["$2"]);
         assert!(ids(&ix, &q("first")).is_empty());
         assert_eq!(ix.get("main", "$2").unwrap().ts, 1000);
         // Redaction.
-        ix.apply(vec![], &[("main".into(), "$2".into())]).unwrap();
+        ix.apply(vec![], &[redact("$2")]).unwrap();
         assert!(ids(&ix, &q("second")).is_empty());
         // In one batch: upsert then delete.
-        ix.apply(vec![msg("$3", 1, "gone soon")], &[("main".into(), "$3".into())]).unwrap();
+        ix.apply(vec![msg("$3", 1, "gone soon")], &[redact("$3")]).unwrap();
         assert!(ix.get("main", "$3").is_none());
+    }
+
+    fn redact(event: &str) -> Removal {
+        Removal { account: "main".into(), room: "!room:example.com".into(), event_id: event.into() }
+    }
+
+    fn edit_of(event: &str, edit_id: &str, ts: i64, body: &str) -> ChatDoc {
+        ChatDoc { is_edit: true, edit_id: edit_id.into(), sender_name: String::new(), ..msg(event, ts, body) }
+    }
+
+    #[test]
+    fn only_the_sender_in_its_room_edits_a_message() {
+        let (_d, ix) = setup();
+        // Live order: the message, then edits by someone else and from
+        // another room.
+        ix.apply(vec![msg("$1", 1000, "original words")], &[]).unwrap();
+        let other_sender = ChatDoc { sender: "@bob:example.com".into(), ..edit_of("$1", "$e1", 2000, "forged by bob") };
+        let other_room = ChatDoc { room: "!elsewhere:example.com".into(), ..edit_of("$1", "$e2", 3000, "forged elsewhere") };
+        ix.apply(vec![other_sender.clone(), other_room.clone()], &[]).unwrap();
+        assert_eq!(ix.get("main", "$1").unwrap().body, "original words");
+        assert!(ids(&ix, &q("forged")).is_empty());
+        // History read backwards: the forged edit first, then the message.
+        ix.apply(vec![ChatDoc { event_id: "$2".into(), ..other_sender }], &[]).unwrap();
+        ix.apply(vec![msg("$2", 1000, "second original")], &[]).unwrap();
+        let doc = ix.get("main", "$2").unwrap();
+        assert_eq!((doc.body.as_str(), doc.sender.as_str(), doc.is_edit), ("second original", "@anna:example.com", false));
+        // The sender's own edit, before the message, is kept.
+        ix.apply(vec![edit_of("$3", "$e3", 5000, "fixed text")], &[]).unwrap();
+        ix.apply(vec![msg("$3", 1000, "fxied txet")], &[]).unwrap();
+        assert_eq!(ix.get("main", "$3").unwrap().body, "fixed text");
+    }
+
+    #[test]
+    fn redactions_count_in_the_message_room_and_a_redacted_edit_restores_the_text() {
+        let (_d, ix) = setup();
+        ix.apply(vec![msg("$1", 1000, "keep me")], &[]).unwrap();
+        let elsewhere = Removal { room: "!elsewhere:example.com".into(), ..redact("$1") };
+        ix.apply(vec![], &[elsewhere]).unwrap();
+        assert!(ix.get("main", "$1").is_some(), "a redaction from another room is ignored");
+        // A redacted edit brings the message's own text back.
+        ix.apply(vec![msg("$2", 1000, "first words"), edit_of("$2", "$e2", 2000, "edited words")], &[]).unwrap();
+        assert_eq!(ix.get("main", "$2").unwrap().body, "edited words");
+        ix.apply(vec![], &[redact("$e2")]).unwrap();
+        let doc = ix.get("main", "$2").unwrap();
+        assert_eq!((doc.body.as_str(), doc.content_ts, doc.edit_id.as_str()), ("first words", 1000, ""));
+        assert_eq!(ids(&ix, &q("first")), ["$2"]);
+        assert!(ids(&ix, &q("edited")).is_empty());
+        // An older edit read later (history) still applies.
+        ix.apply(vec![edit_of("$2", "$e1", 1500, "middle words")], &[]).unwrap();
+        assert_eq!(ix.get("main", "$2").unwrap().body, "middle words");
+        // Only the edit known, then redacted: nothing left.
+        ix.apply(vec![edit_of("$3", "$e3", 2000, "lonely edit")], &[]).unwrap();
+        ix.apply(vec![], &[redact("$e3")]).unwrap();
+        assert!(ix.get("main", "$3").is_none());
+        // The edit and its redaction in one batch.
+        ix.apply(vec![msg("$4", 1000, "plain"), edit_of("$4", "$e4", 2000, "changed")], &[redact("$e4")]).unwrap();
+        assert_eq!(ix.get("main", "$4").unwrap().body, "plain");
+        // Another room cannot take an edit back either.
+        ix.apply(vec![edit_of("$1", "$e5", 3000, "keep me edited")], &[]).unwrap();
+        ix.apply(vec![], &[Removal { room: "!elsewhere:example.com".into(), ..redact("$e5") }]).unwrap();
+        assert_eq!(ix.get("main", "$1").unwrap().body, "keep me edited");
+    }
+
+    #[test]
+    fn writes_after_a_disconnect_are_dropped_and_file_text_does_not_revive_a_redacted_message() {
+        let (_d, ix) = setup();
+        assert_eq!(ix.apply_if(vec![msg("$1", 1, "too late")], &[], &|| false).unwrap(), None);
+        assert!(ix.get("main", "$1").is_none());
+        ix.apply(vec![msg("$2", 1, "a file")], &[]).unwrap();
+        assert!(!ix.set_file_text_if("main", "$2", "text".into(), &|| false).unwrap());
+        ix.apply(vec![], &[redact("$2")]).unwrap();
+        assert!(!ix.set_file_text("main", "$2", "text".into()).unwrap());
+        assert!(ix.get("main", "$2").is_none());
+    }
+
+    #[test]
+    fn long_file_text_is_indexed_whole_but_stored_in_part() {
+        let (_d, ix) = setup();
+        let mut f = msg("$f", 1000, "report");
+        f.msgtype = "m.file".into();
+        f.filename = "report.pdf".into();
+        ix.apply(vec![f], &[]).unwrap();
+        let text = format!("budget overview {} closingword", "filler å ".repeat(4000));
+        assert!(text.len() > FILE_HEAD_BYTES);
+        assert!(ix.set_file_text("main", "$f", text).unwrap());
+        assert_eq!(ids(&ix, &q("closingword")), ["$f"]);
+        let (hits, _) = ix.search(&q("budget")).unwrap();
+        assert_eq!(hits[0].file_snippet.as_deref().map(|s| s.starts_with("budget overview")), Some(true));
+        assert_eq!(hits[0].file_highlights[0], [0, 6]);
+        let doc = ix.get("main", "$f").unwrap();
+        assert!(doc.file_cut);
+        assert!(doc.file_text.as_ref().unwrap().len() <= FILE_HEAD_BYTES);
+        // Indexed again unchanged: not written, nothing to read again.
+        let again = ChatDoc { msgtype: "m.file".into(), filename: "report.pdf".into(), ..msg("$f", 1000, "report") };
+        assert_eq!(ix.apply_if(vec![again], &[], &|| true).unwrap(), Some(vec![]));
+        assert_eq!(ids(&ix, &q("closingword")), ["$f"]);
+        // Written again (an edit): the file is to be read again.
+        let edit = edit_of("$f", "$fe", 2000, "report v2");
+        assert_eq!(ix.apply_if(vec![edit], &[], &|| true).unwrap(), Some(vec!["$f".to_string()]));
+        assert_eq!(ids(&ix, &q("budget")), ["$f"]);
     }
 
     #[test]

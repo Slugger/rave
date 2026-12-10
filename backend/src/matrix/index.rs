@@ -42,7 +42,7 @@ use tokio::sync::{mpsc, Notify, Semaphore};
 use super::rooms::{self, RoomMeta};
 use super::{short, Account};
 use crate::db::{self, chat_index};
-use crate::search::chat::{ChatDoc, MAX_BODY};
+use crate::search::chat::{ChatDoc, Removal, MAX_BODY};
 use crate::search::engine::SearchEngine;
 
 /// Pages of history read at once, over all users.
@@ -68,6 +68,17 @@ const DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(120);
 static ENGINE: OnceLock<Arc<SearchEngine>> = OnceLock::new();
 static DB: OnceLock<Arc<db::pool::DbPoolManager>> = OnceLock::new();
 static SLOTS: LazyLock<Semaphore> = LazyLock::new(|| Semaphore::new(BACKFILL_SLOTS));
+/// Per `user|account`: raised when the account is forgotten, so that the
+/// writes of its stopped indexer (a blocking write cannot be aborted) do
+/// not land after [`forget`].
+static GENERATIONS: LazyLock<std::sync::Mutex<HashMap<String, u64>>> = LazyLock::new(Default::default);
+/// Per `user|account`: the chat index epoch ([`SearchEngine::chat_epoch`])
+/// whose history reading was started.
+static EPOCHS: LazyLock<std::sync::Mutex<HashMap<String, u64>>> = LazyLock::new(Default::default);
+
+fn generation(user: &str, account: &str) -> u64 {
+    GENERATIONS.lock().unwrap_or_else(|e| e.into_inner()).get(&format!("{user}|{account}")).copied().unwrap_or(0)
+}
 
 /// Set at startup (main), before clients start.
 pub fn init(engine: Arc<SearchEngine>, db: Arc<db::pool::DbPoolManager>) {
@@ -95,6 +106,8 @@ pub enum Parsed {
 pub struct Message {
     /// The message's event ID (an edit's target).
     pub event_id: String,
+    /// The event's own ID (the edit's, for an edit).
+    pub source: String,
     pub sender: String,
     pub ts: i64,
     pub msgtype: String,
@@ -144,6 +157,7 @@ pub fn parse_event(ev: &Value) -> Parsed {
     if event_id.is_empty() {
         return Parsed::Skip;
     }
+    let source = event_id.clone();
     match ev["type"].as_str().unwrap_or_default() {
         "m.room.encrypted" => Parsed::Utd { event_id, session_id: ev["content"]["session_id"].as_str().unwrap_or_default().to_string() },
         "m.room.redaction" => {
@@ -181,6 +195,7 @@ pub fn parse_event(ev: &Value) -> Parsed {
             });
             Parsed::Message(Message {
                 event_id: target,
+                source,
                 sender: ev["sender"].as_str().unwrap_or_default().to_string(),
                 ts: ev["origin_server_ts"].as_i64().unwrap_or(0),
                 msgtype,
@@ -196,8 +211,9 @@ pub fn parse_event(ev: &Value) -> Parsed {
 
 /// One change for the index.
 enum Op {
-    Upsert { doc: Box<ChatDoc>, file: Option<(String, u64)> },
-    Delete(String),
+    /// `source`: the event it came from (an edit's own ID).
+    Upsert { doc: Box<ChatDoc>, file: Option<(String, u64)>, source: String },
+    Delete { room: String, event_id: String },
     Utd { room: String, event_id: String, session_id: String },
 }
 
@@ -210,6 +226,9 @@ struct Indexer {
     engine: Arc<SearchEngine>,
     db: Arc<db::pool::DbPoolManager>,
     files_wake: Notify,
+    /// The account's [`generation`] when it started: writes stop once it
+    /// changes.
+    generation: u64,
 }
 
 /// Start indexing one client: event handlers on it and the background
@@ -226,6 +245,7 @@ pub fn spawn(client: &Client, meta: Arc<RoomMeta>, user: &str, account: Account)
         engine,
         db,
         files_wake: Notify::new(),
+        generation: generation(user, account.as_str()),
     });
     let (tx, rx) = mpsc::unbounded_channel::<(Option<Room>, Parsed)>();
     {
@@ -264,6 +284,35 @@ pub fn spawn(client: &Client, meta: Arc<RoomMeta>, user: &str, account: Account)
 impl Indexer {
     fn acct(&self) -> &'static str {
         self.account.as_str()
+    }
+
+    /// Whether the account was not forgotten since this indexer started.
+    fn current(&self) -> impl Fn() -> bool + Send + 'static {
+        let (user, account, generation_then) = (self.user.clone(), self.acct(), self.generation);
+        move || generation(&user, account) == generation_then
+    }
+
+    /// The chat index was made new (an upgrade with other fields): read
+    /// this account's history again, once per new index.
+    async fn restart_if_new_index(&self) {
+        let epoch = self.engine.chat_epoch(&self.user);
+        let key = format!("{}|{}", self.user, self.acct());
+        if EPOCHS.lock().unwrap_or_else(|e| e.into_inner()).get(&key).copied().unwrap_or(0) == epoch {
+            return;
+        }
+        let account = self.acct();
+        let current = self.current();
+        let restarted = db::pool::with_user_db(&self.db, &self.user, move |c| {
+            if current() { chat_index::restart_account(c, account) } else { Ok(()) }
+        })
+        .await;
+        match restarted {
+            Ok(()) => {
+                tracing::info!(user = %short(&self.user), account, "Chat index: new index; reading the chats' history again");
+                EPOCHS.lock().unwrap_or_else(|e| e.into_inner()).insert(key, epoch);
+            }
+            Err(e) => tracing::warn!(user = %short(&self.user), error = %e, "Chat index: could not start reading history again"),
+        }
     }
 
     /// Rooms the account has left or was removed from (a portal the bridge
@@ -332,7 +381,7 @@ impl Indexer {
         let room_id = room.room_id().to_string();
         match parsed {
             Parsed::Skip => None,
-            Parsed::Delete(id) => Some(Op::Delete(id)),
+            Parsed::Delete(id) => Some(Op::Delete { room: room_id, event_id: id }),
             Parsed::Utd { event_id, session_id } => Some(Op::Utd { room: room_id, event_id, session_id }),
             Parsed::Message(m) => {
                 let (room_name, network) = names.room(&self.meta, room).await;
@@ -354,52 +403,64 @@ impl Indexer {
                     file_text: None,
                     content_ts: m.ts,
                     is_edit: m.is_edit,
+                    edit_id: if m.is_edit { m.source.clone() } else { String::new() },
+                    ..Default::default()
                 };
-                Some(Op::Upsert { doc: Box::new(doc), file: m.file })
+                Some(Op::Upsert { doc: Box::new(doc), file: m.file, source: m.source })
             }
         }
     }
 
     /// Write changes to the index, then note undecrypted messages and files
-    /// for Tika (a message indexed now is no longer undecrypted).
+    /// for Tika (a message indexed now is no longer undecrypted). Nothing is
+    /// written once the account was forgotten.
     async fn write(&self, ops: Vec<Op>) -> Result<(), String> {
         if ops.is_empty() {
             return Ok(());
         }
         let tika = crate::search::tika::global().cloned();
         let mut upserts = Vec::new();
-        let mut deletes = Vec::new();
+        let mut removals = Vec::new();
         let mut utds = Vec::new();
         let mut files = Vec::new();
         let mut resolved = Vec::new();
         for op in ops {
             match op {
-                Op::Upsert { doc, file } => {
+                Op::Upsert { doc, file, source } => {
                     if let (Some(t), Some((mime, size))) = (&tika, &file) {
                         let ct = crate::search::tika::effective_type(mime, Some(&doc.filename));
                         if t.allows(&ct, *size) {
                             files.push((doc.room.clone(), doc.event_id.clone(), doc.ts));
                         }
                     }
-                    resolved.push(doc.event_id.clone());
+                    resolved.push(source);
                     upserts.push(*doc);
                 }
-                Op::Delete(id) => deletes.push((self.acct().to_string(), id)),
+                Op::Delete { room, event_id } => removals.push(Removal { account: self.acct().to_string(), room, event_id }),
                 Op::Utd { room, event_id, session_id } => utds.push((room, event_id, session_id)),
             }
         }
-        if !upserts.is_empty() || !deletes.is_empty() {
-            let (engine, user) = (self.engine.clone(), self.user.clone());
-            tokio::task::spawn_blocking(move || engine.open_chat_index(&user)?.apply(upserts, &deletes))
+        let mut file_again = Vec::new();
+        if !upserts.is_empty() || !removals.is_empty() {
+            let (engine, user, current) = (self.engine.clone(), self.user.clone(), self.current());
+            let applied = tokio::task::spawn_blocking(move || engine.open_chat_index(&user)?.apply_if(upserts, &removals, &current))
                 .await
                 .map_err(|e| e.to_string())??;
+            match applied {
+                Some(again) => file_again = again,
+                None => return Ok(()),
+            }
         }
-        if utds.is_empty() && files.is_empty() && resolved.is_empty() {
+        if utds.is_empty() && files.is_empty() && resolved.is_empty() && file_again.is_empty() {
             return Ok(());
         }
         let account = self.acct();
         let now = now_secs();
+        let current = self.current();
         let new_files = db::pool::with_user_db(&self.db, &self.user, move |c| {
+            if !current() {
+                return Ok(false);
+            }
             for (room, ev, session) in &utds {
                 chat_index::add_utd(c, account, room, ev, session, now)?;
             }
@@ -409,6 +470,10 @@ impl Indexer {
             let mut added = false;
             for (room, ev, ts) in &files {
                 added |= chat_index::add_file(c, account, room, ev, *ts)?;
+            }
+            for ev in &file_again {
+                chat_index::file_again(c, account, ev)?;
+                added = true;
             }
             Ok(added)
         })
@@ -426,8 +491,15 @@ impl Indexer {
         let mut failures: u32 = 0;
         // Let the first sync settle.
         tokio::time::sleep(Duration::from_secs(10)).await;
+        // Opened now, so that one made new (other fields) is read again
+        // right away.
+        let (engine, user) = (self.engine.clone(), self.user.clone());
+        if let Ok(Err(e)) = tokio::task::spawn_blocking(move || engine.open_chat_index(&user).map(|_| ())).await {
+            tracing::warn!(user = %short(&self.user), error = %e, "Chat index: could not open");
+        }
         let mut swept: Option<tokio::time::Instant> = None;
         loop {
+            self.restart_if_new_index().await;
             if swept.is_none_or(|t| t.elapsed() >= ROOM_SWEEP) {
                 swept = Some(tokio::time::Instant::now());
                 self.drop_left_rooms().await;
@@ -713,8 +785,8 @@ impl Indexer {
                 if text.trim().is_empty() {
                     return FileOutcome::Done;
                 }
-                let (engine, user, account, ev) = (self.engine.clone(), self.user.clone(), self.acct(), m.event_id.clone());
-                match tokio::task::spawn_blocking(move || engine.open_chat_index(&user)?.set_file_text(account, &ev, text)).await {
+                let (engine, user, account, ev, current) = (self.engine.clone(), self.user.clone(), self.acct(), m.event_id.clone(), self.current());
+                match tokio::task::spawn_blocking(move || engine.open_chat_index(&user)?.set_file_text_if(account, &ev, text, &current)).await {
                     Ok(Ok(_)) => FileOutcome::Done,
                     _ => FileOutcome::Retry,
                 }
@@ -787,6 +859,9 @@ impl Names {
 /// The user disconnected an account: its messages leave the index and its
 /// progress is forgotten; with no account left the index goes as a whole.
 pub async fn forget(user: &str, account: Account, other_connected: bool) {
+    // First: writes of the account's stopped indexer still running (a
+    // blocking index write cannot be aborted) are dropped from here on.
+    *GENERATIONS.lock().unwrap_or_else(|e| e.into_inner()).entry(format!("{user}|{}", account.as_str())).or_default() += 1;
     let (Some(engine), Some(db)) = (ENGINE.get().cloned(), DB.get().cloned()) else { return };
     let (u, a) = (user.to_string(), account.as_str());
     let removed = tokio::task::spawn_blocking(move || {
@@ -824,7 +899,8 @@ mod tests {
             "content": {"msgtype": "m.text", "body": "* fixed", "m.new_content": {"msgtype": "m.text", "body": "fixed"},
                 "m.relates_to": {"rel_type": "m.replace", "event_id": "$1"}}});
         let Parsed::Message(e) = parse_event(&edit) else { panic!() };
-        assert_eq!((e.event_id.as_str(), e.body.as_str(), e.is_edit), ("$1", "fixed", true));
+        assert_eq!((e.event_id.as_str(), e.source.as_str(), e.body.as_str(), e.is_edit), ("$1", "$2", "fixed", true));
+        assert_eq!(m.source, "$1");
 
         let reply = json!({"type": "m.room.message", "event_id": "$3", "sender": "@bob:example.com", "origin_server_ts": 1,
             "content": {"msgtype": "m.text", "body": "> <@anna:example.com> hello\n\nyes indeed",
@@ -859,5 +935,18 @@ mod tests {
         assert_eq!(parse_event(&state), Parsed::Skip);
         let verify = json!({"type": "m.room.message", "event_id": "$10", "content": {"msgtype": "m.key.verification.request", "body": "x"}});
         assert_eq!(parse_event(&verify), Parsed::Delete("$10".into()));
+    }
+
+    #[test]
+    fn a_forgotten_account_drops_late_writes() {
+        let before = generation("user-gen-test", "main");
+        let current = {
+            let g = before;
+            move || generation("user-gen-test", "main") == g
+        };
+        assert!(current());
+        *GENERATIONS.lock().unwrap().entry("user-gen-test|main".into()).or_default() += 1;
+        assert!(!current());
+        assert_eq!(generation("user-gen-test", "external"), 0);
     }
 }
