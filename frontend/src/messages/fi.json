@@ -117,7 +117,13 @@
     "marking": "Merkitään…",
     "markedAllMailRead": "{count, plural, =0 {Ei merkittävää} one {# viesti merkitty luetuksi} other {# viestiä merkitty luetuiksi}}",
     "markAllMailReadPartly": "{count, plural, one {# kansiota ei voitu merkitä} other {# kansiota ei voitu merkitä}}",
-    "markAllMailReadFailed": "Viestejä ei voitu merkitä luetuiksi"
+    "markAllMailReadFailed": "Viestejä ei voitu merkitä luetuiksi",
+    "calendarWithEvent": "{label} – {event}",
+    "eventNow": "Käynnissä: {title} ({end} asti)",
+    "eventSoon": "Alkaa {start}: {title}",
+    "openEvent": "Avaa {title}",
+    "joinMeeting": "Liity kokoukseen",
+    "untitledEvent": "(Ei otsikkoa)"
   },
   "swipe": {
     "actions": {

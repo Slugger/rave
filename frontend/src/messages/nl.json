@@ -117,7 +117,13 @@
     "marking": "Markeren…",
     "markedAllMailRead": "{count, plural, =0 {Niets te markeren} one {# bericht als gelezen gemarkeerd} other {# berichten als gelezen gemarkeerd}}",
     "markAllMailReadPartly": "{count, plural, one {# map kon niet worden gemarkeerd} other {# mappen konden niet worden gemarkeerd}}",
-    "markAllMailReadFailed": "Kon de e-mail niet als gelezen markeren"
+    "markAllMailReadFailed": "Kon de e-mail niet als gelezen markeren",
+    "calendarWithEvent": "{label} – {event}",
+    "eventNow": "Bezig: {title} (tot {end})",
+    "eventSoon": "Begint om {start}: {title}",
+    "openEvent": "{title} openen",
+    "joinMeeting": "Deelnemen aan de vergadering",
+    "untitledEvent": "(Geen titel)"
   },
   "swipe": {
     "actions": {

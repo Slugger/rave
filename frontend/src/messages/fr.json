@@ -117,7 +117,13 @@
     "marking": "Marquage…",
     "markedAllMailRead": "{count, plural, =0 {Rien à marquer} one {# message marqué comme lu} other {# messages marqués comme lus}}",
     "markAllMailReadPartly": "{count, plural, one {# dossier n’a pas pu être marqué} other {# dossiers n’ont pas pu être marqués}}",
-    "markAllMailReadFailed": "Impossible de marquer les messages comme lus"
+    "markAllMailReadFailed": "Impossible de marquer les messages comme lus",
+    "calendarWithEvent": "{label} – {event}",
+    "eventNow": "En cours : {title} (jusqu’à {end})",
+    "eventSoon": "Commence à {start} : {title}",
+    "openEvent": "Ouvrir {title}",
+    "joinMeeting": "Rejoindre la réunion",
+    "untitledEvent": "(Sans titre)"
   },
   "swipe": {
     "actions": {

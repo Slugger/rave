@@ -117,7 +117,13 @@
     "marking": "Markerer…",
     "markedAllMailRead": "{count, plural, =0 {Intet at markere} one {# besked markeret som læst} other {# beskeder markeret som læst}}",
     "markAllMailReadPartly": "{count, plural, one {# mappe kunne ikke markeres} other {# mapper kunne ikke markeres}}",
-    "markAllMailReadFailed": "Kunne ikke markere mailen som læst"
+    "markAllMailReadFailed": "Kunne ikke markere mailen som læst",
+    "calendarWithEvent": "{label} – {event}",
+    "eventNow": "I gang: {title} (til {end})",
+    "eventSoon": "Starter {start}: {title}",
+    "openEvent": "Åbn {title}",
+    "joinMeeting": "Deltag i mødet",
+    "untitledEvent": "(Uden titel)"
   },
   "swipe": {
     "actions": {

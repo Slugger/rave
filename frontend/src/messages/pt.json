@@ -117,7 +117,13 @@
     "marking": "Marcando…",
     "markedAllMailRead": "{count, plural, =0 {Nada para marcar} one {# mensagem marcada como lida} other {# mensagens marcadas como lidas}}",
     "markAllMailReadPartly": "{count, plural, one {Não foi possível marcar # pasta} other {Não foi possível marcar # pastas}}",
-    "markAllMailReadFailed": "Não foi possível marcar o e-mail como lido"
+    "markAllMailReadFailed": "Não foi possível marcar o e-mail como lido",
+    "calendarWithEvent": "{label} – {event}",
+    "eventNow": "Agora: {title} (até {end})",
+    "eventSoon": "Começa às {start}: {title}",
+    "openEvent": "Abrir {title}",
+    "joinMeeting": "Entrar na reunião",
+    "untitledEvent": "(Sem título)"
   },
   "swipe": {
     "actions": {

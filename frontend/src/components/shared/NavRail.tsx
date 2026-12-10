@@ -24,6 +24,7 @@ import { useTranslations } from "@/lib/i18n";
 import { useChatConnected } from "@/hooks/useChat";
 import { NavBadge, useNavItemMenu, type NavMenuItem } from "@/components/shared/NavBadge";
 import { useMailNavBadge } from "@/components/shared/NavMarkRead";
+import { CalendarDot, useCalendarNavBadge } from "@/components/shared/CalendarNavBadge";
 
 type NavButtonClickEvent = MouseEvent<Element>;
 
@@ -34,6 +35,7 @@ function NavButton({
   disabled,
   onClick,
   badge = 0,
+  dot = null,
   menu,
 }: {
   icon: React.ReactNode;
@@ -43,6 +45,8 @@ function NavButton({
   onClick?: (event: NavButtonClickEvent) => void;
   /** Unread count on the icon (the label should say it too). */
   badge?: number;
+  /** The Calendar icon's dot: a meeting in progress or starting soon. */
+  dot?: "now" | "soon" | null;
   /** The icon's own menu (right-click, long press, Shift+F10). */
   menu?: NavMenuItem[];
 }) {
@@ -72,6 +76,7 @@ function NavButton({
         >
           {icon}
           <NavBadge count={badge} />
+          <CalendarDot state={dot} />
         </button>
       </Tooltip.Trigger>
       {itemMenu.menu}
@@ -114,6 +119,7 @@ export function NavRail() {
   // Only when chat is set up on this server and turned on (Settings → Chat).
   const chat = useChatConnected();
   const mail = useMailNavBadge();
+  const calendar = useCalendarNavBadge();
 
   const toggleTheme = useCallback((event: NavButtonClickEvent) => {
     const next = resolvedTheme === "dark" ? "light" : "dark";
@@ -179,9 +185,11 @@ export function NavRail() {
           />
           <NavButton
             icon={<Calendar className="size-5" />}
-            label={t("calendar")}
+            label={calendar.label}
             active={viewMode === "calendar"}
             onClick={() => setViewMode(viewMode === "calendar" ? "mail" : "calendar")}
+            dot={calendar.state}
+            menu={calendar.items}
           />
           <NavButton
             icon={<ListTodo className="size-5" />}

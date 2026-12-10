@@ -117,7 +117,13 @@
     "marking": "Markerar…",
     "markedAllMailRead": "{count, plural, =0 {Inget att markera} one {# meddelande markerat som läst} other {# meddelanden markerade som lästa}}",
     "markAllMailReadPartly": "{count, plural, one {# mapp kunde inte markeras} other {# mappar kunde inte markeras}}",
-    "markAllMailReadFailed": "Kunde inte markera e-posten som läst"
+    "markAllMailReadFailed": "Kunde inte markera e-posten som läst",
+    "calendarWithEvent": "{label} – {event}",
+    "eventNow": "Pågår: {title} (till {end})",
+    "eventSoon": "Börjar {start}: {title}",
+    "openEvent": "Öppna {title}",
+    "joinMeeting": "Anslut till mötet",
+    "untitledEvent": "(Utan titel)"
   },
   "swipe": {
     "actions": {

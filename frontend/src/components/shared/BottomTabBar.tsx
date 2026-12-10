@@ -9,8 +9,17 @@ import { useIsCompactDesktop } from "@/hooks/useMediaQuery";
 import { cn } from "@/lib/utils";
 import { useTranslations } from "@/lib/i18n";
 import { useChatConnected } from "@/hooks/useChat";
-import { NavBadge, useNavItemMenu } from "@/components/shared/NavBadge";
-import { useMailNavBadge, type NavBadgeState } from "@/components/shared/NavMarkRead";
+import { NavBadge, useNavItemMenu, type NavMenuItem } from "@/components/shared/NavBadge";
+import { useMailNavBadge } from "@/components/shared/NavMarkRead";
+import { CalendarDot, useCalendarNavBadge } from "@/components/shared/CalendarNavBadge";
+
+/** What a tab shows beyond its icon and name: its label then, unread count, dot and menu. */
+interface TabExtras {
+  label: string;
+  unread?: number;
+  dot?: "now" | "soon" | null;
+  items: NavMenuItem[];
+}
 
 const OPTIONAL_TAB_ORDER = ["calendar", "contacts", "tasks", "search", "compose"] as const;
 
@@ -79,7 +88,7 @@ function Tab({
   icon: React.ReactNode;
   label: string;
   active: boolean;
-  badge?: NavBadgeState;
+  badge?: TabExtras;
   onClick: () => void;
 }) {
   const itemMenu = useNavItemMenu(badge?.items);
@@ -99,11 +108,12 @@ function Tab({
         active ? "text-primary" : "text-muted-foreground hover:text-foreground",
       )}
       // A long press opens the tab's menu, not the browser's.
-      style={badge ? { WebkitTouchCallout: "none", userSelect: "none" } : undefined}
+      style={badge?.items.length ? { WebkitTouchCallout: "none", userSelect: "none" } : undefined}
     >
       <span className="relative">
         {icon}
-        {badge && <NavBadge count={badge.unread} className="ring-background" />}
+        {badge && <NavBadge count={badge.unread ?? 0} className="ring-background" />}
+        {badge && <CalendarDot state={badge.dot ?? null} bar />}
       </span>
       <span>{label}</span>
     </button>
@@ -123,7 +133,8 @@ export function BottomTabBar() {
 
   const visibleTabs = useBottomTabs();
   const mail = useMailNavBadge();
-  const badges: Record<string, NavBadgeState | undefined> = { mail };
+  const calendar = useCalendarNavBadge();
+  const badges: Record<string, TabExtras | undefined> = { mail, calendar: { ...calendar, dot: calendar.state } };
 
   const handleTab = (tab: string) => {
     switch (tab) {

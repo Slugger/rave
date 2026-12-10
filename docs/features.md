@@ -157,6 +157,10 @@ More in [calendar](calendar.md).
   day view, editable both ways.
 - Invitations in mail with *Accept*, *Maybe* and *Decline*.
 - Reminders as notifications in the browser, the installed app and the Android app.
+- A dot on the Calendar icon (the left rail, the phone's bottom bar) while a meeting is in
+  progress (filled) or starts within 15 minutes (a ring); its tooltip names the meeting. All-day,
+  cancelled and declined events don't count. Right-click or long-press the icon to open the
+  meeting, or join it when it has a meeting link.
 - Calendar & contacts accounts (CalDAV and CardDAV: iCloud, Fastmail, Nextcloud, Radicale, Baïkal
   ...): their calendars, their address books or both, with one app password; each calendar and
   each address book can be switched on or off. Contacts from an address book are synced both
