@@ -1,5 +1,6 @@
 "use client";
 
+import { useUiStore } from "@/stores/useUiStore";
 import { useEffect } from "react";
 import { keepPreviousData, useMutation, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { apiDelete, apiGet, apiPost, apiPostFormData } from "@/lib/api";
@@ -451,11 +452,17 @@ export function applyChatEvent(qc: QueryClient, e: ChatWsEvent): void {
     case "ChatRoomUpdate":
       if (e.data?.room?.id) upsertRoom(qc, e.data.room);
       break;
-    case "ChatRoomGone":
+    case "ChatRoomGone": {
+      const gone = e.data?.room;
+      if (!gone) break;
       qc.setQueryData<ChatRoomsResponse>(CHAT_ROOMS_KEY, (old) =>
-        old ? { ...old, rooms: old.rooms.filter((r) => r.id !== e.data?.room) } : old,
+        old ? { ...old, rooms: old.rooms.filter((r) => r.id !== gone) } : old,
       );
+      qc.removeQueries({ queryKey: chatTimelineKey(gone) });
+      // Open: the chat list instead of a room that is no more.
+      if (useUiStore.getState().chatRoomId === gone) useUiStore.getState().setChatRoom(null);
       break;
+    }
     case "ChatMessage": {
       const d = e.data;
       qc.invalidateQueries({ queryKey: chatTimelineKey(d.room) });

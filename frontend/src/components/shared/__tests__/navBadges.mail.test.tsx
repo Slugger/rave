@@ -155,7 +155,7 @@ describe("Tapping the Mail icon with unread mail", () => {
     await waitFor(() => expect(useUiStore.getState().selectedMessageUid).toBe(7));
     const ui = useUiStore.getState();
     expect([ui.viewMode, ui.activeFolder, ui.searchActive]).toEqual(["mail", "Work", false]);
-    expect(api.apiPost).toHaveBeenCalledWith("/folders/oldest-unread", {});
+    expect(api.apiPost).toHaveBeenCalledWith("/folders/oldest-unread", { skips: [] });
   });
 
   it("skips the message open now, so the next tap moves on (the phone's tab)", async () => {
@@ -164,7 +164,8 @@ describe("Tapping the Mail icon with unread mail", () => {
     renderWithIntl(withQuery(<BottomTabBar />));
     fireEvent.click(screen.getByRole("button", { name: "Mail, 12 unread" }));
     await waitFor(() => expect(useUiStore.getState().selectedMessageUid).toBe(9));
-    expect(api.apiPost).toHaveBeenCalledWith("/folders/oldest-unread", { skip: { folder: "INBOX", uid: 3 } });
+    // The run goes on: what the tap before opened (Work 7, maybe still unread) is skipped too.
+    expect(api.apiPost).toHaveBeenCalledWith("/folders/oldest-unread", { skip: { folder: "INBOX", uid: 3 }, skips: [{ folder: "Work", uid: 7 }] });
     expect(useUiStore.getState().mobilePanelView).toBe("reading");
   });
 

@@ -1711,6 +1711,11 @@
         };
         assert_eq!(ask("{}").await, serde_json::json!({ "folder": "Work", "uid": 7 }));
         assert_eq!(ask(r#"{"skip":{"folder":"Work","uid":7}}"#).await, serde_json::json!({ "folder": "INBOX", "uid": 2 }));
+        // Taps before, still unread: on to the next, not back.
+        assert_eq!(
+            ask(r#"{"skip":{"folder":"INBOX","uid":2},"skips":[{"folder":"Work","uid":7}]}"#).await,
+            serde_json::json!({ "folder": "INBOX", "uid": 3 })
+        );
         {
             let conn = test_open_db(dd, &user_hash);
             conn.execute("UPDATE messages SET flags = '\\Seen' WHERE folder IN ('INBOX', 'Work')", []).unwrap();

@@ -49,6 +49,10 @@ export function useMarkAllChatsRead() {
  * Open the next unread chat (see `nextUnreadChat`); false when there is none,
  * so the Chat icon does what it does without unread chats.
  */
+/** Rooms the taps of a run opened (see useOpenOldestUnread); a pause of a few minutes starts a new run. */
+const RUN_PAUSE_MS = 5 * 60 * 1000;
+const chatRun: { at: number; seen: string[] } = { at: 0, seen: [] };
+
 export function useOpenNextUnreadChat(): () => boolean {
   const qc = useQueryClient();
   const { data: prefs } = useNotificationPreferences();
@@ -56,8 +60,12 @@ export function useOpenNextUnreadChat(): () => boolean {
     const rooms = qc.getQueryData<ChatRoomsResponse>(CHAT_ROOMS_KEY)?.rooms ?? [];
     const ui = useUiStore.getState();
     const open = ui.viewMode === "chat" ? ui.chatRoomId : null;
-    const next = nextUnreadChat(rooms, prefs?.chat_muted_networks ?? [], prefs?.chat_muted_logins ?? [], open);
+    if (Date.now() - chatRun.at > RUN_PAUSE_MS) chatRun.seen = [];
+    chatRun.at = Date.now();
+    const skip = open ? [open, ...chatRun.seen] : chatRun.seen;
+    const next = nextUnreadChat(rooms, prefs?.chat_muted_networks ?? [], prefs?.chat_muted_logins ?? [], skip);
     if (!next) return false;
+    chatRun.seen.push(next.id);
     ui.setViewMode("chat");
     ui.setChatRoom(next.id);
     return true;

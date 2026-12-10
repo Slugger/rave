@@ -1814,7 +1814,14 @@ pub struct OldestUnreadBody {
     /// may still be unread only because the read delay has not run out.
     #[serde(default)]
     pub skip: Option<OldestUnreadSkip>,
+    /// Messages opened by the taps before (still unread when the read delay
+    /// is long or off), so repeated taps go on instead of back. At most
+    /// [`MAX_SKIPS`] are used.
+    #[serde(default)]
+    pub skips: Vec<OldestUnreadSkip>,
 }
+
+const MAX_SKIPS: usize = 100;
 
 #[derive(serde::Deserialize)]
 pub struct OldestUnreadSkip {
@@ -1832,14 +1839,16 @@ pub async fn oldest_unread(
     Extension(db_pool_manager): Extension<Arc<db::pool::DbPoolManager>>,
     body: Option<Json<OldestUnreadBody>>,
 ) -> Result<Response, AppError> {
-    let skip = body.map(|Json(b)| b).unwrap_or_default().skip;
+    let b = body.map(|Json(b)| b).unwrap_or_default();
+    let mut skips: Vec<OldestUnreadSkip> = b.skips.into_iter().take(MAX_SKIPS).collect();
+    skips.extend(b.skip);
     let found = db::pool::with_user_db(&db_pool_manager, &session.user_hash, move |conn| {
         let folders: Vec<String> = db::folders::get_all_folders(conn)?
             .into_iter()
             .filter(crate::unread_badge::counts)
             .map(|f| f.name)
             .collect();
-        oldest_unread_in(conn, &folders, skip.as_ref())
+        oldest_unread_in(conn, &folders, &skips)
     })
     .await
     .map_err(|e| AppError::InternalError(format!("Database error: {e}")))?;
@@ -1854,19 +1863,22 @@ pub async fn oldest_unread(
 fn oldest_unread_in(
     conn: &rusqlite::Connection,
     folders: &[String],
-    skip: Option<&OldestUnreadSkip>,
+    skips: &[OldestUnreadSkip],
 ) -> Result<Option<(String, u32)>, String> {
     if folders.is_empty() {
         return Ok(None);
     }
     let marks = vec!["?"; folders.len()].join(",");
+    let not_skipped = " AND NOT (folder = ? AND uid = ?)".repeat(skips.len());
     let sql = format!(
-        "SELECT folder, uid FROM messages WHERE folder IN ({marks}) AND flags NOT LIKE '%\\Seen%' \
-         AND NOT (folder = ? AND uid = ?) ORDER BY date_epoch ASC, uid ASC LIMIT 1"
+        "SELECT folder, uid FROM messages WHERE folder IN ({marks}) AND flags NOT LIKE '%\\Seen%'{not_skipped} \
+         ORDER BY date_epoch ASC, uid ASC LIMIT 1"
     );
     let mut params: Vec<rusqlite::types::Value> = folders.iter().map(|f| f.clone().into()).collect();
-    params.push(skip.map(|s| s.folder.clone()).unwrap_or_default().into());
-    params.push(i64::from(skip.map(|s| s.uid).unwrap_or(0)).into());
+    for s in skips {
+        params.push(s.folder.clone().into());
+        params.push(i64::from(s.uid).into());
+    }
     let mut stmt = conn.prepare(&sql).map_err(|e| format!("Database error: {e}"))?;
     let mut rows = stmt
         .query_map(rusqlite::params_from_iter(params), |row| Ok((row.get::<_, String>(0)?, row.get::<_, u32>(1)?)))

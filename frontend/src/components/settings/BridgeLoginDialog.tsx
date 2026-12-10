@@ -311,9 +311,13 @@ function CookiesStep({
   );
 }
 
-/** Copies the user's Slack tokens (xoxc-…, one per workspace) in the browser's console. */
+/**
+ * Copies the user's Slack token (xoxc-…) in the browser's console: the token
+ * alone with one workspace, else "Workspace: token" lines (the field takes
+ * the token out of the line pasted). Says what to do on a page without them.
+ */
 export const SLACK_TOKEN_SCRIPT =
-  'copy(Object.values(JSON.parse(localStorage.localConfig_v2).teams).map((t) => t.name + ": " + t.token).join("\\n"))';
+  '(() => { const c = localStorage.localConfig_v2; if (!c) return "Open app.slack.com signed in, then run this again"; const t = Object.values(JSON.parse(c).teams); copy(t.length === 1 ? t[0].token : t.map((x) => x.name + ": " + x.token).join("\\n")); return "Copied"; })()';
 
 /**
  * Slack's own steps: a copied request to its API carries both values (the

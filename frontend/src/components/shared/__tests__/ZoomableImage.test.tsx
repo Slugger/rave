@@ -36,10 +36,19 @@ describe("ZoomableImage", () => {
     const { rerender } = render(<ZoomableImage src="/a.jpg" alt="a" onBackgroundClick={close} />);
     const box = screen.getByTestId("zoomable-image");
     fireEvent.doubleClick(box);
+    fireEvent.pointerDown(box, { pointerId: 5, pointerType: "mouse" });
+    fireEvent.pointerUp(box, { pointerId: 5, pointerType: "mouse" });
     fireEvent.click(box);
     expect(close).not.toHaveBeenCalled();
     rerender(<ZoomableImage src="/b.jpg" alt="b" onBackgroundClick={close} />);
     expect(zoom()).toBe(1);
+    // A press on the picture itself does not close, one beside it does.
+    fireEvent.pointerDown(screen.getByAltText("b"), { pointerId: 6, pointerType: "mouse" });
+    fireEvent.pointerUp(box, { pointerId: 6, pointerType: "mouse" });
+    fireEvent.click(box);
+    expect(close).not.toHaveBeenCalled();
+    fireEvent.pointerDown(box, { pointerId: 7, pointerType: "mouse" });
+    fireEvent.pointerUp(box, { pointerId: 7, pointerType: "mouse" });
     fireEvent.click(box);
     expect(close).toHaveBeenCalledTimes(1);
   });

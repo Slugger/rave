@@ -1,6 +1,7 @@
 import { QueryClient } from "@tanstack/react-query";
 import { describe, expect, it } from "vitest";
 import { applyChatEvent, CHAT_ROOMS_KEY } from "@/hooks/useChat";
+import { useUiStore } from "@/stores/useUiStore";
 import type { ChatRoom, ChatRoomsResponse, ChatWsEvent } from "@/types/chat";
 
 const ROOM: ChatRoom = {
@@ -47,7 +48,9 @@ describe("applyChatEvent ChatRoomGone", () => {
     const qc = client();
     applyChatEvent(qc, { type: "ChatRoomGone", data: { room: "!other:chat.example.com" } });
     expect(qc.getQueryData<ChatRoomsResponse>(CHAT_ROOMS_KEY)!.rooms).toHaveLength(1);
+    useUiStore.setState({ chatRoomId: ROOM.id });
     applyChatEvent(qc, { type: "ChatRoomGone", data: { room: ROOM.id } });
     expect(qc.getQueryData<ChatRoomsResponse>(CHAT_ROOMS_KEY)!.rooms).toHaveLength(0);
+    expect(useUiStore.getState().chatRoomId).toBeNull();
   });
 });

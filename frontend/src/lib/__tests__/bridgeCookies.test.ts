@@ -95,6 +95,9 @@ describe("fieldValueFor", () => {
   it("URL-decodes a value only when that makes it fit the pattern", () => {
     expect(fieldValueFor(d, "xoxd-ab%2Fc%2Bd%3D")).toBe("xoxd-ab/c+d=");
     expect(fieldValueFor(d, "xoxd-ab/c")).toBe("xoxd-ab/c");
+    const token = { id: "token", required: true, pattern: "^xoxc-.+$", sources: [] };
+    expect(fieldValueFor(token, "Example Team: xoxc-123-abc")).toBe("xoxc-123-abc");
+    expect(fieldValueFor(token, "A: xoxc-1\nB: xoxc-2")).toBe("A: xoxc-1\nB: xoxc-2");
     expect(fieldValueFor(d, "nope%2F")).toBe("nope%2F");
     expect(fieldValueFor(d, "xoxd-%E0%A4%A")).toBe("xoxd-%E0%A4%A");
     expect(fieldValueFor({ id: "x", required: true, sources: [] }, "a%2Fb")).toBe("a%2Fb");

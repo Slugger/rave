@@ -51,6 +51,9 @@ export function ZoomableImage({
   const pinch = useRef<{ d: number; mx: number; my: number; v: View } | null>(null);
   const pan = useRef<{ x: number; y: number; v: View } | null>(null);
   const moved = useRef(false);
+  // Whether the press began beside the picture: with pointer capture the
+  // click lands on the box even when the picture itself was tapped.
+  const besidePicture = useRef(false);
   const lastTap = useRef<{ t: number; x: number; y: number } | null>(null);
 
   // A new picture starts at fit size.
@@ -95,6 +98,7 @@ export function ZoomableImage({
   };
 
   const down = (e: ReactPointerEvent<HTMLDivElement>) => {
+    besidePicture.current = e.target === e.currentTarget;
     e.currentTarget.setPointerCapture?.(e.pointerId);
     pointers.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
     moved.current = false;
@@ -165,8 +169,8 @@ export function ZoomableImage({
       onPointerUp={up}
       onPointerCancel={up}
       onDoubleClick={(e) => toggleAt(e.clientX, e.clientY)}
-      onClick={(e) => {
-        if (e.target === e.currentTarget && view.s === MIN && !moved.current) onBackgroundClick?.();
+      onClick={() => {
+        if (besidePicture.current && view.s === MIN && !moved.current) onBackgroundClick?.();
       }}
     >
       {/* eslint-disable-next-line @next/next/no-img-element -- served by the API or a blob URL, not a static asset */}

@@ -83,6 +83,9 @@ describe("Chat icon tap", () => {
     expect(useUiStore.getState()).toMatchObject({ viewMode: "chat", chatRoomId: "old" });
     fireEvent.click(button);
     expect(useUiStore.getState().chatRoomId).toBe("new");
+    // Both still unread (read receipts not back): the next tap does not go back to "old".
+    fireEvent.click(button);
+    expect(useUiStore.getState().chatRoomId).not.toBe("old");
   });
 
   it("on the phone too; without unread chats the tab just opens chat", () => {

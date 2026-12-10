@@ -146,7 +146,7 @@ function ContactEntryCard({ c }: { c: VCardContact }) {
           </a>
         ))}
         {c.emails.map((e) => (
-          <a key={`e${e.value}`} href={`mailto:${e.value}`} className="block truncate text-xs text-muted-foreground hover:underline">
+          <a key={`e${e.value}`} href={`mailto:${encodeURIComponent(e.value).replace(/%40/g, "@")}`} className="block truncate text-xs text-muted-foreground hover:underline">
             {e.value}
           </a>
         ))}
@@ -159,10 +159,11 @@ function ContactEntryCard({ c }: { c: VCardContact }) {
   );
 }
 
-/** A contact card (a vCard file): read through the media route (small files only), else its name. */
+/** A contact card (a vCard file): read through the media route (small files of known size only), else its name. */
 function ContactCard({ m, room }: { m: ChatMessage; room: string }) {
   const t = useTranslations("chat");
-  const small = !m.media || m.media.size === null || m.media.size <= MAX_VCARD;
+  // Only a file known to be small is fetched (one of unknown size could be anything).
+  const small = !!m.media && m.media.size != null && m.media.size <= MAX_VCARD;
   const q = useQuery({
     queryKey: ["chat-vcard", room, m.event_id],
     queryFn: async () => {

@@ -25,12 +25,15 @@ const HTML_CLASS = cn(
  */
 export function MessageBody({ body, formatted }: { body: string; formatted?: string | null }) {
   const html = useMemo(() => (formatted ? sanitizeChatHtml(formatted) : null), [formatted]);
-  if (html !== null && html.trim() !== "") {
+  const linked = useMemo(() => (html !== null && html.trim() !== "" ? null : linkify(body)), [html, body]);
+  if (linked === null && html !== null) {
     return <div className={HTML_CLASS} data-testid="chat-html" dangerouslySetInnerHTML={{ __html: html }} />;
   }
-  return <div className="whitespace-pre-wrap break-words">{linkify(body)}</div>;
+  return <div className="whitespace-pre-wrap break-words">{linked}</div>;
 }
 
+/** Addresses longer than this are left as text (and cost nothing to trim). */
+const MAX_URL = 2048;
 const URL_RE = /\bhttps?:\/\/[^\s<>"]+/gi;
 /** Punctuation that ends a sentence rather than the address. */
 const TRAILING = /[.,;:!?)\]}'"]$/;
@@ -41,11 +44,20 @@ export function linkify(text: string): ReactNode[] {
   let last = 0;
   for (const m of text.matchAll(URL_RE)) {
     let url = m[0];
+    if (url.length > MAX_URL) continue;
     // Drop sentence punctuation at the end, but keep a closing parenthesis
-    // that belongs to the address, e.g. wiki/Foo_(bar).
+    // that belongs to the address, e.g. wiki/Foo_(bar). Counted once, then
+    // kept as characters go.
+    let open = 0;
+    let close = 0;
+    for (const ch of url) {
+      if (ch === "(") open++;
+      else if (ch === ")") close++;
+    }
     while (TRAILING.test(url)) {
       const c = url[url.length - 1];
-      if (c === ")" && url.split("(").length >= url.split(")").length) break;
+      if (c === ")" && open >= close) break;
+      if (c === ")") close--;
       url = url.slice(0, -1);
     }
     const start = m.index;

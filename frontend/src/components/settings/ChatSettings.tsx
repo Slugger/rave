@@ -126,7 +126,11 @@ function Networks() {
       )}
       {bridges.isError && <p className="p-4 text-sm text-destructive">{t("loadFailed")}</p>}
       {bridges.data?.bridges.map((b) => <BridgeCard key={b.id} bridge={b} onAdd={() => setAdding(b.id)} />)}
-      {bridges.data && <MoreNetworks have={bridges.data.bridges.map((b) => b.id)} />}
+      {bridges.data && (
+        <MoreNetworks
+          have={bridges.data.bridges.flatMap((b) => [b.id.toLowerCase(), String(typeof b.network === "string" ? b.network : b.id).toLowerCase()])}
+        />
+      )}
       {addingBridge && <BridgeLoginDialog bridge={addingBridge} onClose={() => setAdding(null)} />}
     </SettingsSection>
   );

@@ -212,6 +212,10 @@ export function fieldValueFor(field: BridgeCookieField, value: string): string {
   } catch {
     // Not valid percent-encoding: keep it as given.
   }
+  // A line such as "Workspace: xoxc-…" (Rave's console script with several
+  // workspaces): the one token in it.
+  const tokens = value.match(/xox[a-z]-[^\s"';,]+/g);
+  if (tokens?.length === 1 && fieldValueOk(field, tokens[0])) return tokens[0];
   return value;
 }
 

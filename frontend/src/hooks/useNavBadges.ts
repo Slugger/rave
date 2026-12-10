@@ -53,6 +53,14 @@ export type OldestUnread = { folder: string; uid: number } | null;
  * Resolves false when there is none (or the server could not say): the
  * caller then does what the icon always did.
  */
+/**
+ * What the taps of a run opened (they may stay unread while the read delay
+ * runs, or for good when it is off), skipped by the next tap so it goes on
+ * instead of back. A pause of a few minutes starts a new run.
+ */
+const RUN_PAUSE_MS = 5 * 60 * 1000;
+const mailRun: { at: number; seen: { folder: string; uid: number }[] } = { at: 0, seen: [] };
+
 export function useOpenOldestUnread(): () => Promise<boolean> {
   return useCallback(async () => {
     const ui = useUiStore.getState();
@@ -60,13 +68,16 @@ export function useOpenOldestUnread(): () => Promise<boolean> {
       ui.viewMode === "mail" && ui.selectedMessageUid !== null
         ? { folder: ui.activeFolder, uid: ui.selectedMessageUid }
         : null;
+    if (Date.now() - mailRun.at > RUN_PAUSE_MS) mailRun.seen = [];
+    mailRun.at = Date.now();
     let next: OldestUnread;
     try {
-      next = await apiPost<OldestUnread>("/folders/oldest-unread", skip ? { skip } : {});
+      next = await apiPost<OldestUnread>("/folders/oldest-unread", { ...(skip ? { skip } : {}), skips: mailRun.seen.slice(-100) });
     } catch {
       return false;
     }
     if (!next) return false;
+    mailRun.seen.push(next);
     const now = useUiStore.getState();
     now.clearSearch();
     now.setViewMode("mail");
