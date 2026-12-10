@@ -6,6 +6,8 @@ version may change configuration or behaviour. Details of each change are in
 
 ## [Unreleased]
 
+## [0.12.0] – 2026-12-10
+
 ### Upgrading
 
 - **Chat (beta) is in the published image.** It stays off until an administrator sets it up: the
