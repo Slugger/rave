@@ -318,7 +318,7 @@ export function EmojiPicker({
           ))}
         </div>
       )}
-      <div ref={listRef} onScroll={query ? undefined : onScroll} className="relative min-h-0 flex-1 overflow-y-auto overscroll-contain p-1.5" data-testid="emoji-list">
+      <div ref={listRef} onScroll={query ? undefined : onScroll} className="relative min-h-0 flex-1 overflow-y-auto overscroll-contain px-1.5 pb-1.5" data-testid="emoji-list">
         {!emojis && <p className="p-2 text-xs text-muted-foreground">{tc("loading")}</p>}
         {emojis && query && found.length === 0 && <p className="p-2 text-xs text-muted-foreground">{t("noneFound")}</p>}
         {query ? (

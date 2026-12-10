@@ -123,7 +123,7 @@ function ReactionChip({ r, onToggle, canToggle }: { r: ChatReaction; onToggle: (
         className={cn(
           "flex h-6 items-center gap-1 rounded-full border px-2 text-xs tabular-nums transition-colors disabled:cursor-default",
           r.own
-            ? "border-primary/70 bg-primary/10 text-primary hover:bg-primary/15"
+            ? "border-primary bg-primary/25 font-semibold text-primary hover:bg-primary/35"
             : "border-border bg-muted/50 text-foreground/80 hover:border-foreground/30 hover:bg-muted",
         )}
       >

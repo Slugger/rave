@@ -207,12 +207,13 @@ function CompactRow({ m, room, header, below }: { m: ChatMessage; room: string; 
       )}
       <div className="min-w-0 flex-1 text-sm">
         {header && (
-          <div className="flex items-baseline gap-2" data-testid="chat-run-header">
-            <span className="truncate font-semibold">{name}</span>
+          <div className="mb-0.5 flex items-baseline gap-2" data-testid="chat-run-header">
+            <span className="truncate font-bold">{name}</span>
             <span className="shrink-0 text-xs text-muted-foreground">{formatTime(new Date(m.ts))}</span>
           </div>
         )}
-        <div title={header ? undefined : formatTime(new Date(m.ts))}>
+        {/* The text a little softer than the name (as Slack), so the name stands out. */}
+        <div className="text-foreground/85" title={header ? undefined : formatTime(new Date(m.ts))}>
           <MessageContent m={m} room={room} />
         </div>
         {below}
