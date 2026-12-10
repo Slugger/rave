@@ -8,7 +8,7 @@ import { cn } from "@/lib/utils";
 import { usePrefetchMessage, useUpdateFlags } from "@/hooks/useMessages";
 import { createScaleFadeVariants } from "@/lib/motion/variants";
 import type { AnimationMode } from "@/lib/motion/config";
-import { TagDots } from "./TagDots";
+import { TagChips } from "./TagChips";
 import { MailSourceIcon } from "./MailSource";
 import type { MessageHeader } from "@/types/message";
 import { AvatarSelectToggle } from "./SenderAvatar";
@@ -45,6 +45,12 @@ interface MessageListItemProps {
   expanded?: boolean;
   /** Conversation view: the count badge expands or collapses the conversation. */
   onToggleExpand?: (message: MessageHeader) => void;
+}
+
+export function messageRowHeight(density: MessageListItemProps["density"], mobile = false, tags?: MessageHeader["tags"]) {
+  if (density === "compact") return 36;
+  const baseHeight = mobile ? 84 : 64;
+  return baseHeight + (tags?.length ? 18 : 0);
 }
 
 const formatDate = (dateStr: string) => formatListDate(dateStr);
@@ -299,8 +305,9 @@ export const MessageListItem = memo(function MessageListItem({
         draggable
         onDragStart={handleDragStart}
         onDragEnd={handleDragEnd}
+        style={{ height: messageRowHeight(density, mobile, message.tags) }}
         className={cn(
-          "group/row flex h-9 cursor-pointer items-center gap-2 border-b border-border px-3 text-sm outline-none transition-colors",
+          "group/row flex cursor-pointer items-center gap-2 border-b border-border px-3 text-sm outline-none transition-colors",
           !suppressHover && "hover:bg-accent active:bg-accent/70",
           isUnread ? "bg-background font-semibold" : "bg-transparent font-normal",
           isSelected && "bg-primary/10 hover:bg-primary/10 active:bg-primary/15",
@@ -361,15 +368,17 @@ export const MessageListItem = memo(function MessageListItem({
         <span className="shrink-0 text-muted-foreground/50">&middot;</span>
 
         {/* Subject */}
-        <span className={cn("min-w-0 flex-1 truncate")}>{subject}</span>
+        <div className="@container/compact-tags min-w-0 flex-1">
+          <div className="flex items-center gap-1">
+            <span className="min-w-[min(50%,6rem)] truncate">{subject}</span>
+            <TagChips tags={message.tags} compact className="max-w-[40%] shrink-0 @min-[16rem]/compact-tags:max-w-none" />
+          </div>
+        </div>
 
         {/* Thread count badge (expands the conversation) */}
         {isThread && (
           <ThreadBadge count={message.thread_count} expanded={expanded} onToggle={toggleExpand} className="py-0.5" />
         )}
-
-        {/* Tag color dots */}
-        <TagDots tags={message.tags} />
 
         {/* Reaction emoji */}
         {message.reaction && (
@@ -419,8 +428,9 @@ export const MessageListItem = memo(function MessageListItem({
         tabIndex={0}
         onClick={onClick}
       {...prefetchHandlers}
+        style={{ height: messageRowHeight(density, mobile, message.tags) }}
         className={cn(
-          "group/row flex h-[84px] cursor-pointer items-start gap-3 border-b border-border px-3 py-2.5 outline-none transition-colors",
+          "group/row flex cursor-pointer items-start gap-3 border-b border-border px-3 py-2.5 outline-none transition-colors",
           !suppressHover && "active:bg-accent/70",
           isSelected && "bg-primary/10",
         )}
@@ -478,12 +488,11 @@ export const MessageListItem = memo(function MessageListItem({
             </span>
           </div>
 
-          {/* Subject, tags, star */}
+          {/* Subject, reaction, star */}
           <div className="flex items-center gap-1.5">
             <span className={cn("min-w-0 flex-1 truncate text-sm", isUnread ? "font-medium text-foreground" : "text-foreground/80")}>
               {subject}
             </span>
-            <TagDots tags={message.tags} />
             {message.reaction && <span className="shrink-0 text-sm leading-none">{message.reaction}</span>}
             <button
               type="button"
@@ -494,6 +503,7 @@ export const MessageListItem = memo(function MessageListItem({
               <Star className={cn("size-4", isFlagged ? "fill-amber-400 text-amber-400" : "text-muted-foreground/40")} />
             </button>
           </div>
+          <TagChips tags={message.tags} className="mt-0.5" />
 
           {/* Preview */}
           <p className="truncate text-[13px] text-muted-foreground">{message.snippet || "\u00a0"}</p>
@@ -532,8 +542,9 @@ export const MessageListItem = memo(function MessageListItem({
       draggable
       onDragStart={handleDragStart}
       onDragEnd={handleDragEnd}
+      style={{ height: messageRowHeight(density, mobile, message.tags) }}
       className={cn(
-        "group/row flex h-16 cursor-pointer items-center gap-3 border-b border-border px-3 py-1.5 outline-none transition-colors",
+        "group/row flex cursor-pointer items-center gap-3 border-b border-border px-3 py-1.5 outline-none transition-colors",
         !suppressHover && "hover:bg-accent active:bg-accent/70",
         isUnread ? "bg-background" : "bg-transparent",
         isSelected && "bg-primary/10 hover:bg-primary/10 active:bg-primary/15",
@@ -613,9 +624,6 @@ export const MessageListItem = memo(function MessageListItem({
           <ThreadBadge count={message.thread_count} expanded={expanded} onToggle={toggleExpand} className="py-0.5" />
         )}
 
-        {/* Tag color dots */}
-        <TagDots tags={message.tags} />
-
         {/* Reaction emoji */}
         {message.reaction && (
           <span className="shrink-0 text-base leading-none" title={t("reaction")}>
@@ -631,6 +639,7 @@ export const MessageListItem = memo(function MessageListItem({
           <Paperclip className="size-3.5 shrink-0 text-muted-foreground" />
         )}
       </div>
+      <TagChips tags={message.tags} className="mt-0.5 ml-6" />
       </div>
     </div>
   );

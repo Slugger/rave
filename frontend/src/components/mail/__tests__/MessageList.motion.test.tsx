@@ -164,7 +164,7 @@ vi.mock("@/hooks/useMessages", async () => {
 // Expanded conversations' messages (none loaded here).
 vi.mock("@/hooks/useConversationThreads", () => ({ useConversationThreads: () => new Map() }));
 import { MessageList } from "../MessageList";
-import { MessageListItem } from "../MessageListItem";
+import { MessageListItem, messageRowHeight } from "../MessageListItem";
 import type { FolderId } from "@/types/folder";
 
 function buildMessage(uid: number) {
@@ -205,6 +205,20 @@ function setMessages(uids: number[]) {
     isFetchingNextPage: false,
   });
 }
+
+describe("messageRowHeight", () => {
+  it.each([
+    ["compact", false, 36, 36],
+    ["comfortable", false, 64, 82],
+    ["compact", true, 36, 36],
+    ["comfortable", true, 84, 102],
+  ] as const)("sizes %s rows (mobile: %s)", (density, mobile, untagged, tagged) => {
+    const tags = [{ id: "t1", name: "Work", color: "#f97316", keyword: "$label1" }];
+    expect(messageRowHeight(density, mobile)).toBe(untagged);
+    expect(messageRowHeight(density, mobile, [])).toBe(untagged);
+    expect(messageRowHeight(density, mobile, tags)).toBe(tagged);
+  });
+});
 
 describe("MessageList and MessageListItem motion transitions", () => {
   it("animates message rows enter/exit in non-off modes", () => {

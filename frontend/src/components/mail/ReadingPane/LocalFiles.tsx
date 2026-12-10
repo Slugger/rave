@@ -22,8 +22,24 @@ function iconOf(contentType: string) {
 function urlOf(f: MimeFile): string {
   const type = f.contentType.split(";")[0].trim().toLowerCase();
   if (type === "image/svg+xml") return `data:image/svg+xml;base64,${toBase64(f.data)}`;
-  const active = type === "text/html" || type.endsWith("/xml") || type.endsWith("+xml");
-  return URL.createObjectURL(new Blob([f.data as BlobPart], { type: active ? "application/octet-stream" : f.contentType }));
+  return URL.createObjectURL(new Blob([f.data as BlobPart], { type: localBlobType(f.contentType) }));
+}
+
+/**
+ * The type a decrypted file's blob gets. The sender names the type, and a
+ * blob: URL lives in Rave's origin, so only types a browser shows passively
+ * keep theirs (images other than SVG, PDF, plain text, audio, video);
+ * everything else, HTML and XML included, is a download
+ * (application/octet-stream). The previewer goes by the file's own type, so
+ * it still shows an attached message or a text file.
+ */
+export function localBlobType(contentType: string): string {
+  const type = contentType.split(";")[0].trim().toLowerCase();
+  if (type === "text/plain") return contentType.trim();
+  if (type === "application/pdf") return type;
+  if (type.startsWith("image/") && type !== "image/svg+xml" && !type.endsWith("+xml")) return type;
+  if (type.startsWith("audio/") || type.startsWith("video/")) return type;
+  return "application/octet-stream";
 }
 
 /**

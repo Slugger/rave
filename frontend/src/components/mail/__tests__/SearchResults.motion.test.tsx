@@ -141,26 +141,40 @@ describe("SearchResults motion transitions", () => {
     expect(items.length).toBe(2);
   });
 
-  it("shows a result's tags like the message list does", () => {
+  it("shows named tags below the subject and indicates overflow", async () => {
     mockUiState.effectiveAnimationMode = "off";
     mockUiState.searchQuery = "from:alice";
     mockUseSearch.mockReturnValue(mockSearchResult([
       {
         uid: 10, folder_id: "encrypted-inbox-token", folder_name: "INBOX", from_name: "Alice", from_address: "alice@example.com",
         subject: "Hello", snippet: "Snippet", date: "2026-03-14T00:00:00Z", flags: "$label2", has_attachments: false,
-        tags: [{ id: "t2", name: "Work", color: "#f97316", keyword: "$label2" }],
+        tags: [
+          { id: "t1", name: "Work", color: "#f97316", keyword: "$label1" },
+          { id: "t2", name: "Travel", color: "#0284c7", keyword: "$label2" },
+          { id: "t3", name: "Receipts", color: "#16a34a", keyword: "$label3" },
+          { id: "t4", name: "Projects", color: "#9333ea", keyword: "$label4" },
+          { id: "t5", name: "Invoices", color: "#9333ea", keyword: "$label5" },
+          { id: "t6", name: "Archive", color: "#9333ea", keyword: "$label6" },
+          { id: "t7", name: "Personal", color: "#9333ea", keyword: "$label7" },
+        ],
       },
       { uid: 11, folder_id: "encrypted-inbox-token", folder_name: "INBOX", from_name: "Bob", from_address: "bob@example.com", subject: "World", snippet: "Snippet", date: "2026-03-14T00:00:00Z", flags: "", has_attachments: false, tags: [] },
     ]));
 
     render(<SearchResults />);
 
-    const dots = screen.getAllByTestId("tag-dots");
-    expect(dots).toHaveLength(1);
-    const dot = dots[0].firstElementChild as HTMLElement;
-    expect(dot.getAttribute("title")).toBe("Work");
-    expect(dot.style.backgroundColor).toBe("rgb(249, 115, 22)");
-    expect(dots[0].closest("[data-search-result-uid]")?.getAttribute("data-search-result-uid")).toBe("10");
+    const names = "Work, Travel, Receipts, Projects, Invoices, Archive, Personal";
+    const tags = screen.getByText("+1").parentElement!;
+    expect(tags.textContent).toBe("WorkTravelReceiptsProjectsInvoicesArchive+1");
+    expect(tags.previousElementSibling?.textContent).toBe("Hello");
+    const row = screen.getByRole("button", { name: /Hello/, description: names });
+    expect(row).toBe(tags.closest("[data-search-result-uid]"));
+    expect(screen.queryByRole("button", { name: /Work/ })).toBeNull();
+    expect(tags.hasAttribute("tabindex")).toBe(false);
+    expect(screen.queryByText("Personal")).toBeNull();
+
+    fireEvent.pointerMove(tags, { pointerType: "mouse" });
+    expect((await screen.findByRole("tooltip")).textContent).toBe(names);
   });
 
   it("bypasses motion wrappers in off mode", () => {

@@ -29,7 +29,8 @@ describe("the files of a decrypted message", () => {
       `Grüße aus Köln.eml(${new TextEncoder().encode(EML).length} B)`,
       "Bericht.pdf(4 B)",
     ]);
-    expect(made.map((b) => b.type)).toEqual(["message/rfc822", "application/pdf"]);
+    // An attached message is read by the previewer with fetch(); its blob is a download (Chrome opens message/rfc822 as MHTML).
+    expect(made.map((b) => b.type)).toEqual(["application/octet-stream", "application/pdf"]);
     unmount();
     expect(URL.revokeObjectURL).toHaveBeenCalledWith("blob:test/1");
     expect(URL.revokeObjectURL).toHaveBeenCalledWith("blob:test/2");
