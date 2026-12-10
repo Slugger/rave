@@ -669,18 +669,28 @@ impl Indexer {
             }
             let mut names = Names::default();
             let mut ops = Vec::new();
+            // Rows read now (whatever they turned out to be), and those still
+            // unreadable (`false`) or gone for good (`true`).
+            let mut decrypted = Vec::new();
             let mut still = Vec::new();
             for (room_id, event_id) in rows {
-                let (Ok(rid), Ok(eid)) = (<&RoomId>::try_from(room_id.as_str()), <&EventId>::try_from(event_id.as_str())) else { continue };
-                let Some(room) = self.client.get_room(rid) else { continue };
+                let (Ok(rid), Ok(eid)) = (<&RoomId>::try_from(room_id.as_str()), <&EventId>::try_from(event_id.as_str())) else {
+                    still.push((event_id, true));
+                    continue;
+                };
+                let Some(room) = self.client.get_room(rid) else {
+                    still.push((event_id, false));
+                    continue;
+                };
                 match tokio::time::timeout(REQUEST_TIMEOUT, room.event(eid, None)).await {
                     Ok(Ok(ev)) if !ev.kind.is_utd() => {
                         let parsed = serde_json::from_str::<Value>(ev.raw().json().get()).map(|v| parse_event(&v)).unwrap_or(Parsed::Skip);
-                        match self.op(&room, parsed, &mut names).await {
-                            Some(op) => ops.push(op),
-                            // Nothing to index (an edit of nothing, ...): forget it.
-                            None => still.push((event_id, true)),
+                        // An edit, a redaction or nothing to index: the row is
+                        // done all the same (by its own ID).
+                        if let Some(op) = self.op(&room, parsed, &mut names).await {
+                            ops.push(op);
                         }
+                        decrypted.push(event_id);
                     }
                     _ => still.push((event_id, false)),
                 }
@@ -688,9 +698,17 @@ impl Indexer {
             let indexed = ops.len();
             if let Err(e) = self.write(ops).await {
                 tracing::warn!(user = %short(&self.user), error = %e, "Chat index: could not write decrypted messages");
+                still.extend(decrypted.drain(..).map(|ev| (ev, false)));
             }
             let now = now_secs();
+            let current = self.current();
             let _ = db::pool::with_user_db(&self.db, &self.user, move |c| {
+                if !current() {
+                    return Ok(());
+                }
+                for ev in &decrypted {
+                    chat_index::utd_resolved(c, account, ev)?;
+                }
                 for (ev, gone) in &still {
                     if *gone {
                         chat_index::utd_resolved(c, account, ev)?;
