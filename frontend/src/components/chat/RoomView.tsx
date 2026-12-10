@@ -2,6 +2,7 @@
 
 import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { ChevronLeft, CornerUpLeft, File, Film, Image as ImageIcon, Loader2, MessageSquareText, Music, X } from "lucide-react";
+import { ChatAvatar } from "./ChatAvatar";
 import { ChatMediaView } from "./ChatMedia";
 import { dropHandlers, useChatFiles, type PendingFile } from "./ChatFiles";
 import { Composer, type ComposerSend } from "./Composer";
@@ -13,7 +14,6 @@ import type { VoiceClip } from "@/hooks/useVoiceRecorder";
 import { quoteLine, roomSupports } from "@/lib/chatFormat";
 import { useChatShareStore } from "@/stores/useChatShareStore";
 import { useDisplayPreferences } from "@/hooks/useDisplayPreferences";
-import { avatarColor, avatarInitial } from "@/lib/avatar";
 import { chatLayoutFor, roomTitle, type ChatLayout } from "@/lib/chat";
 import { formatDayLabel, formatTime } from "@/lib/i18n/format";
 import { useTranslations } from "@/lib/i18n";
@@ -120,13 +120,16 @@ function MessageInner({ m, room }: { m: ChatMessage; room: string }) {
   return <span className="italic opacity-80">{label}</span>;
 }
 
-/** Bubbles: own messages on the right with an accent tint, the others on the left (sender name in groups). */
+/**
+ * Bubbles: own messages on the right with an accent tint, the others on the left; in groups with
+ * the sender's name and picture at the first message of a run (the rest of the run keeps the space).
+ */
 function Bubble({ m, room, group, showSender }: { m: ChatMessage; room: string; group: boolean; showSender: boolean }) {
-  return (
-    <div className={cn("flex flex-col", m.own ? "items-end" : "items-start")} data-testid="chat-message" data-own={m.own}>
-      {group && !m.own && showSender && (
-        <span className="mb-0.5 px-1 text-xs font-medium text-muted-foreground">{m.sender_name || m.sender}</span>
-      )}
+  const withAvatar = group && !m.own;
+  const name = m.sender_name || m.sender;
+  const bubble = (
+    <div className={cn("flex min-w-0 flex-col", m.own ? "items-end" : "items-start", withAvatar && "flex-1")}>
+      {withAvatar && showSender && <span className="mb-0.5 px-1 text-xs font-medium text-muted-foreground">{name}</span>}
       <div
         className={cn(
           "max-w-[85%] rounded-2xl px-3 py-1.5 text-sm text-foreground md:max-w-[70%]",
@@ -138,6 +141,23 @@ function Bubble({ m, room, group, showSender }: { m: ChatMessage; room: string; 
       </div>
     </div>
   );
+  if (!withAvatar) {
+    return (
+      <div className={cn("flex flex-col", m.own ? "items-end" : "items-start")} data-testid="chat-message" data-own={m.own}>
+        {bubble}
+      </div>
+    );
+  }
+  return (
+    <div className="flex items-start gap-2" data-testid="chat-message" data-own={m.own}>
+      {showSender ? (
+        <ChatAvatar avatar={m.sender_avatar} name={name} seed={m.sender} className="mt-0.5 size-7 text-xs" testId="chat-sender-avatar" />
+      ) : (
+        <span className="w-7 shrink-0" aria-hidden />
+      )}
+      {bubble}
+    </div>
+  );
 }
 
 /** Compact: every message on the left; the first of a run gets the sender's circle, name and time. */
@@ -146,13 +166,7 @@ function CompactRow({ m, room, header }: { m: ChatMessage; room: string; header:
   return (
     <div className={cn("flex gap-2.5", header && "mt-2")} data-testid="chat-message" data-own={m.own}>
       {header ? (
-        <span
-          aria-hidden
-          className="mt-0.5 flex size-8 shrink-0 items-center justify-center rounded-full text-xs font-semibold text-white"
-          style={{ background: avatarColor(m.sender) }}
-        >
-          {avatarInitial(name, m.sender)}
-        </span>
+        <ChatAvatar avatar={m.sender_avatar} name={name} seed={m.sender} className="mt-0.5 size-8 text-xs" testId="chat-sender-avatar" />
       ) : (
         <span className="w-8 shrink-0" aria-hidden />
       )}

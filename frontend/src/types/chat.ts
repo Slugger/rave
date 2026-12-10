@@ -117,6 +117,7 @@ export interface ChatRoom {
   /** When the last message was sent, ms; null when the room has none. */
   ts: number | null;
   last: ChatLast | null;
+  /** The room's picture, else in a chat with one person theirs: a path under /api (see ChatAvatar), or null. */
   avatar: string | null;
   /** The bridge's `com.beeper.room_features` (what the network takes), or null. */
   features?: RoomFeatures | null;
@@ -172,6 +173,8 @@ export interface ChatMessage extends ChatShown {
   event_id: string;
   sender: string;
   sender_name: string | null;
+  /** The sender's picture (a path under /api, see ChatAvatar), or null; older servers leave it out. */
+  sender_avatar?: string | null;
   own: boolean;
   ts: number;
   /** Matrix HTML (formatted_body) or null; shown sanitized, else `body`. */
@@ -200,6 +203,8 @@ export interface ChatReplyTo extends ChatShown {
 export interface ChatMember {
   user_id: string;
   name: string;
+  /** Their picture (a path under /api), or null; older servers leave it out. */
+  avatar?: string | null;
 }
 
 export interface ChatTimeline {

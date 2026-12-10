@@ -2,13 +2,13 @@
 
 import { useMemo, useState } from "react";
 import { Loader2, Search } from "lucide-react";
-import { avatarColor, avatarInitial } from "@/lib/avatar";
 import { filterRooms, networkName, roomNetworks, roomTitle, type ChatFilter } from "@/lib/chat";
 import { formatListDate } from "@/lib/i18n/format";
 import { useTranslations } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
 import { UnreadBadge } from "@/components/mail/UnreadBadge";
 import type { ChatRoom } from "@/types/chat";
+import { ChatAvatar } from "./ChatAvatar";
 import { NetworkIcon } from "./NetworkIcon";
 import { useShownLabel } from "./useShownLabel";
 
@@ -30,17 +30,9 @@ export function NetworkBadge({ network, server, className }: { network: string |
   );
 }
 
+/** The room's picture (or, in a chat with one person, theirs), else its letter. */
 export function RoomAvatar({ room, className }: { room: ChatRoom; className?: string }) {
-  const title = roomTitle(room);
-  return (
-    <span
-      aria-hidden
-      className={cn("flex size-9 shrink-0 items-center justify-center rounded-full text-sm font-semibold text-white", className)}
-      style={{ background: avatarColor(room.id) }}
-    >
-      {avatarInitial(title, room.id)}
-    </span>
-  );
+  return <ChatAvatar avatar={room.avatar} name={roomTitle(room)} seed={room.id} className={className} testId="chat-room-avatar" />;
 }
 
 function FilterButton({ active, onClick, children }: { active: boolean; onClick: () => void; children: React.ReactNode }) {

@@ -63,8 +63,8 @@ afterEach(() => vi.unstubAllGlobals());
 describe("RoomView", () => {
   it("shows own messages right, others left with the sender's name, and marks read", async () => {
     const { fetchMock } = setup([
-      msg(1, {}),
-      msg(2, {}),
+      msg(1, { sender_avatar: "/chat/avatar?account=main&mxc=mxc%3A%2F%2Fexample.com%2Fbob" }),
+      msg(2, { sender_avatar: "/chat/avatar?account=main&mxc=mxc%3A%2F%2Fexample.com%2Fbob" }),
       msg(3, { own: true, sender: "@alice:chat.example.com", sender_name: "Alice", body: "on my way" }),
       msg(4, { body: null, kind: "utd:unknown" }),
     ]);
@@ -76,6 +76,11 @@ describe("RoomView", () => {
     // The sender's name once per run of messages from them.
     expect(screen.getAllByText("Bob")).toHaveLength(2);
     expect(screen.queryByText("Alice")).toBeNull();
+    // And their picture once per run (the letter where it has none).
+    const avatars = screen.getAllByTestId("chat-sender-avatar");
+    expect(avatars).toHaveLength(2);
+    expect((avatars[0].querySelector("img") as HTMLImageElement).src).toContain("mxc%3A%2F%2Fexample.com%2Fbob&size=96");
+    expect(avatars[1].querySelector("img")).toBeNull();
     expect(screen.getByText("This message could not be decrypted")).toBeTruthy();
     await waitFor(() => expect(callsTo(fetchMock, "POST", `/chat/rooms/${enc}/read`)).toHaveLength(1));
     expect(JSON.parse(String(callsTo(fetchMock, "POST", `/chat/rooms/${enc}/read`)[0][1]?.body))).toEqual({ event_id: "$e4" });
