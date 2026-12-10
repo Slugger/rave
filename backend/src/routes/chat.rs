@@ -66,6 +66,11 @@
 //!   (sender null while it could not be loaded) or null; `thread_root`: the
 //!   thread's root event ID for a message in a thread; `thread_replies`: on
 //!   a root, how many answers the server counts (else null).
+//!   `link_previews`: the bridge's previews of links in the message
+//!   (`com.beeper.linkpreviews`) as `[{index, url, title, description, site,
+//!   image: {width, height, mimetype} | null}]`; the picture from `GET
+//!   /rooms/{id}/media/{previews_event}?preview=<index>` (`previews_event`:
+//!   the message or its edit that carries them; null without previews).
 //! - `POST /rooms/{id}/attachments` (multipart: `file`, optional `caption`,
 //!   `width`, `height`, `duration` (ms), `thumbnail` + `thumbnail_width` +
 //!   `thumbnail_height`, `voice=1` + `waveform`, `reply_to`, `thread`) →
@@ -666,6 +671,12 @@ pub async fn timeline(
         };
         avatars.insert(sender.to_string(), sender_avatar.clone());
         let (in_reply_to, thread_root, thread_replies) = super::chat_compose::relations_json(&c, &room, ev).await;
+        // The bridge's link previews, from the event as sent or its latest
+        // edit (Slack adds unfurls by editing); their pictures are asked
+        // for by that event's ID.
+        let latest: serde_json::Value = ev.latest_json().and_then(|r| r.deserialize_as().ok()).unwrap_or_default();
+        let link_previews = crate::matrix::media::link_previews(crate::matrix::media::previews_content(&latest["content"]));
+        let previews_event = latest["event_id"].as_str().filter(|_| !link_previews.is_empty()).map(str::to_string);
         messages.push(json!({
             "event_id": ev.event_id().map(|e| e.to_string()),
             "sender": sender,
@@ -682,6 +693,8 @@ pub async fn timeline(
             "in_reply_to": in_reply_to,
             "thread_root": thread_root,
             "thread_replies": thread_replies,
+            "link_previews": link_previews,
+            "previews_event": previews_event,
         }));
     }
     Ok(Json(json!({ "messages": messages, "utd": utd, "prev_available": !hit_start })).into_response())

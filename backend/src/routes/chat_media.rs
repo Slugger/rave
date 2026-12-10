@@ -36,6 +36,9 @@ pub struct MediaQuery {
     thumbnail: Option<String>,
     #[serde(default)]
     download: Option<String>,
+    /// The picture of the message's link preview with this index.
+    #[serde(default)]
+    preview: Option<usize>,
 }
 
 fn flag(v: &Option<String>) -> bool {
@@ -61,7 +64,8 @@ fn clean_filename(name: &str) -> String {
 }
 
 /// `GET /api/chat/rooms/{id}/media/{event_id}` (`?thumbnail=1`,
-/// `?download=1`): the file of a media message or sticker in a joined room,
+/// `?download=1`, `?preview=<index>` for a link preview's picture): the
+/// file of a media message or sticker in a joined room,
 /// decrypted, with the headers of a mail attachment (sandboxed, `nosniff`,
 /// inline only for passive types) and single byte ranges for players.
 pub async fn media(
@@ -76,6 +80,9 @@ pub async fn media(
     let ev = room.load_or_fetch_event(&eid, None).await.map_err(|_| not_found())?;
     let v: Value = ev.raw().deserialize_as().unwrap_or_default();
     let content = &v["content"];
+    if let Some(index) = q.preview {
+        return preview_image(&c.client, content, index).await;
+    }
     let msgtype = match v["type"].as_str() {
         Some("m.room.message") => content["msgtype"].as_str().filter(|t| MEDIA_TYPES.contains(t)),
         Some("m.sticker") => Some("m.sticker"),
@@ -179,6 +186,33 @@ fn avatar_headers(h: &mut HeaderMap, etag: &str) {
         h.insert(header::ETAG, v);
     }
     super::untrusted::harden(h);
+}
+
+/// The picture of a link preview (`?preview=<index>`): raster images only,
+/// hardened as chat media, cached privately.
+async fn preview_image(client: &matrix_sdk::Client, content: &Value, index: usize) -> Result<Response, AppError> {
+    let data = media::fetch_preview_image(client, content, index).await.map_err(|e| match e {
+        FetchError::NotFound => AppError::NotFound("No such picture".to_string()),
+        FetchError::TooLarge => AppError::Status {
+            status: StatusCode::PAYLOAD_TOO_LARGE,
+            code: CHAT_FILE_TOO_LARGE,
+            message: "This picture is larger than this server serves".to_string(),
+        },
+        FetchError::Failed(e) => {
+            tracing::debug!(error = %e, "Matrix: preview picture download failed");
+            AppError::Status { status: StatusCode::BAD_GATEWAY, code: "CHAT_MEDIA_FAILED", message: "The picture could not be fetched".to_string() }
+        }
+    })?;
+    let Some(mime) = media::sniff_image(&data) else {
+        return Err(AppError::Status {
+            status: StatusCode::UNSUPPORTED_MEDIA_TYPE,
+            code: CHAT_FILE_NOT_ALLOWED,
+            message: "Not a picture this server shows".to_string(),
+        });
+    };
+    let mut res = super::untrusted::file_response(data, mime, "preview");
+    res.headers_mut().insert(header::CACHE_CONTROL, HeaderValue::from_static("private, max-age=604800"));
+    Ok(res)
 }
 
 /// The bytes as a hardened file response (see `routes::untrusted`), a
