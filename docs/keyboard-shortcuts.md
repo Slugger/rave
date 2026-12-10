@@ -118,6 +118,14 @@ Ctrl+Shift+C (calendar) is left out: it opens the browser's developer tools. Ctr
 and Ctrl+L are the browser's reload and address bar keys; with the Thunderbird set they reply and
 forward while Rave has the focus (click the address bar first to use them for the browser).
 
+## Chat
+
+In a chat (experimental, `matrix` builds) these keys act on the message under the pointer or
+with the focus, whatever the shortcut set: `e` edit (your own message), `u` mark the chat unread,
+`l` copy a link to the message, Ctrl+Shift+S save or forget it, Ctrl+C copy its text (when no
+text is selected) and Delete delete it (your own, after asking). In the empty composer ↑ edits
+your last message in its place; there Esc cancels and Enter saves (Shift+Enter is a new line).
+
 ## Off
 
 No shortcuts at all, also not `?`, Esc in the message list or Ctrl+Enter in compose. Turn them
