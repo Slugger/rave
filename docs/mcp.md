@@ -283,9 +283,10 @@ How chat sending is kept safe:
 - **Exact chat id.** The tool takes the chat's id (from `chat_list_rooms` or `chat_search`),
   never a name to look up, so a similar name cannot send to the wrong chat. Muted chats are not
   excluded: you may ask an agent to answer in one.
-- **Your own Matrix account is read-only for agents.** Chats of an external Matrix account
-  (your identity on another homeserver, often in large public rooms) can be read and searched
-  but not sent in, and no direct chat is opened from them.
+- **Your own Matrix account is treated like the bridged chats.** Chats of an external Matrix
+  account (your identity on another homeserver, often in large public rooms) can be read,
+  searched and sent in, and direct chats can be opened from them, with the same limits and
+  activity log. Keep `chat.send` off if you do not want an agent to write there.
 - **Limits**: at most 10 chat messages a minute and 100 a day per token (`chat_open_direct`
   counts too), on top of the general call limit.
 - **Activity log**: a chat message is logged with the chat's id and network and whether it was
