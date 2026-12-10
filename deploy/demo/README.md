@@ -41,6 +41,7 @@ into the same inbox and loop). Both networks are
 | `seed/generate.py` | Makes the mailbox: ~2000 messages over three years (threads, newsletters, receipts with small generated PDF/DOCX/XLSX attachments, invitations, junk, drafts), 40 contacts and 40 calendar events. The PDFs are drawn with vector shapes and the PDF base fonts (2–7 KB each): invoices and receipts with a header band, addresses, an itemised table with VAT and totals and payment details, hosting invoices with a second page of usage as a bar chart, e-tickets, and 4–6 page A5 print proofs with crop marks. The newest mail includes 20 HTML messages of the usual shapes (newsletters, an order confirmation, shipping updates with a progress bar, an event invitation, a password reset and a security alert, a product update, a dark marketing mail and one with its own dark mode, a code-review thread from a shared notification address, flight, hotel, train and table bookings), and the meeting invitations are HTML too; their images are inline (`cid:`) PNGs drawn by the script, so nothing is fetched from elsewhere. Python standard library only; the same `--seed` and `--end-date` give byte-identical output. Only made-up people and reserved domains (`example.com/org/net`, `*.example`). Most inbox mail is addressed to two example connected accounts (see [Connected accounts](#connected-accounts)), listed in `accounts.json`. Tags are IMAP keywords on the messages, as another mail program would set them (Clients/Copperleaf, Clients/Harbor & Finch, Clients/Quillmark on client mail, Personal on friends' and family's mail, Follow up on a few recent unanswered client messages), listed with their names and colours in `tags.json`. |
 | `seed/seed_api.py` | Signs in through the API (the first sign-in, which also adds the example connected accounts), adds the contacts and events, names the identity, waits until Rave has synced and indexed the mailbox, then gives the tags Rave made from the keywords their names and colours from `tags.json`. |
 | `seed/warm_previews.py` | Converts every office attachment of the seed mailbox with the seed-time Gotenberg and writes the PDFs into the demo user's preview cache under Rave's keys. |
+| `seed/chat_seed.py` | Made-up chat for the demo user on a deploy/stack chat profile without real bridges (not used by `demo.sh`; the public demo is mail-only). See [Chat data](#chat-data). |
 | `demo.sh` | `setup` (once, as root: the state's own disk image), `seed`, `reset`, `guard`, `up`, `down`. `seed`, `reset`, `guard` and `up` hold a lock, so they never overlap; every start is followed by a check that Rave reports `demo` in `/api/health` (else Rave is stopped). |
 | `systemd/` | Timers: reset every hour on the hour, disk guard every 5 minutes at :02, :07, ... |
 | `test/iframe.html` | A local page that frames the demo twice (phone and desktop), as the docs site will. |
@@ -293,6 +294,43 @@ xdg-open "http://localhost:8099/iframe.html?src=http://localhost:3011/"
 ```
 
 `DEMO_COMPOSE_EXTRA="-f compose.local.yml" ./demo.sh down` stops it; `state/` holds the data.
+
+## Chat data
+
+`seed/chat_seed.py` gives a demo user believable chats, for screenshots and a chat-enabled demo:
+15 rooms over the last week on WhatsApp, Signal, Telegram, Slack (the studio's workspace with
+`#general`, `#random`, `#dev` and a DM) and plain Matrix, with the mail demo's people (Alex
+Morgan of Lumen & Pine, colleagues, clients, friends, family). DMs and groups, replies, a Slack
+thread, reactions, edited messages, mentions, three generated pictures and a sitemap sketch,
+a PDF proof, a few unread rooms and one muted. Python standard library only; pictures and the
+PDF come from `generate.py`'s helpers.
+
+It needs only the stack's chat profile (`COMPOSE_PROFILES=chat`, `MATRIX_MODE=internal`, and no
+bridges: `CHAT_BRIDGES=none`, starting `chat-init matrix rave dovecot` without the mautrix
+services) and the homeserver's port on the host, e.g. a compose override with
+`matrix: {ports: ["127.0.0.1:8008:8008"], networks: [chat, edge]}`. The rooms look as the
+mautrix bridges make them (`m.bridge` state, bridge bots, ghosts such as
+`@whatsapp_15550100112:chat.internal`), so Rave shows the network badges and filters; nothing
+connects to any network. The script registers an appservice of its own (`demoseed`, a
+non-exclusive namespace over the server's users) through the admin room, then acts as the ghosts
+and the demo user (`?user_id=`) and back-dates every event (`?ts=`).
+
+```sh
+./rave-stack adduser alex@example.com           # in deploy/stack
+# sign in to Rave as alex@example.com and open Chat once (registers @alex:chat.internal)
+docker run --rm -v <project>_chat-config:/c alpine cat /c/secrets/admin_password > admin_password
+python3 seed/chat_seed.py --user @alex:chat.internal --state chat-seed-state \
+    --admin-password-file admin_password            # the first time; later runs need no password
+python3 seed/chat_seed.py --user @alex:chat.internal --state chat-seed-state --reset   # again
+```
+
+`--state` keeps the appservice's tokens (`appservice.json`, mode 600). The newest messages are
+a few minutes to hours before `--end-date` (default: now), the rest spread over the days before.
+A second run refuses while seeded rooms exist; `--reset` (or `--reset-only`) has the demo user
+and the ghosts leave them first. Rave keeps listing rooms left from elsewhere until its chat
+store is made again, and Rave counts unread messages from the events it has received, so for
+clean unread counts run `--reset-only`, turn chat off and on for the user (`DELETE` then
+`POST /api/chat/connect/internal`, or Settings → Chat), then seed while Rave is connected.
 
 ## Threat model
 
