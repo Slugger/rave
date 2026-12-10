@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { RoomView } from "../RoomView";
@@ -84,6 +84,37 @@ describe("RoomView", () => {
     expect(screen.getByText("This message could not be decrypted")).toBeTruthy();
     await waitFor(() => expect(callsTo(fetchMock, "POST", `/chat/rooms/${enc}/read`)).toHaveLength(1));
     expect(JSON.parse(String(callsTo(fetchMock, "POST", `/chat/rooms/${enc}/read`)[0][1]?.body))).toEqual({ event_id: "$e4" });
+  });
+
+  it("shows the bridge's link previews as cards and leaves out the text of a picture-only unfurl", async () => {
+    setup([
+      msg(1, {
+        body: "https://example.com/a\n\n> 400x216px image",
+        formatted: '<a href="https://example.com/a">https://example.com/a</a><br><blockquote>400x216px image<br></blockquote>',
+      }),
+      msg(2, {
+        body: "look https://example.com/b",
+        link_previews: [
+          { index: 0, url: "https://example.com/b", title: "A page", description: "About it", site: "Example", image: { width: 400, height: 200, mimetype: "image/gif" } },
+          { index: 1, url: "javascript:alert(1)", title: "x", description: null, site: null, image: null },
+        ],
+        previews_event: "$edit2",
+      }),
+    ]);
+    await screen.findByText("A page");
+    expect(screen.queryByText(/400x216px image/)).toBeNull();
+    expect(screen.getAllByText("https://example.com/a").length).toBeGreaterThan(0);
+    // Only http(s) links get a card (the server drops others too).
+    const cards = screen.getAllByTestId("chat-link-preview");
+    expect(cards).toHaveLength(1);
+    const card = cards[0] as HTMLAnchorElement;
+    expect(card.href).toBe("https://example.com/b");
+    expect(card.rel).toBe("noopener noreferrer");
+    expect(card.target).toBe("_blank");
+    const img = within(card).getByTestId("chat-link-preview-image") as HTMLImageElement;
+    expect(img.src).toContain(`/chat/rooms/${enc}/media/${encodeURIComponent("$edit2")}?preview=0`);
+    expect(img.getAttribute("loading")).toBe("lazy");
+    expect(within(card).getByText("Example")).toBeTruthy();
   });
 
   it("renders formatted messages sanitized, plain ones with their line breaks", async () => {

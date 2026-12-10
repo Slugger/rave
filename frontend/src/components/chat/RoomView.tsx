@@ -3,7 +3,8 @@
 import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { ChevronLeft, CornerUpLeft, File, Film, Image as ImageIcon, Loader2, MessageSquareText, Music, X } from "lucide-react";
 import { ChatAvatar } from "./ChatAvatar";
-import { ChatMediaView } from "./ChatMedia";
+import { ChatMediaView, LinkPreviewCard } from "./ChatMedia";
+import { withoutUnfurlFallback } from "@/lib/chatMedia";
 import { dropHandlers, useChatFiles, type PendingFile } from "./ChatFiles";
 import { Composer, type ComposerSend } from "./Composer";
 import { toast } from "sonner";
@@ -81,10 +82,24 @@ function MessageContent({ m, room }: { m: ChatMessage; room: string }) {
   );
 }
 
+/** A text message, without the bridge's text for a picture-only unfurl, and its link previews. */
+function MessageText({ m, room }: { m: ChatMessage; room: string }) {
+  const { body, formatted } = withoutUnfurlFallback(m.body ?? "", m.formatted);
+  const previews = m.link_previews ?? [];
+  const previewsEvent = m.previews_event || m.event_id;
+  return (
+    <>
+      <MessageBody body={body} formatted={formatted} />
+      {previewsEvent &&
+        previews.map((p) => <LinkPreviewCard key={`${p.index}-${p.url}`} room={room} eventId={previewsEvent} preview={p} />)}
+    </>
+  );
+}
+
 function MessageInner({ m, room }: { m: ChatMessage; room: string }) {
   const labelOf = useShownLabel();
   const label = labelOf(m);
-  if (label === null) return <MessageBody body={m.body ?? ""} formatted={m.formatted} />;
+  if (label === null) return <MessageText m={m} room={room} />;
   if ((m.kind === "media" || m.kind === "sticker") && m.media && m.event_id) {
     return (
       <div data-testid="chat-media" data-msgtype={m.media.msgtype}>

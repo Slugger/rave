@@ -189,6 +189,21 @@ export interface ChatMessage extends ChatShown {
   thread_root?: string | null;
   /** On a thread's first message: how many answers the server counts. */
   thread_replies?: number | null;
+  /** The bridge's previews of links in the message (older servers leave it out). */
+  link_previews?: ChatLinkPreview[];
+  /** The event (the message or its edit) whose previews these are: their pictures are asked for by it. */
+  previews_event?: string | null;
+}
+
+/** A link preview as the bridge sent it (`com.beeper.linkpreviews`); nothing is fetched from the link. */
+export interface ChatLinkPreview {
+  /** Its place among the message's previews: the picture is `?preview=<index>`. */
+  index: number;
+  url: string;
+  title: string | null;
+  description: string | null;
+  site: string | null;
+  image: { width: number | null; height: number | null; mimetype: string | null } | null;
 }
 
 /** The message a message answers, as far as it could be loaded (sender null: not loaded). */

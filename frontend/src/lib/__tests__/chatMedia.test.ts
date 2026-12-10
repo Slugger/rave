@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { chatFileForm, chatMediaUrl, checkChatFile, fitBox, isInlineImage, MAX_CHAT_UPLOAD, msgtypeFor } from "@/lib/chatMedia";
+import { chatFileForm, chatMediaUrl, checkChatFile, fitBox, isInlineImage, MAX_CHAT_UPLOAD, msgtypeFor, withoutUnfurlFallback } from "@/lib/chatMedia";
 import type { RoomFeatures } from "@/types/chat";
 
 const FEATURES: RoomFeatures = {
@@ -59,5 +59,17 @@ describe("chat media helpers", () => {
     expect(fitBox(100, 50)).toEqual({ width: 100, height: 50 });
     expect(fitBox(1000, 10)).toEqual({ width: 320, height: 48 });
     expect(fitBox(null, 10)).toBeNull();
+  });
+});
+
+describe("withoutUnfurlFallback", () => {
+  it("drops only a trailing picture-only unfurl quote", () => {
+    expect(withoutUnfurlFallback("x\n\n> 400x216px image", "<p>x</p><br><blockquote>400x216px image<br></blockquote>")).toEqual({ body: "x", formatted: "<p>x</p>" });
+    expect(withoutUnfurlFallback("x", null)).toEqual({ body: "x", formatted: null });
+    // A quote someone wrote stays, and so does one in the middle.
+    expect(withoutUnfurlFallback("> a 400x216px image of me", "<blockquote>a 400x216px image of me</blockquote>").formatted).toBe(
+      "<blockquote>a 400x216px image of me</blockquote>",
+    );
+    expect(withoutUnfurlFallback("", "<blockquote>400x216px image</blockquote><p>after</p>").formatted).toBe("<blockquote>400x216px image</blockquote><p>after</p>");
   });
 });
