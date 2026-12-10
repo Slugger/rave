@@ -1,8 +1,10 @@
 "use client";
 
-import { ChevronLeft, ChevronRight, Plus, Calendar } from "lucide-react";
+import { ChevronLeft, ChevronRight, Plus, Calendar, CalendarPlus } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { useCalendarStore } from "@/stores/useCalendarStore";
+import { useSubscriptionDialog } from "@/hooks/useCalendarSubscriptions";
+import { DrawerItem, TabDrawer } from "@/components/shared/TabDrawer";
 import {
   formatMonthYear,
   formatDayHeader,
@@ -44,6 +46,19 @@ export function CalendarHeader({ onPrev, onNext, onToday }: CalendarHeaderProps)
 
   return (
     <div className="flex items-center gap-2 border-b border-border px-3 py-2 md:px-4 md:py-3">
+      {/* Where the nav rail is hidden: subscriptions and Settings → Calendars. */}
+      <TabDrawer title={t("title")} settingsTab="calendars" className="-my-2 -ml-2.5 md:-my-3">
+        {(close) => (
+          <DrawerItem
+            icon={<CalendarPlus className="size-4" />}
+            label={t("subscriptions.dialogAdd")}
+            onClick={() => {
+              close();
+              useSubscriptionDialog.getState().openNew();
+            }}
+          />
+        )}
+      </TabDrawer>
       {/* Calendar icon - desktop only shows label */}
       <div className="hidden items-center gap-2 md:flex">
         <Calendar className="size-5 text-primary" />

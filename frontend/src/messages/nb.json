@@ -2535,7 +2535,8 @@
     "moveToTrash": "Flytt til papirkurven",
     "plainText": "Ren tekst",
     "reply": "Svar",
-    "unsnooze": "Avbryt utsettelse"
+    "unsnooze": "Avbryt utsettelse",
+    "openMenu": "Åpne meny"
   },
   "folderTree": {
     "cancelRename": "Avbryt navneendring",
@@ -3785,6 +3786,8 @@
     "notifyButton": "Varsler: {state}",
     "notifyOffLabel": "Varsler av",
     "notifyMentionsLabel": "Bare omtaler og svar",
-    "notifySnoozedLabel": "Dempet en stund"
+    "notifySnoozedLabel": "Dempet en stund",
+    "savedMessages": "Lagrede meldinger",
+    "chatSettings": "Chatinnstillinger"
   }
 }

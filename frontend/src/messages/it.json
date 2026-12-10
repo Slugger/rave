@@ -2535,7 +2535,8 @@
     "moveToTrash": "Sposta nel Cestino",
     "plainText": "Testo semplice",
     "reply": "Rispondi",
-    "unsnooze": "Annulla posticipo"
+    "unsnooze": "Annulla posticipo",
+    "openMenu": "Apri menu"
   },
   "folderTree": {
     "cancelRename": "Annulla rinomina",
@@ -3785,6 +3786,8 @@
     "notifyButton": "Notifiche: {state}",
     "notifyOffLabel": "Notifiche disattivate",
     "notifyMentionsLabel": "Solo menzioni e risposte",
-    "notifySnoozedLabel": "Silenziato per un po’"
+    "notifySnoozedLabel": "Silenziato per un po’",
+    "savedMessages": "Messaggi salvati",
+    "chatSettings": "Impostazioni chat"
   }
 }

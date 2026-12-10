@@ -47,6 +47,7 @@ import { AnimatedDiv } from "@/lib/motion/AnimatedDiv";
 import type { Contact, ContactBook } from "@/types/contact";
 import { useTranslations } from "@/lib/i18n";
 import { useServerCapability } from "@/hooks/usePgp";
+import { TabDrawer } from "@/components/shared/TabDrawer";
 
 export function ContactsPanel() {
   const t = useTranslations("contacts");
@@ -270,7 +271,9 @@ export function ContactsPanel() {
         {/* Header */}
         <div className="flex items-center justify-between border-b border-border px-4 py-3">
           <div className="flex items-center gap-2">
-            <Users className="size-5 text-primary" />
+            {/* Where the nav rail is hidden the ☰ takes the icon's place. */}
+            <TabDrawer title={t("title")} className="-my-2 -ml-3" />
+            <Users className="hidden size-5 text-primary lg:block" />
             <h1 className="text-base font-semibold text-foreground">{t("title")}</h1>
           </div>
           <div className="flex items-center gap-1">

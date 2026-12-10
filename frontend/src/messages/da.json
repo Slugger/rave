@@ -2535,7 +2535,8 @@
     "moveToTrash": "Flyt til papirkurven",
     "plainText": "Almindelig tekst",
     "reply": "Svar",
-    "unsnooze": "Fortryd udsættelse"
+    "unsnooze": "Fortryd udsættelse",
+    "openMenu": "Åbn menu"
   },
   "folderTree": {
     "cancelRename": "Annuller omdøbning",
@@ -3785,6 +3786,8 @@
     "notifyButton": "Notifikationer: {state}",
     "notifyOffLabel": "Notifikationer fra",
     "notifyMentionsLabel": "Kun omtaler og svar",
-    "notifySnoozedLabel": "Lyden er slået fra et stykke tid"
+    "notifySnoozedLabel": "Lyden er slået fra et stykke tid",
+    "savedMessages": "Gemte beskeder",
+    "chatSettings": "Chatindstillinger"
   }
 }

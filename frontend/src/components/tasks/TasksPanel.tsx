@@ -24,6 +24,7 @@ import type { Task, TaskList } from "@/types/task";
 import { AccountIcon, KeptBadge, ReadOnlyMark, SEARCH_LIMIT } from "./ListSource";
 import { TaskDetail } from "./TaskDetail";
 import { dueTime, isOverdue, priorityLevel, taskRows } from "./taskUtils";
+import { TabDrawer } from "@/components/shared/TabDrawer";
 
 /** Rave's own lists first, then each account's lists under its name. */
 export function groupLists(lists: TaskList[]): { account: string | null; lists: TaskList[] }[] {
@@ -205,6 +206,7 @@ function ListsNav({
   results?: ReactNode;
 }) {
   const t = useTranslations("tasks");
+  const tn = useTranslations("nav");
   const create = useCreateTaskList();
   const [adding, setAdding] = useState(false);
   const [name, setName] = useState("");
@@ -225,7 +227,10 @@ function ListsNav({
   return (
     <nav aria-label={t("lists")} className="flex h-full min-h-0 flex-col" data-testid="task-lists-nav">
       <div className="flex items-center justify-between border-b border-border px-4 py-3">
-        <h2 className="text-sm font-semibold">{t("lists")}</h2>
+        <div className="flex min-w-0 items-center gap-1">
+          <TabDrawer title={tn("tasks")} className="-my-2 -ml-3" />
+          <h2 className="text-sm font-semibold">{t("lists")}</h2>
+        </div>
         <Button variant="ghost" size="icon" aria-label={t("newList")} onClick={() => setAdding((a) => !a)}>
           <Plus className="size-4" />
         </Button>

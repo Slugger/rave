@@ -202,9 +202,7 @@ describe("CalendarPanel swipe (phone)", () => {
 
   it("the next button slides the neighbour in the same way", () => {
     const { track } = setup("month");
-    const buttons = screen.getAllByRole("button");
-    // [Today, prev, next, M, W, D, + Event]
-    fireEvent.click(buttons[2]);
+    fireEvent.click(screen.getByRole("button", { name: "Next" }));
     expect(track().style.transform).toBe("translateX(-100%)");
     act(() => vi.advanceTimersByTime(300));
     expect(ymd(useCalendarStore.getState().selectedDate)).toBe("2027-1-4");
@@ -213,7 +211,7 @@ describe("CalendarPanel swipe (phone)", () => {
 
   it("a second tap during the slide finishes it and slides on", () => {
     setup("day");
-    const prev = screen.getAllByRole("button")[1];
+    const prev = screen.getByRole("button", { name: "Previous" });
     fireEvent.click(prev);
     fireEvent.click(prev);
     act(() => vi.advanceTimersByTime(300));
@@ -241,7 +239,7 @@ describe("CalendarPanel swipe (phone)", () => {
     touch(area, "touchend");
     expect(ymd(useCalendarStore.getState().selectedDate)).toBe("2026-12-7");
     expect(track().style.transform).toBe("");
-    fireEvent.click(screen.getAllByRole("button")[2]);
+    fireEvent.click(screen.getByRole("button", { name: "Next" }));
     expect(ymd(useCalendarStore.getState().selectedDate)).toBe("2026-12-10");
   });
 

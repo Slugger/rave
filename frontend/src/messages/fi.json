@@ -2535,7 +2535,8 @@
     "moveToTrash": "Siirrä roskakoriin",
     "plainText": "Pelkkä teksti",
     "reply": "Vastaa",
-    "unsnooze": "Peru torkutus"
+    "unsnooze": "Peru torkutus",
+    "openMenu": "Avaa valikko"
   },
   "folderTree": {
     "cancelRename": "Peruuta uudelleennimeäminen",
@@ -3785,6 +3786,8 @@
     "notifyButton": "Ilmoitukset: {state}",
     "notifyOffLabel": "Ilmoitukset pois",
     "notifyMentionsLabel": "Vain maininnat ja vastaukset",
-    "notifySnoozedLabel": "Mykistetty hetkeksi"
+    "notifySnoozedLabel": "Mykistetty hetkeksi",
+    "savedMessages": "Tallennetut viestit",
+    "chatSettings": "Chatin asetukset"
   }
 }

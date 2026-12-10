@@ -2535,7 +2535,8 @@
     "moveToTrash": "Flytta till papperskorgen",
     "plainText": "Oformaterad text",
     "reply": "Svara",
-    "unsnooze": "Avsluta snooze"
+    "unsnooze": "Avsluta snooze",
+    "openMenu": "Öppna meny"
   },
   "folderTree": {
     "cancelRename": "Avbryt namnbytet",
@@ -3785,6 +3786,8 @@
     "notifyButton": "Aviseringar: {state}",
     "notifyOffLabel": "Aviseringar av",
     "notifyMentionsLabel": "Bara omnämnanden och svar",
-    "notifySnoozedLabel": "Tystad en stund"
+    "notifySnoozedLabel": "Tystad en stund",
+    "savedMessages": "Sparade meddelanden",
+    "chatSettings": "Chattinställningar"
   }
 }

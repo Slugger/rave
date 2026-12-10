@@ -2535,7 +2535,8 @@
     "moveToTrash": "Naar prullenbak verplaatsen",
     "plainText": "Platte tekst",
     "reply": "Beantwoorden",
-    "unsnooze": "Niet meer uitstellen"
+    "unsnooze": "Niet meer uitstellen",
+    "openMenu": "Menu openen"
   },
   "folderTree": {
     "cancelRename": "Naam wijzigen annuleren",
@@ -3785,6 +3786,8 @@
     "notifyButton": "Meldingen: {state}",
     "notifyOffLabel": "Meldingen uit",
     "notifyMentionsLabel": "Alleen vermeldingen en antwoorden",
-    "notifySnoozedLabel": "Tijdelijk gedempt"
+    "notifySnoozedLabel": "Tijdelijk gedempt",
+    "savedMessages": "Opgeslagen berichten",
+    "chatSettings": "Chatinstellingen"
   }
 }

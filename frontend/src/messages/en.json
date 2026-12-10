@@ -2535,7 +2535,8 @@
     "moveToTrash": "Move to Trash",
     "plainText": "Plain text",
     "reply": "Reply",
-    "unsnooze": "Unsnooze"
+    "unsnooze": "Unsnooze",
+    "openMenu": "Open menu"
   },
   "folderTree": {
     "cancelRename": "Cancel rename",
@@ -3785,6 +3786,8 @@
     "notifyButton": "Notifications: {state}",
     "notifyOffLabel": "Notifications off",
     "notifyMentionsLabel": "Mentions and replies only",
-    "notifySnoozedLabel": "Muted for a while"
+    "notifySnoozedLabel": "Muted for a while",
+    "savedMessages": "Saved messages",
+    "chatSettings": "Chat settings"
   }
 }

@@ -10,6 +10,7 @@ import { useUiStore } from "@/stores/useUiStore";
 import { ResizeHandle } from "@/components/shared/ResizeHandle";
 import { Invites } from "./Invites";
 import { RoomList } from "./RoomList";
+import { ChatTabMenu } from "./ChatTabMenu";
 import { RoomView } from "./RoomView";
 
 /** The chat list's width limits, and the least left for the open chat. */
@@ -82,6 +83,7 @@ export function ChatPanel() {
             messageSearch
             query={searchQuery}
             onQueryChange={setSearchQuery}
+            menu={(showSaved) => <ChatTabMenu invites={data?.invite_list?.length ?? 0} onSaved={showSaved} />}
           />
         </div>
       )}

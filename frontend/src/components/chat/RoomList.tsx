@@ -145,6 +145,7 @@ export function RoomList({
   messageSearch = false,
   query: shownQuery,
   onQueryChange,
+  menu,
 }: {
   rooms: ChatRoom[];
   loading: boolean;
@@ -156,6 +157,8 @@ export function RoomList({
   /** What is typed in the field, when kept outside (else here). */
   query?: string;
   onQueryChange?: (query: string) => void;
+  /** Before the title: the tab's ☰ (ChatTabMenu), given a way to show the saved messages. */
+  menu?: (showSaved: () => void) => React.ReactNode;
 }) {
   const t = useTranslations("chat");
   const [filter, setFilter] = useState<ChatFilter | null>(null);
@@ -176,7 +179,13 @@ export function RoomList({
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       <div className="space-y-2 border-b border-border p-3">
-        <h1 className="text-lg font-semibold">{t("title")}</h1>
+        <div className="flex items-center">
+          {menu?.(() => {
+            setFilter(null);
+            setSaved(true);
+          })}
+          <h1 className="text-lg font-semibold">{t("title")}</h1>
+        </div>
         <div role="group" aria-label={t("filters")} className="flex flex-wrap gap-1.5">
           <FilterButton active={filter === "people"} onClick={() => toggle("people")}>
             {t("people")}

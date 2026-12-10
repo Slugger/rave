@@ -2535,7 +2535,8 @@
     "moveToTrash": "Placer dans la corbeille",
     "plainText": "Texte brut",
     "reply": "Répondre",
-    "unsnooze": "Sortir de l’attente"
+    "unsnooze": "Sortir de l’attente",
+    "openMenu": "Ouvrir le menu"
   },
   "folderTree": {
     "cancelRename": "Annuler le renommage",
@@ -3785,6 +3786,8 @@
     "notifyButton": "Notifications : {state}",
     "notifyOffLabel": "Notifications désactivées",
     "notifyMentionsLabel": "Mentions et réponses uniquement",
-    "notifySnoozedLabel": "Coupé temporairement"
+    "notifySnoozedLabel": "Coupé temporairement",
+    "savedMessages": "Messages enregistrés",
+    "chatSettings": "Paramètres du chat"
   }
 }
