@@ -1,6 +1,8 @@
 pub mod app_tokens;
 pub mod calendar;
 pub mod calendar_series;
+#[cfg_attr(not(feature = "matrix"), allow(dead_code))]
+pub mod chat_snooze;
 pub mod mcp_audit;
 pub mod mfa;
 #[cfg(feature = "stickers")]

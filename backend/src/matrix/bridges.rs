@@ -83,6 +83,23 @@ pub fn own_ghosts(cfg: &BridgeConfig, whoami: &Value, server_name: &str) -> Vec<
         .unwrap_or_default()
 }
 
+/// The user's network logins on a bridge (from whoami) by their ghost:
+/// ghost → login key (`whatsapp:46700000000`, see [`super::mute::login_key`];
+/// the network as rooms name it, `slack` for `slackgo`).
+pub fn own_logins(cfg: &BridgeConfig, whoami: &Value, server_name: &str) -> Vec<(String, String)> {
+    let network = super::rooms::canonical_network(whoami["network"]["network_id"].as_str().unwrap_or(&cfg.id)).to_string();
+    whoami["logins"]
+        .as_array()
+        .map(|logins| {
+            logins
+                .iter()
+                .filter_map(|l| l["id"].as_str().filter(|id| !id.is_empty()))
+                .map(|id| (format!("{}{}:{server_name}", cfg.ghost_prefix, id.to_lowercase()), super::mute::login_key(&network, id)))
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
 /// Parse and check `bridges.json`.
 pub fn parse_bridges(text: &str) -> Result<Vec<BridgeConfig>, String> {
     let bridges: Vec<BridgeConfig> = serde_json::from_str(text).map_err(|e| format!("bridges.json: {e}"))?;
@@ -890,6 +907,14 @@ mod tests {
         let w = json!({"logins": [{"id": "46700000000"}, {"id": ""}, {"name": "x"}]});
         assert_eq!(own_ghosts(&cfg, &w, "chat.example.com"), vec!["@whatsapp_46700000000:chat.example.com"]);
         assert!(own_ghosts(&cfg, &json!({}), "chat.example.com").is_empty());
+        let w = json!({"network": {"network_id": "whatsapp"}, "logins": [{"id": "46700000000"}, {"id": "46700000001"}]});
+        assert_eq!(
+            own_logins(&cfg, &w, "chat.example.com"),
+            vec![
+                ("@whatsapp_46700000000:chat.example.com".to_string(), "whatsapp:46700000000".to_string()),
+                ("@whatsapp_46700000001:chat.example.com".to_string(), "whatsapp:46700000001".to_string()),
+            ]
+        );
     }
 
     #[tokio::test]

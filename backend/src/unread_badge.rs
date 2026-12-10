@@ -24,15 +24,45 @@ pub fn counts(f: &CachedFolder) -> bool {
     !SKIP_NAMES.contains(&name.as_str()) && !SKIP_NAMES.contains(&leaf)
 }
 
-/// Whether a chat room's unread messages count on the Chat icon and the app
-/// badge (as `frontend/src/lib/chatBadge.ts`; both tested against
-/// `chatBadge.cases.json`): not muted in Matrix, not low priority, and not on
-/// a network whose notifications are off (Settings → Chat; `None` is a
-/// Matrix room not bridged, `matrix`).
+/// Whether a chat room's network or network logins have their
+/// notifications off (Settings → Chat): its network (`None` is a Matrix room
+/// not bridged, `matrix`) is in `muted_networks`, or it is in at least one of
+/// the user's network logins (`whatsapp:46700000000`) and all of them are in
+/// `muted_logins` (a group both WhatsApp numbers are in still notifies when
+/// only one is muted).
 #[cfg_attr(not(feature = "matrix"), allow(dead_code))]
-pub fn chat_room_counts(muted: bool, low_priority: bool, network: Option<&str>, muted_networks: &[String]) -> bool {
+pub fn chat_source_muted(network: Option<&str>, logins: &[String], muted_networks: &[String], muted_logins: &[String]) -> bool {
     let network = network.unwrap_or("matrix").to_lowercase();
-    !muted && !low_priority && !muted_networks.contains(&network)
+    muted_networks.contains(&network) || (!logins.is_empty() && logins.iter().all(|l| muted_logins.contains(&l.to_lowercase())))
+}
+
+/// How many of a chat room's unread messages count on the Chat icon and the
+/// app badge (as `frontend/src/lib/chatBadge.ts`; both tested against
+/// `chatBadge.cases.json`). `notify` is the room's notification level
+/// (`all`, `mentions`, `off`; a snoozed room is `off`): none for `off`, low
+/// priority rooms and rooms whose network or login is muted
+/// ([`chat_source_muted`]); for `mentions` only what notifies (mentions and
+/// keywords: the push rules' count); else what the row shows.
+#[cfg_attr(not(feature = "matrix"), allow(dead_code))]
+pub struct ChatBadgeRoom<'a> {
+    pub notify: &'a str,
+    pub low_priority: bool,
+    pub network: Option<&'a str>,
+    pub logins: &'a [String],
+    pub unread: u64,
+    pub notifications: u64,
+}
+
+#[cfg_attr(not(feature = "matrix"), allow(dead_code))]
+pub fn chat_room_badge(r: &ChatBadgeRoom<'_>, muted_networks: &[String], muted_logins: &[String]) -> u64 {
+    if r.low_priority || chat_source_muted(r.network, r.logins, muted_networks, muted_logins) {
+        return 0;
+    }
+    match r.notify {
+        "off" => 0,
+        "mentions" => r.notifications,
+        _ => chat_room_unread(r.unread, r.notifications),
+    }
 }
 
 /// A chat room's unread count as its row shows it.
@@ -90,6 +120,8 @@ mod tests {
     struct ChatCase {
         why: String,
         muted_networks: Vec<String>,
+        #[serde(default)]
+        muted_logins: Vec<String>,
         rooms: Vec<ChatRoom>,
         unread: u64,
     }
@@ -97,8 +129,13 @@ mod tests {
     #[derive(Deserialize)]
     struct ChatRoom {
         network: Option<String>,
+        /// Older room lists: `muted` only.
         #[serde(default)]
         muted: bool,
+        #[serde(default)]
+        notify: Option<String>,
+        #[serde(default)]
+        logins: Vec<String>,
         #[serde(default)]
         low_priority: bool,
         unread: u64,
@@ -114,8 +151,18 @@ mod tests {
             let n: u64 = case
                 .rooms
                 .iter()
-                .filter(|r| chat_room_counts(r.muted, r.low_priority, r.network.as_deref(), &case.muted_networks))
-                .map(|r| chat_room_unread(r.unread, r.notifications))
+                .map(|r| {
+                    let notify = r.notify.as_deref().unwrap_or(if r.muted { "off" } else { "all" });
+                    let room = ChatBadgeRoom {
+                        notify,
+                        low_priority: r.low_priority,
+                        network: r.network.as_deref(),
+                        logins: &r.logins,
+                        unread: r.unread,
+                        notifications: r.notifications,
+                    };
+                    chat_room_badge(&room, &case.muted_networks, &case.muted_logins)
+                })
                 .sum();
             assert_eq!(n, case.unread, "{}", case.why);
         }

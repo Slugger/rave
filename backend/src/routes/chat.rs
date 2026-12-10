@@ -35,7 +35,12 @@
 //!   `{id, name, encrypted, direct, is_group, network (null for the internal
 //!   account's plain Matrix rooms, `matrix` for an external account's),
 //!   account ("main"|"external"), homeserver (the external account's server
-//!   name, else null), unread, notifications, muted, low_priority, ts, last,
+//!   name, else null), unread, notifications, notify ("all"|"mentions"|
+//!   "off": the notification level, `off` while snoozed), notify_custom (the
+//!   user's own level for the room, not the default), snoozed_until (ms or
+//!   null), muted (`notify` is off), logins (the user's network logins the
+//!   room is in, `whatsapp:46700000000`; see [`super::chat_notify`] and
+//!   [`crate::matrix::mute`]), low_priority, ts, last,
 //!   avatar (the room's picture, else in a chat with one person theirs: a
 //!   path under `/api`, `/chat/avatar?account=…&mxc=…`, to which the web app
 //!   adds `&size=48|96`; or null),
@@ -910,7 +915,7 @@ pub async fn bridges(Extension(session): Extension<SessionState>) -> Result<Resp
                         "login_flows": flows,
                         // Flattened: `state` is the bridge's state_event string
                         // (CONNECTED, BAD_CREDENTIALS, ...), not its state object.
-                        "logins": login_list(&w["logins"]),
+                        "logins": with_mute_keys(login_list(&w["logins"]), w["network"]["network_id"].as_str().unwrap_or(&b.id)),
                         "active_login": active,
                     })
                 }
@@ -1037,6 +1042,19 @@ fn login_list(v: &serde_json::Value) -> serde_json::Value {
     )
 }
 
+/// Each login with its `mute_key` (`whatsapp:46700000000`): what Settings →
+/// Chat puts in `chat_muted_logins` to mute that login's chats, as the rooms'
+/// `logins` name it.
+fn with_mute_keys(mut list: serde_json::Value, network: &str) -> serde_json::Value {
+    let network = crate::matrix::rooms::canonical_network(network);
+    for l in list.as_array_mut().into_iter().flatten() {
+        if let Some(id) = l["id"].as_str().filter(|id| !id.is_empty()) {
+            l["mute_key"] = json!(crate::matrix::mute::login_key(network, id));
+        }
+    }
+    list
+}
+
 #[cfg(test)]
 mod login_list_tests {
     use super::login_list;
@@ -1057,6 +1075,8 @@ mod login_list_tests {
         assert_eq!(login_list(&json!(null)), json!([]));
         assert_eq!(login_list(&json!([{"id": "1", "state": {"state_event": "LOGGED_OUT"}}]))[0]["state"], "LOGGED_OUT");
         assert_eq!(login_list(&json!([{"id": "1"}]))[0]["state"], "UNKNOWN");
+        let keyed = super::with_mute_keys(login_list(&json!([{"id": "T1-U2"}, {"id": ""}])), "slackgo");
+        assert_eq!((keyed[0]["mute_key"].as_str(), keyed[1].get("mute_key")), (Some("slack:t1-u2"), None));
     }
 }
 
