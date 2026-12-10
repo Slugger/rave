@@ -16,6 +16,24 @@ BINARY=mautrix-$BRIDGE
 . "/chat-config/$BRIDGE/bridge.env"
 export BRIDGE SERVER_NAME PORT AS_TOKEN HS_TOKEN SHARED_SECRET DOUBLE_PUPPET_TOKEN
 
+# How many messages a new room gets from the network's history
+# (CHAT_BACKFILL_MESSAGES, default 1000; per bridge CHAT_BACKFILL_<BRIDGE>,
+# e.g. CHAT_BACKFILL_SLACK=5000). Only rooms the bridge creates from now on:
+# a Matrix room can't take older messages before its first ones (that needs
+# Beeper's batch send, which Continuwuity lacks), so an existing room gets
+# more history only by being made again (bridge command delete-portal).
+# WhatsApp takes its history from the phone, Signal gives none.
+BRIDGE_UPPER=$(echo "$BRIDGE" | tr '[:lower:]-' '[:upper:]_')
+BACKFILL=$(eval echo "\${CHAT_BACKFILL_$BRIDGE_UPPER:-}")
+BACKFILL=${BACKFILL:-${CHAT_BACKFILL_MESSAGES:-1000}}
+case "$BACKFILL" in *[!0-9]*|'') echo "mautrix-$BRIDGE: CHAT_BACKFILL is not a number: $BACKFILL" >&2; exit 1 ;; esac
+# Threads: a tenth of it, at least 50.
+THREAD_BACKFILL=$((BACKFILL / 10 > 50 ? BACKFILL / 10 : 50))
+# Bridge admins (CHAT_BRIDGE_ADMINS, comma-separated Matrix IDs, e.g.
+# @admin:chat.internal): may run the bridge's admin commands such as
+# delete-portal in a room. Everyone else on the server is a plain user.
+export BACKFILL THREAD_BACKFILL CHAT_BRIDGE_ADMINS="${CHAT_BRIDGE_ADMINS:-}"
+
 cp "/chat-config/$BRIDGE/registration.yaml" /data/registration.yaml
 [ -f /data/config.yaml ] || "/usr/bin/$BINARY" -e -c /data/config.yaml
 
@@ -52,16 +70,19 @@ yq -I4 e -i '
   .logging.min_level = "info" |
   .logging.writers = [{"type": "stdout", "format": "pretty"}] |
   .backfill.enabled = true |
-  .backfill.max_initial_messages = 50 |
+  .backfill.max_initial_messages = (strenv(BACKFILL) | tonumber) |
   .backfill.max_catchup_messages = 500 |
-  .backfill.threads.max_initial_messages = 50 |
+  .backfill.threads.max_initial_messages = (strenv(THREAD_BACKFILL) | tonumber) |
   .backfill.queue.enabled = false
 ' /data/config.yaml
+for ADMIN in $(echo "$CHAT_BRIDGE_ADMINS" | tr ',' ' '); do
+  ADMIN="$ADMIN" yq -I4 e -i '.bridge.permissions[strenv(ADMIN)] = "admin"' /data/config.yaml
+done
 
 # Per network: the name the other side shows for this device, how many
 # conversations become rooms at once after a login (about 100, like
-# WhatsApp; the others when a message arrives, each with its last 50
-# messages from the backfill above), and ghost names without a network
+# WhatsApp; the others when a message arrives, each with its last messages from the
+# backfill above), and ghost names without a network
 # suffix such as " (WA)" or " (LinkedIn)": Rave shows the network itself.
 # Never the phone's contact names where ghosts are shared by every user of
 # the server (WhatsApp, Signal, Telegram; WhatsApp and Signal only with

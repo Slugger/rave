@@ -292,6 +292,9 @@ services:
         - chat-out
     environment:
       BRIDGE: whatsapp
+      CHAT_BACKFILL_MESSAGES: ${CHAT_BACKFILL_MESSAGES:-1000}
+      CHAT_BACKFILL_WHATSAPP: ${CHAT_BACKFILL_WHATSAPP:-}
+      CHAT_BRIDGE_ADMINS: ${CHAT_BRIDGE_ADMINS:-}
       CONTACT_NAMES: ${CHAT_CONTACT_NAMES:-false}
     volumes:
       - ./chat/bridge-start.sh:/stack/bridge-start.sh:ro
@@ -310,6 +313,9 @@ services:
     entrypoint: ["sh", "/stack/bridge-start.sh"]
     environment:
       BRIDGE: signal
+      CHAT_BACKFILL_MESSAGES: ${CHAT_BACKFILL_MESSAGES:-1000}
+      CHAT_BACKFILL_SIGNAL: ${CHAT_BACKFILL_SIGNAL:-}
+      CHAT_BRIDGE_ADMINS: ${CHAT_BRIDGE_ADMINS:-}
       CONTACT_NAMES: ${CHAT_CONTACT_NAMES:-false}
     volumes:
       - ./chat/bridge-start.sh:/stack/bridge-start.sh:ro
@@ -328,6 +334,9 @@ services:
     profiles: ["telegram"]
     environment:
       BRIDGE: telegram
+      CHAT_BACKFILL_MESSAGES: ${CHAT_BACKFILL_MESSAGES:-1000}
+      CHAT_BACKFILL_TELEGRAM: ${CHAT_BACKFILL_TELEGRAM:-}
+      CHAT_BRIDGE_ADMINS: ${CHAT_BRIDGE_ADMINS:-}
       # The app id and hash from https://my.telegram.org/apps.
       TELEGRAM_API_ID: ${TELEGRAM_API_ID:-}
       TELEGRAM_API_HASH: ${TELEGRAM_API_HASH:-}
@@ -342,6 +351,9 @@ services:
     profiles: ["gmessages"]
     environment:
       BRIDGE: gmessages
+      CHAT_BACKFILL_MESSAGES: ${CHAT_BACKFILL_MESSAGES:-1000}
+      CHAT_BACKFILL_GMESSAGES: ${CHAT_BACKFILL_GMESSAGES:-}
+      CHAT_BRIDGE_ADMINS: ${CHAT_BRIDGE_ADMINS:-}
     volumes:
       - ./chat/bridge-start.sh:/stack/bridge-start.sh:ro
       - chat-config:/chat-config:ro
@@ -355,6 +367,9 @@ services:
     profiles: ["facebook"]
     environment:
       BRIDGE: facebook
+      CHAT_BACKFILL_MESSAGES: ${CHAT_BACKFILL_MESSAGES:-1000}
+      CHAT_BACKFILL_FACEBOOK: ${CHAT_BACKFILL_FACEBOOK:-}
+      CHAT_BRIDGE_ADMINS: ${CHAT_BRIDGE_ADMINS:-}
     volumes:
       - ./chat/bridge-start.sh:/stack/bridge-start.sh:ro
       - chat-config:/chat-config:ro
@@ -366,6 +381,9 @@ services:
     profiles: ["instagram"]
     environment:
       BRIDGE: instagram
+      CHAT_BACKFILL_MESSAGES: ${CHAT_BACKFILL_MESSAGES:-1000}
+      CHAT_BACKFILL_INSTAGRAM: ${CHAT_BACKFILL_INSTAGRAM:-}
+      CHAT_BRIDGE_ADMINS: ${CHAT_BRIDGE_ADMINS:-}
     volumes:
       - ./chat/bridge-start.sh:/stack/bridge-start.sh:ro
       - chat-config:/chat-config:ro
@@ -377,6 +395,9 @@ services:
     profiles: ["slack"]
     environment:
       BRIDGE: slack
+      CHAT_BACKFILL_MESSAGES: ${CHAT_BACKFILL_MESSAGES:-1000}
+      CHAT_BACKFILL_SLACK: ${CHAT_BACKFILL_SLACK:-}
+      CHAT_BRIDGE_ADMINS: ${CHAT_BRIDGE_ADMINS:-}
     volumes:
       - ./chat/bridge-start.sh:/stack/bridge-start.sh:ro
       - chat-config:/chat-config:ro
@@ -388,6 +409,9 @@ services:
     profiles: ["linkedin"]
     environment:
       BRIDGE: linkedin
+      CHAT_BACKFILL_MESSAGES: ${CHAT_BACKFILL_MESSAGES:-1000}
+      CHAT_BACKFILL_LINKEDIN: ${CHAT_BACKFILL_LINKEDIN:-}
+      CHAT_BRIDGE_ADMINS: ${CHAT_BRIDGE_ADMINS:-}
     volumes:
       - ./chat/bridge-start.sh:/stack/bridge-start.sh:ro
       - chat-config:/chat-config:ro
@@ -399,6 +423,9 @@ services:
     profiles: ["bluesky"]
     environment:
       BRIDGE: bluesky
+      CHAT_BACKFILL_MESSAGES: ${CHAT_BACKFILL_MESSAGES:-1000}
+      CHAT_BACKFILL_BLUESKY: ${CHAT_BACKFILL_BLUESKY:-}
+      CHAT_BRIDGE_ADMINS: ${CHAT_BRIDGE_ADMINS:-}
     volumes:
       - ./chat/bridge-start.sh:/stack/bridge-start.sh:ro
       - chat-config:/chat-config:ro
@@ -410,6 +437,9 @@ services:
     profiles: ["twitter"]
     environment:
       BRIDGE: twitter
+      CHAT_BACKFILL_MESSAGES: ${CHAT_BACKFILL_MESSAGES:-1000}
+      CHAT_BACKFILL_TWITTER: ${CHAT_BACKFILL_TWITTER:-}
+      CHAT_BRIDGE_ADMINS: ${CHAT_BRIDGE_ADMINS:-}
     volumes:
       - ./chat/bridge-start.sh:/stack/bridge-start.sh:ro
       - chat-config:/chat-config:ro

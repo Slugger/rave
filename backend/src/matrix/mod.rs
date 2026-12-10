@@ -1223,7 +1223,7 @@ async fn notify(
         tracing::debug!(user = %short(user), "Matrix: no push for a room that is off");
         return;
     }
-    push_event(user, ev, room, meta, viewing, stats).await;
+    push_event(user, ev, raw, room, meta, viewing, stats).await;
 }
 
 /// A message in a room set to mentions that the push rules did not notify
@@ -1266,11 +1266,20 @@ async fn notify_mentions_mode(
         return;
     }
     let Ok(ev) = raw_ev.deserialize() else { return };
-    push_event(user, ev, room, meta, viewing, stats).await;
+    push_event(user, ev, &raw_ev, room, meta, viewing, stats).await;
 }
 
 /// Push a message (see [`notify`]): not for the room open in front, nor edits.
-async fn push_event(user: &str, ev: AnySyncTimelineEvent, room: Room, meta: &RoomMeta, viewing: &Viewing, stats: Arc<std::sync::Mutex<SyncStats>>) {
+async fn push_event(
+    user: &str,
+    ev: AnySyncTimelineEvent,
+    // The event as received: content fields the SDK's types drop (bridges' markers).
+    raw: &matrix_sdk::ruma::serde::Raw<AnySyncTimelineEvent>,
+    room: Room,
+    meta: &RoomMeta,
+    viewing: &Viewing,
+    stats: Arc<std::sync::Mutex<SyncStats>>,
+) {
     if viewing.is_open(room.room_id(), Instant::now()) {
         tracing::debug!(user = %short(user), "Matrix: no push for the room open in front");
         return;
