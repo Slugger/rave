@@ -210,14 +210,30 @@ function FloatingMenu({ anchor, onClose, children }: { anchor: React.RefObject<H
       const below = window.innerHeight - r.bottom - 8;
       const above = r.top - 8;
       const down = below >= 320 || below >= above;
+      const maxHeight = Math.min(down ? below : above, 420);
+      // Above the button: by the menu's own height (measured once shown), not its largest.
+      const height = Math.min(root.current?.offsetHeight || maxHeight, maxHeight);
       setPos({
         left: Math.max(8, Math.min(r.right - width, window.innerWidth - width - 8)),
-        top: down ? r.bottom + 4 : Math.max(8, r.top - 4 - Math.min(above, 420)),
-        maxHeight: Math.min(down ? below : above, 420),
+        top: down ? r.bottom + 4 : Math.max(8, r.top - 4 - height),
+        maxHeight,
       });
     };
     place();
   }, [anchor]);
+  // Once shown, its height is known: placed again (it only matters above the button).
+  const shown = pos !== null;
+  useLayoutEffect(() => {
+    if (!shown) return;
+    const r = anchor.current?.getBoundingClientRect();
+    const h = root.current?.offsetHeight;
+    if (!r || !h) return;
+    setPos((p) => {
+      if (!p || p.top > r.top) return p;
+      const top = Math.max(8, r.top - 4 - Math.min(h, p.maxHeight));
+      return top === p.top ? p : { ...p, top };
+    });
+  }, [shown, anchor]);
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
@@ -320,6 +336,11 @@ export function MessageToolbar({ h, features, open }: { h: MessageHandlers; feat
       {h.task && (
         <ToolbarButton label={t("makeTask")} onClick={h.task} testId="chat-action-task">
           <CheckCircle2 className="size-4" />
+        </ToolbarButton>
+      )}
+      {h.edit && (
+        <ToolbarButton label={t("editMessage")} onClick={h.edit} testId="chat-action-edit">
+          <Pencil className="size-4" />
         </ToolbarButton>
       )}
       <ToolbarButton label={t("moreActions")} onClick={() => setMenu((o) => !o)} testId="chat-action-more" btnRef={more}>

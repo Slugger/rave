@@ -147,6 +147,8 @@ describe("message actions", () => {
       "Reply in thread",
       "Forward",
       "Make a task",
+      // Own text messages: the pencil too.
+      "Edit message",
       "More actions",
     ]);
     fireEvent.click(within(bar).getByTestId("chat-action-more"));
