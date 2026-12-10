@@ -11,6 +11,7 @@ import {
   Clock,
   Copy,
   CornerUpLeft,
+  FileCode,
   Forward,
   Link as LinkIcon,
   MailOpen,
@@ -47,6 +48,8 @@ export interface MessageHandlers {
   copyLink: (() => void) | null;
   copyMatrixLink: (() => void) | null;
   copyText: (() => void) | null;
+  /** The event's JSON ("View source"). */
+  viewSource?: (() => void) | null;
 }
 
 /** The menu's shortcuts (active while the message is hovered or focused), as shown beside each entry. */
@@ -187,6 +190,7 @@ function MoreItems({ h, close }: { h: MessageHandlers; close: () => void }) {
         <MenuItem icon={<LinkIcon className="size-4" />} label={t("copyMatrixLink")} onClick={run(h.copyMatrixLink)} testId="chat-menu-copy-matrix-link" />
       )}
       {h.copyText && <MenuItem icon={<Copy className="size-4" />} label={t("copyText")} shortcut={SHORTCUT_LABELS.copyText} onClick={run(h.copyText)} testId="chat-menu-copy-text" />}
+      {h.viewSource && <MenuItem icon={<FileCode className="size-4" />} label={t("viewSource")} onClick={run(h.viewSource)} testId="chat-menu-view-source" />}
       {h.remove && (
         <>
           <div className="my-1 border-t border-border" />

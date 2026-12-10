@@ -89,6 +89,19 @@ version may change configuration or behaviour. Details of each change are in
   mail and chat as one number, and so do push payloads' `unread`. The icon's menu has **Mark all
   chats as read** (`POST /api/chat/read-all`: a read receipt up to the newest message of every
   chat with unread messages, all accounts).
+- **Chat (experimental): bridges' special messages show as what they are.** A Slack bot or
+  webhook shows with its own name and picture (and each bot gets its own run of messages), without
+  the "Name:" the bridge puts before the text. Calls the bridges only describe in text (Signal's
+  "Call ended", Telegram's "Call missed") show as call lines, missed or rejected ones with a red
+  icon. Notices of disappearing-message timers, message history, scheduled calls, pins, payments
+  and changed safety numbers or security codes are small centred lines with an icon; a message in a
+  chat with disappearing messages has a small hourglass. WhatsApp's "waiting for this message"
+  shows as such (and as the message once it arrives, without "(edited)"); unsupported and
+  view-once messages say to open them in the app; forwarded WhatsApp messages get a "Forwarded"
+  label. Polls show as a card with the question and options (vote in the app), contact cards with
+  the name, numbers and addresses and **Add to contacts**. **View source** in a message's ⋮ menu
+  shows the message as the chat server has it (decrypted, attachment keys left out), with a copy
+  button (`GET /api/chat/rooms/{id}/events/{event}/source`).
 
 ### Changed
 

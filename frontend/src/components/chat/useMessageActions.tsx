@@ -42,6 +42,7 @@ import { useUiStore } from "@/stores/useUiStore";
 import type { ChatMessage, ChatRoom } from "@/types/chat";
 import type { MessageHandlers } from "./MessageToolbar";
 import { DeleteMessageDialog, ForwardDialog, TaskDialog, type ChatTaskDraft } from "./MessageDialogs";
+import { MessageSourceDialog } from "./ChatSpecial";
 import { useShownLabel } from "./useShownLabel";
 
 /** The plain text a message stands for (copy, mail, task): its body, or its label (a photo, a file). */
@@ -96,6 +97,7 @@ export function useMessageActions({
   const [forwardFor, setForwardFor] = useState<ChatMessage | null>(null);
   const [taskFor, setTaskFor] = useState<ChatMessage | null>(null);
   const [deleteFor, setDeleteFor] = useState<ChatMessage | null>(null);
+  const [sourceFor, setSourceFor] = useState<string | null>(null);
   const [sheetFor, setSheetFor] = useState<string | null>(null);
   /** The message under the pointer or focus: the shortcuts act on it. */
   const current = useRef<ChatMessage | null>(null);
@@ -184,6 +186,7 @@ export function useMessageActions({
       copyLink: () => void copy(link(m), t("linkCopied"), t("copyFailed")),
       copyMatrixLink: sharesMatrixLinks(room) ? () => void copy(matrixToLink(room.id, m.event_id), t("linkCopied"), t("copyFailed")) : null,
       copyText: shown ? () => void copy(textOf(m), t("textCopied"), t("copyFailed")) : null,
+      viewSource: () => setSourceFor(m.event_id),
     };
   };
 
@@ -214,7 +217,7 @@ export function useMessageActions({
   useEffect(() => {
     handlersRef.current = handlersFor;
   });
-  const busy = !!forwardFor || !!taskFor || !!deleteFor || !!editing;
+  const busy = !!forwardFor || !!taskFor || !!deleteFor || !!editing || !!sourceFor;
   useEffect(() => {
     if (busy) return;
     const onKey = (e: KeyboardEvent) => {
@@ -291,6 +294,7 @@ export function useMessageActions({
           }}
         />
       )}
+      {sourceFor && <MessageSourceDialog room={room.id} eventId={sourceFor} onClose={() => setSourceFor(null)} />}
     </>
   );
 

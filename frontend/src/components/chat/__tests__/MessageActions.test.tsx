@@ -160,6 +160,7 @@ describe("message actions", () => {
       "Get notified about new replies",
       "Copy linkL",
       "Copy messageCtrl+C",
+      "View source",
       "Delete message…Del",
     ]);
     fireEvent.click(within(menu).getByTestId("chat-menu-remind"));
