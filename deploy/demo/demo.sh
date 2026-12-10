@@ -5,7 +5,8 @@
 #                      ext4 image (nodev,nosuid,noexec), so a full demo
 #                      cannot fill the host's disk
 #   ./demo.sh seed     generate the made-up mailbox, fill Rave (contacts,
-#                      calendar, search index) with routing off, convert the
+#                      calendar, search index) and the chat (a fresh
+#                      homeserver, chat_seed.py) with routing off, convert the
 #                      office attachments into Rave's preview cache with a
 #                      Gotenberg that runs only meanwhile, take the snapshot,
 #                      then start the demo
@@ -61,6 +62,11 @@ esac
 # DEMO_COMPOSE_EXTRA is split into words on purpose ("-f a.yml -f b.yml").
 # shellcheck disable=SC2086
 compose() { docker compose -f compose.yml ${DEMO_COMPOSE_EXTRA:-} "$@"; }
+
+# What holds files in the state: stopped before the state is copied or
+# swapped (the homeserver's database must not change under the copy).
+STATEFUL="rave dovecot matrix"
+CHAT_NETWORK=${COMPOSE_PROJECT_NAME:-rave-demo}-chat
 
 # Run a shell command as root on the state directory, without network.
 on_state() { docker run --rm --network none -v "$STATE:/state" --entrypoint sh "$HELPER_IMAGE" -c "$1"; }
@@ -153,13 +159,15 @@ seed() {
   mountpoint -q "$STATE" || echo "demo.sh: note: $STATE is not a filesystem of its own (sudo ./demo.sh setup)" >&2
   out="$STATE/build"
   # Containers keep a removed directory mounted: stop them before replacing it.
-  compose stop rave dovecot >/dev/null 2>&1 || true
+  compose stop $STATEFUL >/dev/null 2>&1 || true
   on_state 'rm -rf /state/build /state/live /state/live.new && mkdir -p /state/build && chown '"$(id -u):$(id -g)"' /state/build'
   python3 seed/generate.py --out "$out" --user "$DEMO_USER" --name "${DEMO_NAME:-Alex Morgan}" \
     --seed "${DEMO_SEED:-42}" ${DEMO_END_DATE:+--end-date "$DEMO_END_DATE"}
   dir=$(user_dir)
   on_state "mkdir -p /state/live/data /state/live/$dir && cp -a /state/build/Maildir /state/live/$dir/ \
-    && chown -R 1000:1000 /state/live/vmail && chmod -R go-rwx /state/live/vmail"
+    && chown -R 1000:1000 /state/live/vmail && chmod -R go-rwx /state/live/vmail \
+    && mkdir -p /state/live/matrix /state/live/chat-config /state/live/chat-secrets \
+    && chmod 700 /state/live/matrix /state/live/chat-config /state/live/chat-secrets"
   # The example connected accounts (Gmail-style and work, see generate.py):
   # Rave adds them, switched off, at the demo login's first sign-in, which is
   # seed_api.py's below. The demo itself starts without DEMO_ACCOUNTS.
@@ -167,20 +175,26 @@ seed() {
 print(";".join("|".join(a[k] for k in ("name", "address", "auth", "host")) for a in json.load(open(sys.argv[1]))))' "$out/accounts.json")
   # Routing off while seeding: the proxy must not send visitors to a
   # half-filled demo (the router follows DEMO_TRAEFIK, see README.md).
-  DEMO_TRAEFIK=false DEMO_ACCOUNTS="$accounts" compose up -d dovecot rave
+  DEMO_TRAEFIK=false DEMO_ACCOUNTS="$accounts" DEMO_CHAT_SEEDING=true compose up -d dovecot rave
   check_demo
-  # The API part runs on the proxy network (Rave has no published port).
-  docker run --rm --network "$PROXY_NETWORK" -v "$PWD/seed:/seed:ro" -v "$out:/build:ro" "$PYTHON_IMAGE" \
-    python3 -I /seed/seed_api.py --url http://rave:3001 --dir /build --name "${DEMO_NAME:-Alex Morgan}"
-  compose stop rave dovecot
+  # The API part runs on the chat network (Rave has no published port), which
+  # reaches Rave and the homeserver: the chat is seeded while Rave is
+  # connected, so Rave receives every event and counts the unread ones.
+  docker run --rm --network "$CHAT_NETWORK" -v "$PWD/seed:/seed:ro" -v "$out:/build:ro" \
+    -v "$STATE/live/chat-config/secrets/admin_password:/run/admin_password:ro" "$PYTHON_IMAGE" \
+    python3 -I /seed/seed_api.py --url http://rave:3001 --dir /build --name "${DEMO_NAME:-Alex Morgan}" \
+    --chat-hs http://matrix:8008 --chat-admin-password-file /run/admin_password \
+    ${DEMO_END_DATE:+--chat-end-date "$DEMO_END_DATE"}
+  compose stop $STATEFUL
   if [ "${DEMO_OFFICE_PREVIEWS:-true}" = true ]; then
     warm_office_previews || { stop_office; die "could not pre-convert the office previews (DEMO_OFFICE_PREVIEWS=false skips them)"; }
     stop_office
   fi
   on_state 'rm -rf /state/snapshot /state/build && cp -a /state/live /state/snapshot'
   echo "Snapshot taken: $(on_state 'du -sh /state/snapshot | cut -f1')"
-  # Now with routing as configured (and no DEMO_ACCOUNTS: they are in the snapshot).
-  DEMO_ACCOUNTS= start
+  # Now with routing as configured (and no DEMO_ACCOUNTS: they are in the
+  # snapshot; no new chat accounts or rooms).
+  DEMO_ACCOUNTS= DEMO_CHAT_SEEDING=false start
 }
 
 # The demo serves office previews from Rave's cache only
@@ -206,11 +220,11 @@ stop_office() {
 reset_locked() {
   [ -d "$STATE/snapshot" ] || die "No snapshot yet: run ./demo.sh seed first"
   if on_state 'rm -rf /state/live.new && cp -a /state/snapshot /state/live.new'; then
-    compose stop rave dovecot
+    compose stop $STATEFUL
     on_state 'rm -rf /state/live.old; if [ -d /state/live ]; then mv /state/live /state/live.old; fi; mv /state/live.new /state/live && rm -rf /state/live.old'
   else
     echo "demo.sh: no room for a second copy; replacing the live state in place" >&2
-    compose stop rave dovecot
+    compose stop $STATEFUL
     on_state 'rm -rf /state/live.new /state/live && cp -a /state/snapshot /state/live'
   fi
   start

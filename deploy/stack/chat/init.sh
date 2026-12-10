@@ -33,8 +33,10 @@ slack|Slack|29335|mautrix-slack
 linkedin|LinkedIn|29341|mautrix-linkedin
 bluesky|Bluesky|29340|mautrix-bluesky
 twitter|X|29327|mautrix-twitter'
-# The ones to run (.env CHAT_BRIDGES, comma- or space-separated).
+# The ones to run (.env CHAT_BRIDGES, comma- or space-separated; `none`:
+# none, as in the public demo).
 WANTED=$(printf '%s' "${CHAT_BRIDGES:-whatsapp,signal}" | tr ',' ' ' | tr 'A-Z' 'a-z')
+[ "$WANTED" != none ] || WANTED=""
 
 mkdir -p "$CFG/secrets" "$OUT"
 

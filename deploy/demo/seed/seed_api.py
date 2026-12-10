@@ -10,6 +10,11 @@ checks the identity's display name (DEMO_NAME), waits until the search index cov
 mailbox, names and colours the tags Rave made from the Maildir's keywords
 (OUT/tags.json), and signs out. Python standard library only; talks to Rave over
 plain HTTP on the host (Rave's published loopback port).
+
+With --chat-hs (the demo's own homeserver), it also turns chat on for the demo
+login (POST /api/chat/connect/internal), fills it with chat_seed.py while
+Rave is connected (so Rave receives every event and counts the unread ones),
+and waits until Rave lists the seeded rooms.
 """
 
 import argparse
@@ -128,6 +133,54 @@ def seed_tasks(rave):
     print("created example tasks")
 
 
+def seed_chat(rave, args):
+    """Chat on for the demo login, chat_seed.py's rooms, then wait until Rave
+    lists them (with their unread counts)."""
+    # Next to this script (python -I leaves the script's directory off the path).
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    import chat_seed
+
+    # The homeserver may still be starting.
+    for attempt in range(30):
+        try:
+            user_id = rave.request("POST", "/chat/connect/internal", {})["user_id"]
+            break
+        except RuntimeError as e:
+            if attempt == 29:
+                raise
+            print(f"  chat: {e}; trying again", file=sys.stderr)
+            time.sleep(3)
+    print(f"chat on as {user_id}")
+    # Rave's client signs in and makes its first sync in the background.
+    for _ in range(60):
+        state = rave.request("GET", "/chat/state")
+        if state.get("connected"):
+            break
+        time.sleep(2)
+    else:
+        sys.exit("chat did not connect")
+    argv = ["--hs", args.chat_hs, "--user", user_id, "--name", args.name, "--state", args.chat_state]
+    if args.chat_admin_password_file:
+        argv += ["--admin-password-file", args.chat_admin_password_file]
+    if args.chat_end_date:
+        argv += ["--end-date", args.chat_end_date]
+    if chat_seed.main(argv) != 0:
+        sys.exit("chat_seed failed")
+    deadline = time.time() + args.timeout
+    seen, stable = -1, 0
+    while time.time() < deadline:
+        rooms = rave.request("GET", "/chat/rooms").get("rooms", [])
+        unread = sum(1 for r in rooms if r.get("unread"))
+        print(f"  chat: {len(rooms)} rooms, {unread} unread")
+        # The list has stopped growing for three looks in a row.
+        stable = stable + 1 if len(rooms) == seen and rooms else 0
+        seen = len(rooms)
+        if stable >= 3:
+            return
+        time.sleep(5)
+    print("chat rooms still changing at the timeout; the snapshot is taken anyway", file=sys.stderr)
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--url", default="http://127.0.0.1:3011")
@@ -135,6 +188,10 @@ def main():
     ap.add_argument("--name", default="Alex Morgan")
     ap.add_argument("--timeout", type=int, default=900, help="seconds to wait for the first sync")
     ap.add_argument("--settle", type=int, default=60, help="seconds to let indexing finish after it")
+    ap.add_argument("--chat-hs", help="the demo homeserver's client API (e.g. http://matrix:8008): seed chat too")
+    ap.add_argument("--chat-admin-password-file", help="chat-config's secrets/admin_password (registers chat_seed's appservice)")
+    ap.add_argument("--chat-state", default="/tmp/chat-seed-state", help="chat_seed.py's state directory")
+    ap.add_argument("--chat-end-date", help="ISO time of the newest chat messages (default: now)")
     args = ap.parse_args()
 
     rave = Rave(args.url)
@@ -174,6 +231,8 @@ def main():
         rave.request("POST", "/calendar/events", e)
     print(f"created {len(contacts)} contacts, {len(events)} events")
     seed_tasks(rave)
+    if args.chat_hs:
+        seed_chat(rave, args)
 
     # Open every folder once (the list fills Rave's cache), then wait until
     # a sync has run and the deep index (bodies) has had time to follow.

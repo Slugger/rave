@@ -3,6 +3,8 @@
 #
 #   rave     DEMO_MODE=true, reached by the reverse proxy on the proxy network
 #   dovecot  the demo mailbox: IMAP for Rave, LMTP for the demo's "sent" mail
+#   matrix   the demo's own chat server (Continuwuity): not federated, no
+#            bridges, reached by Rave only; chat-init writes its config
 #   tika     optional (--profile tika): attachment text for search
 #   gotenberg  only while `demo.sh seed` runs (--profile seed): converts the
 #            seed's office attachments into Rave's preview cache once; the
@@ -36,6 +38,12 @@ services:
     depends_on:
       dovecot:
         condition: service_healthy
+      # Rave reads /chat-secrets at start; its chat client retries until the
+      # homeserver answers.
+      chat-init:
+        condition: service_completed_successfully
+      matrix:
+        condition: service_started
     environment:
       DEMO_MODE: "true"
       DEMO_USER: ${DEMO_USER:-alex@example.com}
@@ -47,6 +55,7 @@ services:
       DEMO_MAX_BODY_KB: ${DEMO_MAX_BODY_KB:-32}
       DEMO_MAX_MESSAGE_KB: ${DEMO_MAX_MESSAGE_KB:-32}
       DEMO_SENDS_PER_HOUR: ${DEMO_SENDS_PER_HOUR:-20}
+      DEMO_CHAT_SENDS_PER_HOUR: ${DEMO_CHAT_SENDS_PER_HOUR:-60}
       DEMO_DRAFTS_PER_HOUR: ${DEMO_DRAFTS_PER_HOUR:-30}
       DEMO_SEARCHES_PER_MINUTE: ${DEMO_SEARCHES_PER_MINUTE:-30}
       DEMO_WRITES_PER_MINUTE: ${DEMO_WRITES_PER_MINUTE:-120}
@@ -80,22 +89,36 @@ services:
       DB_POOL_MAX_USERS: "20"
       BODY_CACHE_DAYS: all
       DATA_DIR: /data
+      # Chat (beta) against the demo's own homeserver only: no bridges
+      # (chat-init writes an empty bridges.json), never an external Matrix
+      # account (Rave refuses to start in DEMO_MODE with MATRIX_EXTERNAL on
+      # and refuses its routes).
+      MATRIX_MODE: internal
+      MATRIX_HOMESERVER_URL: http://matrix:8008
+      MATRIX_SERVER_NAME: ${DEMO_CHAT_SERVER_NAME:-chat.internal}
+      MATRIX_EXTERNAL: "off"
+      CHAT_SECRETS_DIR: /chat-secrets
+      # One user: one client; a small media cache (the seed's pictures).
+      MATRIX_MAX_CLIENTS: "2"
+      MATRIX_MEDIA_CACHE_MB: "32"
       RUST_LOG: ${RUST_LOG:-info,tantivy=warn,async_imap=warn}
     volumes:
       - ${DEMO_STATE:-./state}/live/data:/data
+      - ${DEMO_STATE:-./state}/live/chat-secrets:/chat-secrets:ro
     read_only: true
     cap_drop:
       - ALL
     tmpfs:
       - /tmp:size=64m
-    mem_limit: ${RAVE_MEMORY:-384m}
-    memswap_limit: ${RAVE_MEMORY:-384m}
+    mem_limit: ${RAVE_MEMORY:-512m}
+    memswap_limit: ${RAVE_MEMORY:-512m}
     cpus: ${RAVE_CPUS:-1.0}
     pids_limit: 256
     blkio_config:
       weight: 100
     networks:
       - demo
+      - chat
       - proxy
     labels:
       # Traefik (see README.md): the router, TLS and the rate limits live in
@@ -150,6 +173,81 @@ services:
       weight: 100
     networks:
       - demo
+
+  # Chat (beta): the homeserver's config and secrets, written into the state
+  # on every start (deploy/stack/chat/init.sh, the stack's own). No bridges:
+  # CHAT_BRIDGES=none. The secrets are made at the first start after a seed
+  # and kept in the state, so the snapshot holds them with the homeserver's
+  # database.
+  chat-init:
+    <<: *hardening
+    image: ${CHAT_INIT_IMAGE:-alpine:3.22}
+    restart: "no"
+    command: ["sh", "/stack/init.sh"]
+    environment:
+      MATRIX_SERVER_NAME: ${DEMO_CHAT_SERVER_NAME:-chat.internal}
+      CHAT_BRIDGES: none
+    volumes:
+      - ../stack/chat/init.sh:/stack/init.sh:ro
+      - ${DEMO_STATE:-./state}/live/chat-config:/chat-config
+      - ${DEMO_STATE:-./state}/live/chat-secrets:/chat-secrets
+      # Only to see whether the homeserver has started before.
+      - ${DEMO_STATE:-./state}/live/matrix:/hs-data:ro
+    read_only: true
+    cap_drop:
+      - ALL
+    tmpfs:
+      - /tmp:size=1m
+    mem_limit: 32m
+    memswap_limit: 32m
+    pids_limit: 32
+    network_mode: none
+
+  # Continuwuity, the stack's chat server, kept small: not federated (and on
+  # an internal network, so it could not reach another server anyway), no
+  # URL previews, no presence, small caches. Only Rave reaches it, at
+  # http://matrix:8008; the seed's chat_seed.py too while seeding.
+  matrix:
+    <<: *hardening
+    image: ${MATRIX_IMAGE:-forgejo.ellis.link/continuwuation/continuwuity:v26.11.1}
+    depends_on:
+      chat-init:
+        condition: service_completed_successfully
+    environment:
+      CONTINUWUITY_CONFIG: /chat-config/continuwuity.toml
+      # Overrides of the config chat-init writes (CONTINUWUITY_<key>).
+      # New accounts and rooms only while `demo.sh seed` runs (it sets
+      # DEMO_CHAT_SEEDING=true): the demo itself has its one account and the
+      # seeded rooms.
+      CONTINUWUITY_ALLOW_REGISTRATION: ${DEMO_CHAT_SEEDING:-false}
+      CONTINUWUITY_ALLOW_ROOM_CREATION: ${DEMO_CHAT_SEEDING:-false}
+      CONTINUWUITY_ALLOW_FEDERATION: "false"
+      CONTINUWUITY_ALLOW_LOCAL_PRESENCE: "false"
+      CONTINUWUITY_ALLOW_INCOMING_PRESENCE: "false"
+      CONTINUWUITY_ALLOW_OUTGOING_PRESENCE: "false"
+      CONTINUWUITY_ALLOW_ANNOUNCEMENTS_CHECK: "false"
+      CONTINUWUITY_URL_PREVIEW_DOMAIN_CONTAINS_ALLOWLIST: "[]"
+      CONTINUWUITY_URL_PREVIEW_DOMAIN_EXPLICIT_ALLOWLIST: "[]"
+      CONTINUWUITY_URL_PREVIEW_URL_CONTAINS_ALLOWLIST: "[]"
+      CONTINUWUITY_DB_CACHE_CAPACITY_MB: ${MATRIX_DB_CACHE_MB:-32}
+      CONTINUWUITY_CACHE_CAPACITY_MODIFIER: ${MATRIX_CACHE_MODIFIER:-0.25}
+      CONTINUWUITY_DB_POOL_WORKERS: "4"
+    volumes:
+      - ${DEMO_STATE:-./state}/live/chat-config:/chat-config:ro
+      - ${DEMO_STATE:-./state}/live/matrix:/var/lib/continuwuity
+    read_only: true
+    cap_drop:
+      - ALL
+    tmpfs:
+      - /tmp:size=16m
+    mem_limit: ${MATRIX_MEMORY:-256m}
+    memswap_limit: ${MATRIX_MEMORY:-256m}
+    cpus: ${MATRIX_CPUS:-0.5}
+    pids_limit: 128
+    blkio_config:
+      weight: 100
+    networks:
+      - chat
 
   tika:
     <<: *hardening
@@ -214,6 +312,10 @@ services:
 networks:
   # No way out: an internal network has no gateway to the internet.
   demo:
+    internal: true
+  # Rave and the homeserver (and chat_seed.py while seeding); no way out.
+  chat:
+    name: ${COMPOSE_PROJECT_NAME:-rave-demo}-chat
     internal: true
   # The seed's converter and warm_previews.py only (see gotenberg).
   office-seed:
