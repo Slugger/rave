@@ -809,7 +809,17 @@ the user's data when they are deleted.
 An optional compose profile `chat` runs an internal Matrix homeserver
 ([Continuwuity](https://continuwuity.org)) with the
 [mautrix](https://docs.mau.fi/bridges/) WhatsApp and Signal bridges, for Rave's chat. Off by
-default and still a test: Rave's side is not finished. In `.env`:
+default and experimental. What users get and how they sign in to each network:
+[docs/chat.md](../../docs/chat.md).
+
+Chat needs a Rave image built with the `matrix` Cargo feature; the published images do not
+include it yet. From the repository root:
+
+```bash
+docker build --build-arg CARGO_FEATURES=matrix -t rave-local:chat .
+```
+
+and `RAVE_IMAGE=rave-local:chat` in `.env`. Then, also in `.env`:
 
 ```bash
 COMPOSE_PROFILES=chat          # with Caddy too: COMPOSE_PROFILES=caddy,chat
@@ -840,8 +850,8 @@ then `docker compose up -d`. Four services start:
   bridge's settings are in its `/data/config.yaml` (`whatsapp-data`, `signal-data` volumes);
   `chat/bridge-start.sh` sets the wiring on every start, the rest may be changed.
   History: after a WhatsApp login the phone sends its recent history (about three months); the
-  newest 100 chats appear at once with their last 50 messages each, older ones when a message
-  arrives. Signal gives a linked device no history, so a Signal chat starts at the login. After
+  newest 100 chats appear at once with their latest messages (see *History* below), older ones
+  when a message arrives. Signal gives a linked device no history, so a Signal chat starts at the login. After
   a bridge restart up to 500 missed messages per chat are caught up. Ghost names are what people
   set themselves (WhatsApp push name, Signal profile name), else their phone number; Rave then
   shows the name of the user's own contact with that number (Rave's contacts, seen by that user
@@ -880,7 +890,8 @@ container (if its profile still runs) idles. Each bridge keeps its data in its o
 - **Telegram** lets only registered apps in: create one at
   [my.telegram.org/apps](https://my.telegram.org/apps) and set `TELEGRAM_API_ID` and
   `TELEGRAM_API_HASH` in `.env`; without them `chat-init` leaves Telegram out. Sign-in with the
-  phone number and the code Telegram sends, or a QR code.
+  phone number and the code Telegram sends (Rave does not offer Telegram's QR sign-in: it fails
+  for accounts kept in another Telegram data centre than the bridge's first).
 - **Google Messages**: QR pairing (Messages on the phone → Device pairing), or, when Messages is
   tied to a Google account, the Google sign-in below.
 - **Messenger, Instagram, LinkedIn, X, Google account, Slack token**: these sign in on the
@@ -892,9 +903,21 @@ container (if its profile still runs) idles. Each bridge keeps its data in its o
 - Discord is not included: its bridge's released version still has the older provisioning API.
 
 History after a sign-in: on Telegram, Google Messages, LinkedIn and X the 100 most recent
-conversations become rooms at once, each with its last 50 messages, as on WhatsApp; Slack brings
-every conversation, Messenger, Instagram and Bluesky what their bridge fetches by default. Ghost
-names carry no "(Network)" suffix; Rave shows the network's icon.
+conversations become rooms at once, as on WhatsApp; Slack brings every conversation, Messenger,
+Instagram and Bluesky what their bridge fetches by default. Ghost names carry no "(Network)"
+suffix; Rave shows the network's icon.
+
+**History.** A room the bridge makes gets up to `CHAT_BACKFILL_MESSAGES` (default 1000) of the
+conversation's latest messages, and each thread a tenth of that (at least 50);
+`CHAT_BACKFILL_<BRIDGE>` sets it for one bridge (`CHAT_BACKFILL_SLACK=5000`). It applies to rooms
+made from then on: the homeserver cannot put older messages before a room's first ones, so an
+existing room gets more history only by being made again. That takes a bridge administrator:
+list Matrix IDs (as Settings → Chat shows them, "Chat is on as …") in `CHAT_BRIDGE_ADMINS`,
+comma-separated, run `docker compose up -d`, and send the bridge's `delete-portal` command in the
+room (`!slack delete-portal`; the prefix is `command_prefix` in the bridge's `config.yaml`). The
+room is deleted for everyone on this server who is in it, and the bridge makes it again when the
+conversation next syncs or gets a message. After a bridge restart up to 500 missed messages per
+room are caught up.
 
 Reserved Matrix user names: `_rave_admin`, and `<bridge>bot` and `<bridge>_*` for every bridge
 in `CHAT_BRIDGES` (`whatsappbot`, `whatsapp_*`, `signalbot`, `signal_*`, ...). Idle memory: about

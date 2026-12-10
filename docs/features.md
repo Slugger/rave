@@ -233,6 +233,38 @@ More in [browser, PWA and app](apps.md).
   <img src="screenshots/phone-message.webp" alt="Reading a message on a phone" width="25%">
 </p>
 
+### Chat (experimental, `matrix` builds)
+
+Your chats next to your mail, in the same app. The full guide: [Chat](chat.md).
+
+<p align="center">
+  <img src="screenshots/chat-desktop.webp" alt="Rave's chat on the desktop in the dark theme: the chat list with People, Groups and network filters, and an open group chat with reactions, a thread reply and the composer's formatting bar" width="73%">
+  <img src="screenshots/chat-phone.webp" alt="The chat list on a phone in the dark theme: chats from several networks with their icons, unread counts and the latest message of each" width="22%">
+</p>
+
+- **Networks:** WhatsApp, Signal, Telegram, Slack, Google Messages (SMS and RCS), Messenger,
+  Instagram, LinkedIn, Bluesky and X through [mautrix](https://docs.mau.fi/bridges/) bridges on
+  an internal Matrix homeserver (the stack's `chat` profile), and your own Matrix account on any
+  homeserver, with emoji verification and the recovery key for end-to-end encryption.
+- **Signing in** from Settings → Chat: QR codes and pairing codes for the phone networks, phone
+  number and code for Telegram, a request copied from the browser for Slack's token and cookie and
+  the other website sign-ins. Settings lists the networks the server has not set up, with what
+  the administrator does to add them.
+- **The chat list:** People, Groups, one filter per network and Saved messages; pictures, network
+  icons and unread counts. The Chat icon counts unread chats; a tap opens the one waiting longest.
+- **Messages:** reactions, replies, threads, edits, deletions, forwarding to a chat or as mail,
+  saved messages, *Remind me* as a task, link previews, polls and contact cards, bots with their
+  own names, call lines, bubbles or a compact layout.
+- **Writing:** a composer with a formatting bar (**Aa**), @-mentions, emoji, files, camera, voice
+  messages; share to chat from Android and the installed app.
+- **Pictures and files** through Rave, with a zoomable viewer (pinch, wheel, drag) and the files'
+  own names.
+- **Your own messages show as yours** (double puppeting), with your name and picture on each
+  network.
+- **History** from the networks when a chat is made (1,000 messages by default, adjustable per
+  bridge); WhatsApp sends about three months from the phone, Signal none.
+- Search and notifications: below and under [Search](#search).
+
 ### Chat notifications (experimental, `matrix` builds)
 
 - Each chat notifies for **all messages**, **mentions and replies only** (for busy groups) or

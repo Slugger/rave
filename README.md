@@ -2,7 +2,7 @@
 
 # Rave
 
-**Blazingly fast self-hosted webmail for all your email addresses.**
+**All your email and chats in one place, on your own server.**
 
 [![CI](https://github.com/henrikekblad/rave/actions/workflows/ci.yml/badge.svg)](https://github.com/henrikekblad/rave/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
@@ -16,10 +16,12 @@
   <img src="docs/screenshots/desktop-inbox.webp" alt="Rave on the desktop in the dark theme: the Inbox expanded into its accounts, quick filters (Unread, Starred, Attachments) above the message list, and an open message" width="100%">
 </p>
 
-Rave fetches mail from all your accounts into a mailbox on your own server, sends through each of
-them, and searches the whole archive as you type, like Gmail, in milliseconds. A self-hosted
-replacement for Gmail's *Check mail from other accounts* and *Send mail as*, which Google removes
-in January 2027. No mail server to expose: no MX record, no port 25.
+Rave is blazingly fast self-hosted webmail: it fetches mail from all your accounts into a mailbox
+on your own server, sends through each of them, and searches the whole archive as you type, like
+Gmail, in milliseconds. Your calendars, contacts and tasks sit next to the mail, and with chat on,
+so do WhatsApp, Signal, Slack, Telegram and Matrix. A self-hosted replacement for Gmail's *Check
+mail from other accounts* and *Send mail as*, which Google removes in January 2027. No mail server
+to expose: no MX record, no port 25.
 
 **Try it first:** [demo.rave.sensnology.se](https://demo.rave.sensnology.se) is a live Rave with a made-up
 mailbox of 2,000 messages, nothing to sign up for. It resets every hour.
@@ -61,6 +63,30 @@ author on a 125,000-message archive; expect configuration changes between minor 
 
 The full list, benchmarks and a comparison with Roundcube: [docs/features.md](docs/features.md).
 
+## Chat (experimental)
+
+<p align="center">
+  <img src="docs/screenshots/chat-desktop.webp" alt="Rave's chat on the desktop in the dark theme: the chat list with People, Groups and network filters, and an open group chat with reactions, a thread reply and the composer's formatting bar" width="100%">
+</p>
+
+Rave can also hold your chats, next to the mail and in the same app:
+
+- **One list for every network:** WhatsApp, Signal, Telegram, Slack, Google Messages (SMS),
+  Messenger, Instagram, LinkedIn, Bluesky and X through bridges the stack runs on your server, and
+  your own Matrix account with end-to-end encryption. Filters for people, groups and each network.
+- **Search across chats and mail:** every message, also in encrypted chats, and the text of files
+  posted in them, from the same kind of index as mail search.
+- **Like Slack:** reactions, threads, replies, edits, forwarding (also as mail), saved messages,
+  *Remind me* as a task, a formatting bar, voice messages, and pictures that open large and zoom.
+- **Notifications your way:** per chat (all, mentions, off), muted for a while, or off for a whole
+  network or account; one unread count for mail and chat.
+- **Your messages are yours:** what you write on your phone shows as you, with your own name and
+  picture on each network.
+
+It needs a Rave image built with the `matrix` feature and, for the networks, the stack's `chat`
+profile. The [chat guide](docs/chat.md) covers turning it on, signing in to each network, what
+each one supports and what the server can see.
+
 ## Quick start
 
 On a machine with Docker and the compose plugin and about 2 GB of free memory:
@@ -84,7 +110,7 @@ Also on the web at **[rave.sensnology.se/docs](https://rave.sensnology.se/docs/)
 - [Install the stack](deploy/stack/README.md) · [Getting started and running it](docs/getting-started.md) · [Proxmox LXC / Debian without Docker](docs/proxmox.md) · [CasaOS and ZimaOS](docs/casaos.md) · [umbrelOS](docs/umbrel.md) · [Unraid](docs/unraid.md) · [TrueNAS SCALE](docs/truenas.md) · [Synology DSM](docs/synology.md)
 - [Features](docs/features.md) · [Keyboard shortcuts](docs/keyboard-shortcuts.md) · [Configuration](docs/configuration.md)
 - [Browser, PWA and Android app](docs/apps.md) · [Android app and push](docs/android.md)
-- [Other accounts and sending](docs/other-accounts.md) · [Calendar](docs/calendar.md)
+- [Other accounts and sending](docs/other-accounts.md) · [Calendar](docs/calendar.md) · [Chat](docs/chat.md)
 - [Reverse proxy](docs/reverse-proxy.md) · [Existing mail server](docs/mail-server.md) · [Virtualmin with Podman](docs/virtualmin.md)
 - [Attachment search and OCR](docs/attachment-search.md) · [Message bodies on the server](docs/body-cache.md)
 - [AI agents (MCP)](docs/mcp.md) · [Unread badge API](docs/badge-api.md) · [Translating](docs/translating.md) · [Development](docs/development.md)
@@ -114,6 +140,6 @@ for the Android app and the push relay.
 [MIT](LICENSE). Rave started as a fork of [Rav](https://github.com/naust-mail/rav) (itself a fork
 of [oxi](https://github.com/c0h1b4/oxi)); the name is short for *Rav Extension*.
 
-<sub>Screenshots use a demo mailbox with made-up people and mail. Gmail and Google are trademarks
+<sub>Screenshots use a demo mailbox with made-up people, mail and chats. Gmail and Google are trademarks
 of Google LLC; Outlook and Microsoft are trademarks of Microsoft Corporation. Rave is not
 affiliated with either.</sub>
