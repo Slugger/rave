@@ -36,9 +36,9 @@ export function networkName(network: unknown): string {
   return NETWORK_NAMES[key] ?? key.charAt(0).toUpperCase() + key.slice(1);
 }
 
-/** Newest activity first. */
+/** Newest last message first; rooms without one at the end. */
 export function sortRooms(rooms: ChatRoom[]): ChatRoom[] {
-  return [...rooms].sort((a, b) => b.ts - a.ts);
+  return [...rooms].sort((a, b) => (b.ts ?? 0) - (a.ts ?? 0));
 }
 
 /** "people" (one-to-one chats), "groups", or "net:<network>". */

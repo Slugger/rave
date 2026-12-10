@@ -114,8 +114,8 @@ export interface ChatRoom {
   direct: boolean;
   unread: number;
   notifications: number;
-  /** Last activity, ms. */
-  ts: number;
+  /** When the last message was sent, ms; null when the room has none. */
+  ts: number | null;
   last: ChatLast | null;
   avatar: string | null;
   /** The bridge's `com.beeper.room_features` (what the network takes), or null. */

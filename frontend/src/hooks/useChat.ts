@@ -415,7 +415,7 @@ export function applyChatEvent(qc: QueryClient, e: ChatWsEvent): void {
         const media = d.kind === "media";
         upsertRoom(qc, {
           ...known,
-          ts: Math.max(known.ts, d.ts),
+          ts: Math.max(known.ts ?? 0, d.ts),
           last: {
             sender: d.sender,
             sender_name: d.sender_name ?? null,

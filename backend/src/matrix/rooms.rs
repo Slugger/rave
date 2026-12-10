@@ -23,6 +23,27 @@ const BRIDGE_STATE_TYPES: [&str; 2] = ["m.bridge", "uk.half-shot.bridge"];
 const FEATURES_STATE_TYPE: &str = "com.beeper.room_features";
 /// Longest `body` / `formatted` passed to the browser, in bytes.
 pub const MAX_BODY: usize = 64 * 1024;
+/// Back-pagination for a room's last message (see `RoomMeta::last`): events
+/// per page, pages, how long in all, how many rooms at once, and how soon a
+/// room that showed nothing is tried again.
+const LAST_PAGE: u16 = 30;
+const LAST_PAGES: usize = 3;
+const LAST_PAGINATION_TIMEOUT: Duration = Duration::from_secs(8);
+const LAST_PARALLEL: usize = 4;
+const LAST_RETRY: Duration = Duration::from_secs(600);
+
+/// A showable event: its sender and type, what it shows as, and when it was
+/// sent (`origin_server_ts`, ms).
+type Found = (((String, Value), Shown), u64);
+type PaginatedSlot = std::sync::Arc<tokio::sync::Mutex<Option<(Instant, Option<Found>)>>>;
+
+/// A loaded event as [`Found`], or `None` if it shows nothing.
+fn found(ev: &matrix_sdk::deserialized_responses::TimelineEvent) -> Option<Found> {
+    let v: Value = ev.raw().deserialize_as().ok()?;
+    let shown = event_shown(&v, ev.kind.is_utd())?;
+    let ts = v["origin_server_ts"].as_u64()?;
+    Some((((v["sender"].as_str()?.to_string(), v["type"].clone()), shown), ts))
+}
 
 /// A bridge state event: the network and, if the bridge says, the room type
 /// (`dm`, `group_dm`, ...) and its bot.
@@ -197,11 +218,25 @@ pub struct RoomMeta {
     names: Option<std::sync::Arc<super::names::ContactNames>>,
     /// An external account: its homeserver's name (shown with its rooms).
     external: Option<String>,
+    /// Rooms paged back for their last message: when, and what was found.
+    paginated: Mutex<HashMap<OwnedRoomId, PaginatedSlot>>,
+    /// How many rooms page back at once.
+    paginating: tokio::sync::Semaphore,
 }
 
 impl RoomMeta {
     pub fn new(client: Client, fetch_bridge_state: bool, bots: Vec<String>, names: Option<std::sync::Arc<super::names::ContactNames>>) -> Self {
-        Self { client, fetch_bridge_state, bots, bridged: Mutex::new(HashMap::new()), own_ghosts: Mutex::new(HashSet::new()), names, external: None }
+        Self {
+            client,
+            fetch_bridge_state,
+            bots,
+            bridged: Mutex::new(HashMap::new()),
+            own_ghosts: Mutex::new(HashSet::new()),
+            names,
+            external: None,
+            paginated: Mutex::new(HashMap::new()),
+            paginating: tokio::sync::Semaphore::new(LAST_PARALLEL),
+        }
     }
 
     /// The rooms of an external account on `server`: network `matrix` unless
@@ -303,48 +338,94 @@ impl RoomMeta {
         bridged.or_else(|| self.external.as_ref().map(|_| "matrix".to_string()))
     }
 
-    /// The last event the chat list can show (see [`event_shown`]): the
-    /// SDK's latest event when it is one, else the newest such event in the
-    /// room's loaded events (the SDK's choice can be the user's own join).
-    async fn last(&self, room: &Room) -> Option<Value> {
+    /// The last event the chat list can show (see [`event_shown`]) and when
+    /// it was sent: the SDK's latest event when it is one, else the newest
+    /// such event in the room's loaded events (the SDK's choice can be the
+    /// user's own join), else one found by a short back-pagination. The time
+    /// is the event's `origin_server_ts` (for bridged history the time on the
+    /// network), never that of state events after it; `None` for a room with
+    /// no message, which goes to the end of the list without a time.
+    async fn last(&self, room: &Room) -> Option<(Value, u64)> {
         let latest = match room.latest_event() {
             LatestEventValue::Remote(ev) => {
                 let v: Value = ev.raw().deserialize_as().unwrap_or_default();
                 let shown = event_shown(&v, ev.kind.is_utd());
-                v["sender"].as_str().map(|s| (s.to_string(), v["type"].clone())).zip(shown)
+                let ts = v["origin_server_ts"].as_u64();
+                v["sender"].as_str().map(|s| (s.to_string(), v["type"].clone())).zip(shown).zip(ts)
             }
             LatestEventValue::LocalIsSending(l) | LatestEventValue::LocalCannotBeSent(l) | LatestEventValue::LocalHasBeenSent { value: l, .. } => {
                 let (raw, t) = l.content.raw();
                 let content: Value = raw.deserialize_as().unwrap_or_default();
                 let shown = event_shown(&json!({ "type": t, "content": content }), false);
-                self.client.user_id().map(|u| (u.to_string(), json!(t))).zip(shown)
+                self.client.user_id().map(|u| (u.to_string(), json!(t))).zip(shown).zip(Some(u64::from(l.timestamp.0)))
             }
             _ => None,
         };
-        let ((sender, etype), shown) = match latest {
+        let (((sender, etype), shown), ts) = match latest {
             Some(l) => l,
-            None => self.last_loaded(room).await?,
+            None => match self.last_loaded(room).await {
+                Some(l) => l,
+                None => self.last_paginated(room).await?,
+            },
         };
         let mut v = shown.to_json();
         v["sender_name"] = json!(self.sender_name(room, &sender).await);
         v["own"] = json!(self.is_own(&sender));
         v["type"] = etype;
         v["sender"] = json!(sender);
-        Some(v)
+        Some((v, ts))
     }
 
     /// The newest showable event among the room's events in memory.
-    async fn last_loaded(&self, room: &Room) -> Option<((String, Value), Shown)> {
+    async fn last_loaded(&self, room: &Room) -> Option<Found> {
         let (cache, _handles) = self.client.event_cache()?.room(room.room_id()).await.ok()?;
-        cache
-            .rfind_map_event_in_memory_by(|ev| {
-                let v: Value = ev.raw().deserialize_as().ok()?;
-                let shown = event_shown(&v, ev.kind.is_utd())?;
-                Some(((v["sender"].as_str()?.to_string(), v["type"].clone()), shown))
-            })
-            .await
-            .ok()
-            .flatten()
+        cache.rfind_map_event_in_memory_by(found).await.ok().flatten()
+    }
+
+    /// A room whose loaded events show nothing (the room list syncs only its
+    /// last event, often a bridge's state change after the history it
+    /// copied): page back a little, at most [`LAST_PAGES`] pages of
+    /// [`LAST_PAGE`] events, a few rooms at a time. What it finds is kept
+    /// (the event cache may drop loaded events again); a room where nothing
+    /// was found is tried again after [`LAST_RETRY`]. A second caller for the
+    /// same room waits for the first, so no summary goes out without it.
+    async fn last_paginated(&self, room: &Room) -> Option<Found> {
+        let slot = self.paginated.lock().unwrap().entry(room.room_id().to_owned()).or_default().clone();
+        let mut slot = slot.lock().await;
+        match &*slot {
+            Some((_, Some(f))) => return Some(f.clone()),
+            Some((t, None)) if t.elapsed() < LAST_RETRY => return None,
+            _ => {}
+        }
+        let f = self.paginate_for_last(room).await;
+        *slot = Some((Instant::now(), f.clone()));
+        f
+    }
+
+    async fn paginate_for_last(&self, room: &Room) -> Option<Found> {
+        let _permit = self.paginating.acquire().await.ok()?;
+        let (cache, _handles) = self.client.event_cache()?.room(room.room_id()).await.ok()?;
+        let pagination = cache.pagination();
+        let pages = async {
+            for _ in 0..LAST_PAGES {
+                let outcome = match pagination.run_backwards_once(LAST_PAGE).await {
+                    Ok(o) => o,
+                    Err(e) => {
+                        tracing::debug!(error = %e, "Matrix: back-pagination for the last message");
+                        return None;
+                    }
+                };
+                // Newest first.
+                if let Some(f) = outcome.events.iter().find_map(found) {
+                    return Some(f);
+                }
+                if outcome.reached_start {
+                    return None;
+                }
+            }
+            None
+        };
+        tokio::time::timeout(LAST_PAGINATION_TIMEOUT, pages).await.ok().flatten()
     }
 
     /// The room as `/api/chat/rooms` and `ChatRoomUpdate` give it.
@@ -374,6 +455,7 @@ impl RoomMeta {
             bots_joined = 1;
         }
         let room_type = bridge.info.as_ref().and_then(|i| i.room_type.as_deref());
+        let (last, ts) = self.last(room).await.unzip();
         json!({
             "id": room.room_id().as_str(),
             "name": self.room_name(room).await,
@@ -387,8 +469,9 @@ impl RoomMeta {
             "homeserver": self.external,
             "unread": room.num_unread_messages(),
             "notifications": room.num_unread_notifications(),
-            "ts": room.latest_event_timestamp().map(|t| u64::from(t.0)),
-            "last": self.last(room).await,
+            // When the last message was sent (see `last`); null without one.
+            "ts": ts,
+            "last": last,
             "avatar": Value::Null,
             "features": bridge.features,
         })
@@ -514,6 +597,25 @@ mod tests {
             assert_eq!(event_shown(&ev(t, c), false), None, "{t}");
         }
         assert_eq!(event_shown(&json!({"content": {"body": "x"}}), false), None);
+    }
+
+    #[test]
+    fn last_message_time_is_its_own() {
+        use matrix_sdk::deserialized_responses::TimelineEvent;
+        use matrix_sdk::ruma::serde::Raw;
+        let ev = |v: Value| TimelineEvent::from_plaintext(Raw::from_json(serde_json::value::to_raw_value(&v).unwrap()));
+        // History a bridge copied keeps the time it was sent on the network.
+        let old = ev(json!({"type": "m.room.message", "event_id": "$m", "sender": "@whatsapp_1:chat.example.com", "origin_server_ts": 1_600_000_000_000u64, "content": {"msgtype": "m.text", "body": "hi"}}));
+        let (((sender, etype), shown), ts) = found(&old).unwrap();
+        assert_eq!((sender.as_str(), etype, shown.body.as_deref(), ts), ("@whatsapp_1:chat.example.com", json!("m.room.message"), Some("hi"), 1_600_000_000_000));
+        // Joins, bridge setup and other state give no time.
+        let join = ev(json!({"type": "m.room.member", "event_id": "$j", "state_key": "@anna:chat.example.com", "sender": "@anna:chat.example.com", "origin_server_ts": 1_700_000_000_000u64, "content": {"membership": "join"}}));
+        assert!(found(&join).is_none());
+        let bridge = ev(json!({"type": "m.bridge", "event_id": "$b", "state_key": "x", "sender": "@whatsappbot:chat.example.com", "origin_server_ts": 1_700_000_000_000u64, "content": {"protocol": {"id": "whatsapp"}}}));
+        assert!(found(&bridge).is_none());
+        // Without a time the event is not used for the list.
+        let no_ts = ev(json!({"type": "m.room.message", "event_id": "$n", "sender": "@bob:chat.example.com", "content": {"msgtype": "m.text", "body": "x"}}));
+        assert!(found(&no_ts).is_none());
     }
 
     #[test]
