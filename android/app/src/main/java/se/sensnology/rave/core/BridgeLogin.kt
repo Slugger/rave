@@ -81,6 +81,17 @@ object BridgeLogin {
         s?.takeIf { it.length <= max && it.none { c -> c.isISOControl() } }
 
     /** An https URL with a host and no user info, or null. */
+    /**
+     * A desktop Chrome user agent with the WebView's own Chrome version, for
+     * steps that name none: sites like Slack send a phone browser to their
+     * app's store page instead of the sign-in, and the bridge itself signs
+     * in as a desktop browser.
+     */
+    fun desktopUserAgent(webViewUserAgent: String): String {
+        val version = Regex("""Chrome/([0-9.]+)""").find(webViewUserAgent)?.groupValues?.get(1) ?: "131.0.0.0"
+        return "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/$version Safari/537.36"
+    }
+
     fun httpsUrl(url: String?): String? {
         if (url == null || url.length > MAX_URL || url.any { it.isWhitespace() || it.isISOControl() }) return null
         val uri = try {

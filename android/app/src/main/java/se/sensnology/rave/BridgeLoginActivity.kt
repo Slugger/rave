@@ -128,7 +128,12 @@ class BridgeLoginActivity : ComponentActivity() {
             setSupportMultipleWindows(false)
             javaScriptCanOpenWindowsAutomatically = false
             setGeolocationEnabled(false)
-            req.userAgent?.let { userAgentString = it }
+            userAgentString = req.userAgent ?: BridgeLogin.desktopUserAgent(userAgentString)
+            // A desktop page, fitted to the phone's width.
+            useWideViewPort = true
+            loadWithOverviewMode = true
+            builtInZoomControls = true
+            displayZoomControls = false
         }
         cookies.setAcceptCookie(true)
         cookies.setAcceptThirdPartyCookies(wv, true)

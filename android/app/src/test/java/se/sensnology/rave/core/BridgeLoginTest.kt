@@ -177,4 +177,14 @@ class BridgeLoginTest {
         assertFalse(busy.has("fields"))
         assertEquals(true, JSONObject(BridgeProtocol.capabilities(true)).getBoolean("bridge_login"))
     }
+
+    @Test
+    fun aStepWithoutUserAgentGetsADesktopOneWithTheWebViewsChrome() {
+        val phone = "Mozilla/5.0 (Linux; Android 16; CPH2765 Build/AP3A; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/143.0.7499.40 Mobile Safari/537.36"
+        val ua = BridgeLogin.desktopUserAgent(phone)
+        org.junit.Assert.assertTrue(ua.contains("Chrome/143.0.7499.40"))
+        org.junit.Assert.assertFalse(ua.contains("Android"))
+        org.junit.Assert.assertFalse(ua.contains("Mobile"))
+        org.junit.Assert.assertFalse(ua.contains("wv"))
+    }
 }
