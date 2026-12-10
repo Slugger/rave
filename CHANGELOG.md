@@ -8,6 +8,9 @@ version may change configuration or behaviour. Details of each change are in
 
 ### Changed
 
+- Tagged messages show up to six tag names below the subject in comfortable lists and in search
+  results, with a count for additional tags. Compact lists keep tags beside
+  the subject and use coloured dots when space is tight.
 - **Sending signed or encrypted mail with large attachments takes less memory on the server:**
   the attachments are in the body the browser signed or encrypted, so the server no longer reads
   them from disk once more or builds the whole message again just for its headers (when sending,
