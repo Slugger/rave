@@ -52,6 +52,9 @@ services:
       # Administrators set up an authenticator app before Administration
       # opens; false only when Rave is reachable on your LAN alone.
       RAVE_ADMIN_REQUIRE_2FA: "true"
+      # Chat (beta): users may connect their own Matrix account (Settings →
+      # Chat). "off": no one can.
+      MATRIX_EXTERNAL: "on"
       # Owner of the mail files: TrueNAS's "apps" user.
       MAIL_UID: "568"
       MAIL_GID: "568"

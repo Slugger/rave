@@ -704,6 +704,10 @@ FETCH_MAX_PARALLEL_DOWNLOADS=4
 # Office previews need a Gotenberg server (not installed here):
 #OFFICE_CONVERTER_URL=http://gotenberg.example.lan:3000
 
+# Chat (beta): users may connect their own Matrix account (Settings → Chat).
+# off, or the line removed: no one can.
+MATRIX_EXTERNAL=on
+
 RUST_LOG=info,tantivy=warn,async_imap=warn
 EOF
   )

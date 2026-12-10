@@ -330,7 +330,9 @@ impl Drop for DeviceEntry {
 /// External-account state of the manager.
 pub struct External {
     pub net: Net,
-    /// `MATRIX_EXTERNAL=off` turns external accounts off.
+    /// Users may connect their own Matrix account: `MATRIX_EXTERNAL=on`.
+    /// Off when unset, so upgraded servers do not start offering it; the
+    /// templates for new installs set it on.
     pub enabled: bool,
     /// The address users open Rave on, with the base path
     /// (`MATRIX_PUBLIC_URL`); without it the routes use `WEBAUTHN_RP_ORIGIN`
@@ -340,10 +342,15 @@ pub struct External {
     device: Mutex<HashMap<String, DeviceEntry>>,
 }
 
+/// `MATRIX_EXTERNAL`: on only when set to on, true, yes or 1.
+pub fn external_enabled(v: Option<&str>) -> bool {
+    v.is_some_and(|v| matches!(v.to_ascii_lowercase().as_str(), "on" | "true" | "yes" | "1"))
+}
+
 impl External {
     pub fn from_env() -> Result<Self, String> {
         let env = |k: &str| std::env::var(k).ok().map(|v| v.trim().to_string()).filter(|v| !v.is_empty());
-        let enabled = !matches!(env("MATRIX_EXTERNAL").as_deref(), Some("off" | "false" | "0"));
+        let enabled = external_enabled(env("MATRIX_EXTERNAL").as_deref());
         Ok(Self::new(Net::from_env()?, enabled, env("MATRIX_PUBLIC_URL")))
     }
 
