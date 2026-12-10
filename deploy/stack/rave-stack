@@ -16,7 +16,8 @@
 #                                         and those deleted in the web
 #   ./rave-stack admin [<login> on|off]   show or change the administrators
 #   ./rave-stack export <login> [file]    the user's Maildir + Rave data as .tar.gz
-#   ./rave-stack backup <dir>             a consistent copy of all volumes
+#   ./rave-stack backup <dir>             a consistent copy of all volumes (chat's
+#                                         too: the homeserver and bridges stop meanwhile)
 #   ./rave-stack update [<version>]       bring the stack's files to a release (default:
 #                                         the latest), pull and restart; keeps your changes
 #                                         (--dry-run shows what it would do; --no-git
@@ -44,7 +45,7 @@ die() {
 }
 
 usage() {
-  sed -n '5,34p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
+  sed -n '5,35p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
   exit "${1:-0}"
 }
 
@@ -456,23 +457,77 @@ cmd_purge() {
   done <<<"$due"
 }
 
+# The chat profile's volumes (README, "Chat (beta)"): the homeserver config
+# and every token, what Rave reads of them, the homeserver's database, and
+# each bridge's data (its config and the network sign-ins).
+CHAT_VOLUMES=(chat-config chat-secrets matrix-data)
+CHAT_BRIDGE_NAMES=(whatsapp signal telegram gmessages facebook instagram slack linkedin bluesky twitter)
+BACKUP_STOPPED=()
+
+# The chat volumes this stack has (only those docker has made: a stack that
+# never ran the chat profile has none). One per line.
+existing_chat_volumes() {
+  local project v
+  project=$(dc config 2>/dev/null </dev/null | sed -n 's/^name: //p' | head -n1)
+  [[ -n $project ]] || return 0
+  for v in "${CHAT_VOLUMES[@]}" "${CHAT_BRIDGE_NAMES[@]/%/-data}"; do
+    if [[ -n $(docker volume ls -q --filter "label=com.docker.compose.project=$project" \
+      --filter "label=com.docker.compose.volume=$v" </dev/null) ]]; then
+      echo "$v"
+    fi
+  done
+}
+
+# The running homeserver and bridges, one per line.
+running_chat_services() {
+  dc ps --services --status running 2>/dev/null </dev/null | grep -E '^(matrix|mautrix-.*)$' || true
+}
+
+# Restart what cmd_backup stopped: the homeserver and bridges first, then Rave.
+backup_restart() {
+  if ((${#BACKUP_STOPPED[@]})); then
+    dc start "${BACKUP_STOPPED[@]}" >/dev/null || echo "rave-stack: could not start ${BACKUP_STOPPED[*]}" >&2
+  fi
+  dc start rave >/dev/null
+}
+
 cmd_backup() {
   local dir=${1:-}
   [[ -n $dir ]] || die "give a directory for the backup"
   require_running
   mkdir -p "$dir"
-  local stamp out
+  local stamp out v
+  local -a chat_vols=()
+  mapfile -t chat_vols < <(existing_chat_volumes)
   stamp=$(date +%Y%m%d-%H%M%S)
   out="$dir/rave-backup-$stamp"
-  mkdir "$out"
+  # It holds the server keys, the chat tokens and the mail: for the owner only.
+  mkdir -m 700 "$out"
+  BACKUP_STOPPED=()
   echo "Stopping Rave (fetching and sending pause; sessions are kept)..."
   dc stop rave >/dev/null
-  # Restart Rave whatever happens below.
-  trap 'dc start rave >/dev/null' RETURN
+  # Restart whatever was stopped, whatever happens below.
+  trap backup_restart RETURN
+  if ((${#chat_vols[@]})); then
+    mapfile -t BACKUP_STOPPED < <(running_chat_services)
+    if ((${#BACKUP_STOPPED[@]})); then
+      # The homeserver's database (RocksDB) is copied only while it is stopped;
+      # the bridges stop with it so they miss nothing (they catch up after).
+      echo "Stopping chat (${BACKUP_STOPPED[*]}; messages wait at the networks)..."
+      dc stop "${BACKUP_STOPPED[@]}" >/dev/null
+    fi
+  fi
   echo "Copying the user list, mailboxes and Rave data to $out"
   dovecot_exec dovecot tar -C /etc/dovecot/auth -cf - . | gzip >"$out/dovecot-auth.tar.gz"
   dovecot_exec dovecot tar -C /srv/vmail -cf - . | gzip >"$out/mail.tar.gz"
   rave_run tar -C /data -cf - . | gzip >"$out/rave-data.tar.gz"
+  if ((${#chat_vols[@]})); then
+    echo "Copying chat: ${chat_vols[*]}"
+    for v in "${chat_vols[@]}"; do
+      dc run --rm --no-deps -T -v "$v:/backup-volume:ro" --entrypoint tar rave \
+        -C /backup-volume -cf - . </dev/null | gzip >"$out/$v.tar.gz"
+    done
+  fi
   echo "Done: $(du -sh "$out" | cut -f1) in $out"
 }
 

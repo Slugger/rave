@@ -567,6 +567,10 @@ What to back up:
 | `mail` (or `MAIL_DATA`) | Everyone's mail and Sieve filters. |
 | `dovecot-auth` | The user list (password hashes). |
 | `rave-data` | Rave's per-user databases, search indexes and settings, connected accounts, sessions, and the **server keys** that decrypt the stored account logins. |
+| `chat-config` | Chat profile: the homeserver config, the bridges' registrations and every token (appservice tokens, the registration token, the homeserver admin's password). |
+| `chat-secrets` | Chat profile: what Rave reads of those (registration token, bridge list and secrets). |
+| `matrix-data` | Chat profile: the homeserver's database: each user's internal Matrix account and all bridged chat history. |
+| `<bridge>-data` | Chat profile: each bridge's config and its network sign-ins (`whatsapp-data`, `signal-data`, ...). |
 
 Caddy's volumes only hold certificates it can get again. The Tika container is stateless.
 
@@ -576,7 +580,13 @@ stay signed in):
 ```bash
 ./rave-stack backup /backups
 # /backups/rave-backup-<time>/{mail,dovecot-auth,rave-data}.tar.gz
+# with chat also {chat-config,chat-secrets,matrix-data,whatsapp-data,...}.tar.gz
 ```
+
+When the stack has chat volumes (the chat profile has run), the backup copies them too, and stops
+the homeserver and the running bridges while it does (its database can only be copied when it is
+stopped). Messages wait at the networks meanwhile and come in after the restart. Only the volumes
+docker has made are copied. The backup directory is readable by its owner alone.
 
 Mail that is still at the source when Rave is stopped is fetched after the restart, so a backup
 loses nothing. With `MAIL_DATA` on ZFS or btrfs you can instead stop Rave, snapshot, and start
@@ -591,8 +601,18 @@ docker compose up -d dovecot      # creates fresh volumes
 docker compose exec -T dovecot tar -C /etc/dovecot/auth -xzf - < dovecot-auth.tar.gz
 docker compose exec -T dovecot tar -C /srv/vmail -xzf - < mail.tar.gz
 docker compose run --rm --no-deps -T --entrypoint tar rave -C /data -xzf - < rave-data.tar.gz
+# Chat (only if the backup has it): every other file into the volume of its name
+for f in chat-*.tar.gz *-data.tar.gz; do
+  v=${f%.tar.gz}
+  [ -f "$f" ] && [ "$v" != rave-data ] || continue
+  docker compose run --rm --no-deps -T -v "$v:/v" --entrypoint tar rave -C /v -xzf - < "$f"
+done
 docker compose up -d
 ```
+
+Restore all the chat volumes together, with `rave-data`: Rave's chat sessions, the homeserver's
+accounts and the bridges' sign-ins belong together. Without them, every user's chat has to be
+set up again and every network signed in to again.
 
 Per-user export and restore: [Several users](#several-users).
 
