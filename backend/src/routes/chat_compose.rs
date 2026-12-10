@@ -285,7 +285,8 @@ fn member_matches(q: &str, name: &str, user_id: &str) -> bool {
 
 /// `GET /api/chat/rooms/{id}/members` (`?q=`): who can be mentioned. The
 /// joined members come from the homeserver when the store has not loaded
-/// them all (lazy loading). A member whose membership has no name or picture
+/// them all (lazy loading), and again every few minutes
+/// ([`crate::matrix::rooms::RoomMeta::refresh_members`]). A member whose membership has no name or picture
 /// (a bridge ghost that joined before the bridge named it) is named and
 /// pictured from their global profile, else named by their Matrix ID's
 /// local part. `truncated`: more members matched than are listed.
@@ -296,6 +297,7 @@ pub async fn members(
 ) -> Result<Response, AppError> {
     use futures::StreamExt;
     let (c, room) = joined(&session.user_hash, &id).await?;
+    c.meta.refresh_members(&room);
     let list = room.members(RoomMemberships::JOIN).await.map_err(|e| AppError::InternalError(format!("members: {e}")))?;
     let bots = c.meta.bots_of(&room).await;
     let q = fold(mq.q.as_deref().unwrap_or("").trim().trim_start_matches('@'));

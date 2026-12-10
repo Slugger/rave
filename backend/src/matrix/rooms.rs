@@ -35,6 +35,8 @@ const LAST_RETRY: Duration = Duration::from_secs(600);
 /// lookup before it is tried again.
 const PROFILE_TTL: Duration = Duration::from_secs(3600);
 const PROFILE_RETRY: Duration = Duration::from_secs(300);
+/// How often the member list for mentions is asked of the homeserver again.
+const MEMBERS_REFRESH: Duration = Duration::from_secs(600);
 /// Longest `mxc://` URI turned into an avatar URL.
 pub const MAX_MXC: usize = 512;
 
@@ -248,6 +250,8 @@ pub struct RoomMeta {
     paginated: Mutex<HashMap<OwnedRoomId, PaginatedSlot>>,
     /// How many rooms page back at once.
     paginating: tokio::sync::Semaphore,
+    /// When each room's member list was last asked of the homeserver.
+    members_asked: Mutex<HashMap<OwnedRoomId, Instant>>,
 }
 
 impl RoomMeta {
@@ -263,6 +267,7 @@ impl RoomMeta {
             external: None,
             paginated: Mutex::new(HashMap::new()),
             paginating: tokio::sync::Semaphore::new(LAST_PARALLEL),
+            members_asked: Mutex::new(HashMap::new()),
         }
     }
 
@@ -358,6 +363,19 @@ impl RoomMeta {
         if !known && self.bridge(room).await.info.is_some() { 1 } else { joined }
     }
 
+    /// Have the room's next `members()` ask the homeserver for the member
+    /// list again, at most once per [`MEMBERS_REFRESH`]: the store can keep a
+    /// member as invited after they joined (seen with a ghost invited
+    /// together with the user and joining afterwards).
+    pub fn refresh_members(&self, room: &Room) {
+        let mut asked = self.members_asked.lock().unwrap();
+        let due = asked.get(room.room_id()).is_none_or(|t| t.elapsed() >= MEMBERS_REFRESH);
+        if due {
+            asked.insert(room.room_id().to_owned(), Instant::now());
+            room.mark_members_missing();
+        }
+    }
+
     pub fn set_own_ghosts(&self, ghosts: HashSet<String>) {
         *self.own_ghosts.lock().unwrap() = ghosts;
     }
@@ -391,10 +409,14 @@ impl RoomMeta {
     }
 
     /// The sender's global profile, asked at most once per [`PROFILE_TTL`]
-    /// (a failed lookup again after [`PROFILE_RETRY`]).
+    /// (a failed lookup, or a profile without a name or picture, again after
+    /// [`PROFILE_RETRY`]).
     async fn profile(&self, id: &UserId) -> Option<Profile> {
         if let Some((at, known)) = self.profiles.lock().unwrap().get(id.as_str()) {
-            let ttl = if known.is_some() { PROFILE_TTL } else { PROFILE_RETRY };
+            // A profile without a name or picture may get them soon (a ghost
+            // the bridge has not filled in yet): asked again sooner.
+            let complete = known.as_ref().is_some_and(|p| p.name.is_some() && p.avatar.is_some());
+            let ttl = if complete { PROFILE_TTL } else { PROFILE_RETRY };
             if at.elapsed() < ttl {
                 return known.clone();
             }
