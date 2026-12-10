@@ -100,6 +100,24 @@ pub fn own_logins(cfg: &BridgeConfig, whoami: &Value, server_name: &str) -> Vec<
         .unwrap_or_default()
 }
 
+/// The login (whoami's `logins[].id`) to open a chat through from a room
+/// the user's `room_logins` (login keys, see [`super::mute::login_key`])
+/// are in: the first of those the bridge has, else its only login, else
+/// `None` (the bridge's default).
+pub fn login_for(whoami: &Value, room_logins: &[String]) -> Option<String> {
+    let network = super::rooms::canonical_network(whoami["network"]["network_id"].as_str().unwrap_or_default()).to_string();
+    let ids: Vec<&str> = whoami["logins"]
+        .as_array()
+        .map(|l| l.iter().filter_map(|l| l["id"].as_str().filter(|id| !id.is_empty())).collect())
+        .unwrap_or_default();
+    let matching = ids.iter().find(|id| room_logins.contains(&super::mute::login_key(&network, id)));
+    match (matching, ids.as_slice()) {
+        (Some(id), _) => Some(id.to_string()),
+        (None, [one]) => Some(one.to_string()),
+        _ => None,
+    }
+}
+
 /// Parse and check `bridges.json`.
 pub fn parse_bridges(text: &str) -> Result<Vec<BridgeConfig>, String> {
     let bridges: Vec<BridgeConfig> = serde_json::from_str(text).map_err(|e| format!("bridges.json: {e}"))?;
@@ -208,7 +226,17 @@ impl Provisioner {
         body: Option<&Value>,
         timeout: Option<Duration>,
     ) -> Result<Value, ProvisionError> {
-        let mut req = self.http.request(method, self.url(segments, mxid)).bearer_auth(&self.secret);
+        self.call_url(method, self.url(segments, mxid), body, timeout).await
+    }
+
+    async fn call_url(
+        &self,
+        method: reqwest::Method,
+        url: url::Url,
+        body: Option<&Value>,
+        timeout: Option<Duration>,
+    ) -> Result<Value, ProvisionError> {
+        let mut req = self.http.request(method, url).bearer_auth(&self.secret);
         if let Some(b) = body {
             req = req.json(b);
         }
@@ -265,6 +293,20 @@ impl Provisioner {
     /// Log out one of the user's network logins (`user_login_id` from whoami).
     pub async fn logout(&self, mxid: &str, user_login_id: &str) -> Result<Value, ProvisionError> {
         self.call(reqwest::Method::POST, &["v3", "logout", user_login_id], mxid, None, Some(CALL_TIMEOUT)).await
+    }
+
+    /// Open the chat with one network user, made by the bridge when there
+    /// is none (`create_dm`), through one of the user's logins (whoami's
+    /// `logins[].id`; `None`: the bridge's default login). bridgev2 takes a
+    /// ghost's Matrix ID as `identifier` (since mautrix-go v0.25,
+    /// `provisionutil.ResolveIdentifier`). The reply's `dm_room_mxid` is the
+    /// chat's room.
+    pub async fn create_dm(&self, mxid: &str, identifier: &str, login_id: Option<&str>) -> Result<Value, ProvisionError> {
+        let mut url = self.url(&["v3", "create_dm", identifier], mxid);
+        if let Some(l) = login_id {
+            url.query_pairs_mut().append_pair("login_id", l);
+        }
+        self.call_url(reqwest::Method::POST, url, None, Some(CALL_TIMEOUT)).await
     }
 }
 
@@ -697,6 +739,12 @@ mod tests {
         user_id: String,
     }
 
+    #[derive(Deserialize)]
+    struct DmQ {
+        user_id: String,
+        login_id: Option<String>,
+    }
+
     fn authorised(h: &HeaderMap, q: &UserQ) -> Result<(), (StatusCode, Json<Value>)> {
         let ok = h.get("authorization").and_then(|v| v.to_str().ok()) == Some(&format!("Bearer {SECRET}"));
         if !ok {
@@ -781,6 +829,13 @@ mod tests {
                 m.cancels.fetch_add(1, Ordering::SeqCst);
                 Ok::<_, (StatusCode, Json<Value>)>(Json(json!({})))
             }))
+            .route("/_matrix/provision/v3/create_dm/{identifier}", post(|h: HeaderMap, Query(q): Query<DmQ>, Path(identifier): Path<String>| async move {
+                authorised(&h, &UserQ { user_id: q.user_id })?;
+                if identifier != "@whatsapp_46700000002:chat.example.com" {
+                    return Err((StatusCode::NOT_FOUND, Json(json!({"errcode": "M_NOT_FOUND", "error": "Identifier not found"}))));
+                }
+                Ok((StatusCode::CREATED, Json(json!({"id": "46700000002", "mxid": identifier, "dm_room_mxid": "!dm:chat.example.com", "login": q.login_id}))))
+            }))
             .route("/_matrix/provision/v3/logout/{id}", post(|State(m): State<Arc<Mock>>, h: HeaderMap, Query(q): Query<UserQ>, Path(id): Path<String>| async move {
                 authorised(&h, &q)?;
                 m.logouts.lock().unwrap().push(id);
@@ -816,6 +871,13 @@ mod tests {
         assert_eq!(e.status, Some(403));
         p.logout(ALICE, "46700000000").await.unwrap();
         assert_eq!(*m.logouts.lock().unwrap(), vec!["46700000000".to_string()]);
+        // A chat with a ghost, through a given login or the default one.
+        let dm = p.create_dm(ALICE, "@whatsapp_46700000002:chat.example.com", Some("46700000000")).await.unwrap();
+        assert_eq!((dm["dm_room_mxid"].as_str(), dm["login"].as_str()), (Some("!dm:chat.example.com"), Some("46700000000")));
+        let dm = p.create_dm(ALICE, "@whatsapp_46700000002:chat.example.com", None).await.unwrap();
+        assert!(dm["login"].is_null());
+        let e = p.create_dm(ALICE, "@whatsapp_1:chat.example.com", None).await.unwrap_err();
+        assert_eq!(e.status, Some(404));
 
         // A wrong secret is refused, and the error does not echo it.
         let mut cfg = parse_bridges(&bridges_json(p.base.as_str())).unwrap().remove(0);
@@ -899,6 +961,18 @@ mod tests {
         let j = logins.status("u1", "whatsapp").unwrap().to_json();
         assert_eq!((j["login_id"].as_str(), j["finished"]["result"].as_str()), (Some("L2"), Some("complete")));
         assert_eq!(j["finished"]["step"]["complete"]["user_login_id"], "46700000000");
+    }
+
+    #[test]
+    fn login_to_open_a_chat_through() {
+        let w = json!({"network": {"network_id": "slackgo"}, "logins": [{"id": "T1-U1"}, {"id": "T2-U2"}]});
+        assert_eq!(login_for(&w, &["slack:t2-u2".to_string()]).as_deref(), Some("T2-U2"));
+        // Several and none named: the bridge's default.
+        assert_eq!(login_for(&w, &[]), None);
+        assert_eq!(login_for(&w, &["slack:t9-u9".to_string()]), None);
+        let one = json!({"network": {"network_id": "whatsapp"}, "logins": [{"id": "46700000000"}]});
+        assert_eq!(login_for(&one, &[]).as_deref(), Some("46700000000"));
+        assert_eq!(login_for(&json!({}), &[]), None);
     }
 
     #[test]

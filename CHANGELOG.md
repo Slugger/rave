@@ -67,6 +67,10 @@ version may change configuration or behaviour. Details of each change are in
   Signal previews) show as cards under the message, with the picture (a GIF moves); Rave never
   fetches the links itself. The "400x216px image" text Slack's bridge adds for a picture-only
   unfurl is left out (that picture is not in the message, so there is none to show).
+- **Chat (experimental, `matrix` builds): a click on a mentioned person opens your chat with
+  them** in Rave instead of matrix.to: the one you have, else the bridge starts it (WhatsApp,
+  Signal, Slack, ... through the network account the room belongs to), else, in a plain Matrix
+  room, a new encrypted direct chat. Ctrl/Cmd-click still opens the link.
 - **Chat (experimental): unnamed group chats** (Slack group messages, for one) are named after
   the people in them ("Anna, Bo, Carl +2") instead of Matrix IDs.
 - **Chat (experimental): the divider between the chat list and the open chat can be dragged** (or

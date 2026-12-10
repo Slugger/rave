@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  mentionTarget,
   allowedFormats,
   fromMatrix,
   codeBlock,
@@ -125,5 +126,28 @@ describe("fromMatrix (editing a sent message)", () => {
     expect(fromMatrix("x", "<ol><li>a</li><li>b</li></ol>").text).toBe("1. a\n2. b");
     expect(fromMatrix("x", "<mx-reply><blockquote>old</blockquote></mx-reply>new").text).toBe("new");
     expect(fromMatrix("x", '<a href="https://example.com">https://example.com</a>').text).toBe("https://example.com");
+  });
+});
+
+describe("mentionTarget", () => {
+  it("finds the person a matrix.to link points at", () => {
+    expect(mentionTarget("https://matrix.to/#/@bo:example.com")).toBe("@bo:example.com");
+    expect(mentionTarget("https://matrix.to/#/%40bo%3Aexample.com")).toBe("@bo:example.com");
+    expect(mentionTarget("https://matrix.to/#/@whatsapp_lid-123:chat.example.com?via=example.com")).toBe("@whatsapp_lid-123:chat.example.com");
+  });
+
+  it("is null for rooms, events, other links and broken ids", () => {
+    for (const href of [
+      null,
+      "",
+      "https://matrix.to/#/!room:example.com",
+      "https://matrix.to/#/!room:example.com/$event",
+      "https://matrix.to/#/@bo:example.com/$event",
+      "https://example.com/#/@bo:example.com",
+      "https://matrix.to/#/@bo",
+      "https://matrix.to/#/%E0%A4%A",
+    ]) {
+      expect(mentionTarget(href)).toBeNull();
+    }
   });
 });

@@ -1,6 +1,6 @@
-import { render, screen } from "@testing-library/react";
-import { describe, expect, it } from "vitest";
-import { MessageBody } from "../MessageBody";
+import { fireEvent, render, screen } from "@testing-library/react";
+import { describe, expect, it, vi } from "vitest";
+import { MentionContext, MessageBody } from "../MessageBody";
 
 describe("MessageBody", () => {
   it("links web addresses in plain bodies, leaving sentence punctuation out", () => {
@@ -14,5 +14,29 @@ describe("MessageBody", () => {
   it("leaves text without addresses alone", () => {
     render(<MessageBody body="no links here" />);
     expect(screen.queryByRole("link")).toBeNull();
+  });
+
+  it("opens the chat with a mentioned person instead of matrix.to, ctrl-clicks and other links aside", () => {
+    const onMention = vi.fn();
+    const html =
+      'Hi <a href="https://matrix.to/#/@bo:example.com">Bo</a>, see <a href="https://example.com/x">this</a> and <a href="https://matrix.to/#/!room:example.com">a room</a>';
+    render(
+      <MentionContext.Provider value={onMention}>
+        <MessageBody body="Hi Bo" formatted={html} />
+      </MentionContext.Provider>,
+    );
+    const bo = screen.getByRole("link", { name: "Bo" });
+    expect(fireEvent.click(bo)).toBe(false);
+    expect(onMention).toHaveBeenCalledWith("@bo:example.com");
+    // Ctrl-click keeps the link's own behaviour.
+    expect(fireEvent.click(bo, { ctrlKey: true })).toBe(true);
+    expect(fireEvent.click(screen.getByRole("link", { name: "this" }))).toBe(true);
+    expect(fireEvent.click(screen.getByRole("link", { name: "a room" }))).toBe(true);
+    expect(onMention).toHaveBeenCalledTimes(1);
+  });
+
+  it("leaves mention links alone without a handler", () => {
+    render(<MessageBody body="Hi" formatted={'<a href="https://matrix.to/#/@bo:example.com">Bo</a>'} />);
+    expect(fireEvent.click(screen.getByRole("link", { name: "Bo" }))).toBe(true);
   });
 });

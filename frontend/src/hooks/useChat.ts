@@ -224,11 +224,40 @@ export function useDisconnectChat() {
   });
 }
 
+const fetchRooms = () => apiGet<ChatRoomsResponse>("/chat/rooms").then((r) => ({ ...r, rooms: sortRooms(r.rooms) }));
+
 export function useChatRooms(enabled = true) {
   return useQuery({
     queryKey: CHAT_ROOMS_KEY,
-    queryFn: () => apiGet<ChatRoomsResponse>("/chat/rooms").then((r) => ({ ...r, rooms: sortRooms(r.rooms) })),
+    queryFn: fetchRooms,
     enabled,
+  });
+}
+
+/** How often, and how far apart (ms), the chat list is asked again for a chat just opened. */
+const DIRECT_WAIT_TRIES = 8;
+const DIRECT_WAIT_MS = 1000;
+
+/**
+ * Open the one-to-one chat with someone mentioned in `room`: the server finds
+ * it or starts it (`POST /chat/direct`), and it is selected once the chat list
+ * has it (a chat a bridge just made may take a moment). Fails with the
+ * server's error (`CHAT_DIRECT_OWN`: the user themselves).
+ */
+export function useOpenDirectChat() {
+  const qc = useQueryClient();
+  const setRoom = useUiStore((s) => s.setChatRoom);
+  return useMutation({
+    mutationFn: async ({ userId, room }: { userId: string; room: string }) => {
+      const r = await apiPost<{ room: string; created: boolean; joined: boolean }>("/chat/direct", { user_id: userId, room });
+      const listed = () => !!qc.getQueryData<ChatRoomsResponse>(CHAT_ROOMS_KEY)?.rooms.some((x) => x.id === r.room);
+      for (let i = 0; i < DIRECT_WAIT_TRIES && !listed(); i++) {
+        if (i > 0) await new Promise((done) => setTimeout(done, DIRECT_WAIT_MS));
+        await qc.fetchQuery({ queryKey: CHAT_ROOMS_KEY, queryFn: fetchRooms, staleTime: 0 }).catch(() => undefined);
+      }
+      return r.room;
+    },
+    onSuccess: (room) => setRoom(room),
   });
 }
 

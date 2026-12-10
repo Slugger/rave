@@ -1,6 +1,7 @@
 "use client";
 
-import { type ReactNode, useMemo } from "react";
+import { createContext, type MouseEvent, type ReactNode, useContext, useMemo } from "react";
+import { mentionTarget } from "@/lib/chatFormat";
 import { sanitizeChatHtml } from "@/lib/sanitize";
 import { cn } from "@/lib/utils";
 
@@ -19,17 +20,40 @@ const HTML_CLASS = cn(
   "[&_h1]:text-base [&_h1]:font-semibold [&_h2]:text-base [&_h2]:font-semibold [&_h3]:font-semibold [&_h4]:font-semibold [&_h5]:font-semibold [&_h6]:font-semibold",
 );
 
+/** What a click on a mention (a matrix.to link to a person) does: open the chat with them. Unset: the link opens. */
+export const MentionContext = createContext<((userId: string) => void) | null>(null);
+
+/**
+ * A click on a link to a person in a message: handled by `onMention` instead
+ * of opening matrix.to. Ctrl/Cmd/Shift-clicks and other buttons go on to the link.
+ */
+export function mentionClick(e: MouseEvent, onMention: ((userId: string) => void) | null) {
+  if (!onMention || e.button !== 0 || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
+  const link = (e.target as Element | null)?.closest?.("a");
+  const userId = mentionTarget(link?.getAttribute("href"));
+  if (!userId) return;
+  e.preventDefault();
+  onMention(userId);
+}
+
 /**
  * A chat message's text: its Matrix HTML when it has some (sanitized with a
- * strict allow-list), else the plain body with its line breaks.
+ * strict allow-list), else the plain body with its line breaks. Mentions
+ * open the chat with that person where a {@link MentionContext} says how.
  */
 export function MessageBody({ body, formatted }: { body: string; formatted?: string | null }) {
+  const onMention = useContext(MentionContext);
   const html = useMemo(() => (formatted ? sanitizeChatHtml(formatted) : null), [formatted]);
   const linked = useMemo(() => (html !== null && html.trim() !== "" ? null : linkify(body)), [html, body]);
+  const onClick = (e: MouseEvent) => mentionClick(e, onMention);
   if (linked === null && html !== null) {
-    return <div className={HTML_CLASS} data-testid="chat-html" dangerouslySetInnerHTML={{ __html: html }} />;
+    return <div className={HTML_CLASS} data-testid="chat-html" onClick={onClick} dangerouslySetInnerHTML={{ __html: html }} />;
   }
-  return <div className="whitespace-pre-wrap break-words">{linked}</div>;
+  return (
+    <div className="whitespace-pre-wrap break-words" onClick={onClick}>
+      {linked}
+    </div>
+  );
 }
 
 /** Addresses longer than this are left as text (and cost nothing to trim). */

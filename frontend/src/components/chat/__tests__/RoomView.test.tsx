@@ -326,4 +326,48 @@ describe("RoomView", () => {
     expect(viewing()).toHaveLength(2);
     focus.mockRestore();
   });
+
+  it("opens the chat with a mentioned person, and says when it cannot", async () => {
+    const { toast } = await import("sonner");
+    const { useUiStore } = await import("@/stores/useUiStore");
+    const dmRoom = "!bo:chat.example.com";
+    const mention = (who: string) => `Ask <a href="https://matrix.to/#/${who}">${who}</a>`;
+    const fetchMock = stubChatServer({
+      [`GET /chat/rooms/${enc}/timeline?back=50`]: () =>
+        json(200, {
+          messages: [msg(1, { body: "Ask Bo", formatted: mention("@whatsapp_bo:chat.example.com") }), msg(2, { body: "Ask Cy", formatted: mention("@cy:example.com") })],
+          utd: 0,
+          prev_available: false,
+        }),
+      [`POST /chat/rooms/${enc}/read`]: () => json(200, { status: "ok" }),
+      "POST /chat/viewing": () => json(200, { status: "ok" }),
+      "GET /chat/rooms": () => json(200, { rooms: [ROOM, { ...ROOM, id: dmRoom, name: "Bo", is_group: false }], invite_list: [] }),
+      "POST /chat/direct": (body) => {
+        const b = body as { user_id: string };
+        return b.user_id === "@cy:example.com"
+          ? json(422, { error: { code: "CHAT_DIRECT_UNSUPPORTED", message: "no", status: 422 } })
+          : json(200, { room: dmRoom, created: true, joined: true });
+      },
+    });
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={client}>
+        <RoomView room={ROOM} />
+      </QueryClientProvider>,
+    );
+    const directCalls = () => callsTo(fetchMock, "POST", "/chat/direct");
+    await screen.findByRole("link", { name: "@whatsapp_bo:chat.example.com" });
+    // The rows settle once the layout setting loaded: click the link as it is then.
+    await waitFor(() => {
+      if (directCalls().length === 0) fireEvent.click(screen.getByRole("link", { name: "@whatsapp_bo:chat.example.com" }));
+      expect(directCalls()).toHaveLength(1);
+    });
+    await waitFor(() => expect(useUiStore.getState().chatRoomId).toBe(dmRoom));
+    expect(JSON.parse(String((directCalls()[0][1] as RequestInit).body))).toEqual({ user_id: "@whatsapp_bo:chat.example.com", room: ROOM.id });
+
+    fireEvent.click(screen.getByRole("link", { name: "@cy:example.com" }));
+    await waitFor(() => expect(toast.error).toHaveBeenCalledWith("Rave cannot start a chat with this person"));
+    expect(useUiStore.getState().chatRoomId).toBe(dmRoom);
+  });
 });
+

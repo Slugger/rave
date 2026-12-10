@@ -128,6 +128,9 @@
 //!   (`reaction`) or a message was deleted (`redaction`).
 //! - Reactions, edits, deletions, forwarding, marked unread and saved
 //!   messages: see [`super::chat_actions`].
+//! - `POST /direct {user_id, room}` → `{room, created, joined}`: the
+//!   one-to-one chat with someone mentioned in `room`, found or opened; see
+//!   [`super::chat_direct`].
 
 use axum::extract::{Path, Query};
 use axum::http::StatusCode;
@@ -897,7 +900,7 @@ async fn bridge_ctx(user: &str) -> Result<(&'static std::sync::Arc<BridgeLogins>
     Ok((bridges, mxid))
 }
 
-fn login_error(e: LoginError) -> AppError {
+pub(crate) fn login_error(e: LoginError) -> AppError {
     match e {
         LoginError::UnknownBridge => AppError::NotFound("No such bridge".to_string()),
         LoginError::NoLogin => AppError::NotFound("No such login in progress".to_string()),

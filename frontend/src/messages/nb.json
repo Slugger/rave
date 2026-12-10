@@ -3782,6 +3782,8 @@
     "snoozedUntil": "Dempet til {time}",
     "unsnooze": "Slå på lyden nå",
     "notifyFailed": "Kunne ikke endre chattens varsler: {error}",
+    "directFailed": "Kunne ikke åpne en chat med denne personen: {error}",
+    "directUnsupported": "Rave kan ikke starte en chat med denne personen",
     "notifyMenu": "Varsler for {name}",
     "notifyButton": "Varsler: {state}",
     "notifyOffLabel": "Varsler av",

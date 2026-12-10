@@ -3782,6 +3782,8 @@
     "snoozedUntil": "Lyden er slået fra til {time}",
     "unsnooze": "Slå lyden til nu",
     "notifyFailed": "Kunne ikke ændre chattens notifikationer: {error}",
+    "directFailed": "Kunne ikke åbne en chat med denne person: {error}",
+    "directUnsupported": "Rave kan ikke starte en chat med denne person",
     "notifyMenu": "Notifikationer for {name}",
     "notifyButton": "Notifikationer: {state}",
     "notifyOffLabel": "Notifikationer fra",

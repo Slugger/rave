@@ -3782,6 +3782,8 @@
     "snoozedUntil": "Silenziato fino a {time}",
     "unsnooze": "Riattiva ora",
     "notifyFailed": "Impossibile modificare le notifiche della chat: {error}",
+    "directFailed": "Impossibile aprire una chat con questa persona: {error}",
+    "directUnsupported": "Rave non può avviare una chat con questa persona",
     "notifyMenu": "Notifiche per {name}",
     "notifyButton": "Notifiche: {state}",
     "notifyOffLabel": "Notifiche disattivate",
