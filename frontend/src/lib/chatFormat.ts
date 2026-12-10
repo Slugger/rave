@@ -275,3 +275,106 @@ export function mentionAt(text: string, cursor: number): { query: string; start:
   if (!m) return null;
   return { query: m[2], start: cursor - m[2].length - 1 };
 }
+
+/**
+ * A message back into the composer's text (to edit it): its HTML's marks as typed (*bold*,
+ * _italic_, ~strike~, `code`, ``` blocks, > quotes, - and 1. lists, [text](url) links) and its
+ * mention pills as `@Name` with the people they name; without HTML the plain body. The reply
+ * fallback (`<mx-reply>`) is left out.
+ */
+export function fromMatrix(body: string, formatted: string | null | undefined): { text: string; mentions: Mention[] } {
+  if (!formatted || typeof DOMParser === "undefined") return { text: body, mentions: [] };
+  const doc = new DOMParser().parseFromString(`<div>${formatted}</div>`, "text/html");
+  const root = doc.body.firstElementChild;
+  if (!root) return { text: body, mentions: [] };
+  const mentions: Mention[] = [];
+  const MENTION = /^https:\/\/matrix\.to\/#\/(@[^/?]+)/;
+
+  const inline = (n: Node): string => {
+    if (n.nodeType === Node.TEXT_NODE) return n.textContent ?? "";
+    if (n.nodeType !== Node.ELEMENT_NODE) return "";
+    const el = n as Element;
+    const inner = () => Array.from(el.childNodes).map(inline).join("");
+    switch (el.tagName.toLowerCase()) {
+      case "mx-reply":
+        return "";
+      case "br":
+        return "\n";
+      case "strong":
+      case "b":
+        return `*${inner()}*`;
+      case "em":
+      case "i":
+        return `_${inner()}_`;
+      case "del":
+      case "s":
+      case "strike":
+        return `~${inner()}~`;
+      case "code":
+        return `\`${el.textContent ?? ""}\``;
+      case "a": {
+        const href = el.getAttribute("href") ?? "";
+        const text = inner();
+        const m = href.match(MENTION);
+        if (m) {
+          let userId = m[1];
+          try {
+            userId = decodeURIComponent(userId);
+          } catch {
+            // As written.
+          }
+          const name = text.replace(/^@/, "");
+          if (!mentions.some((x) => x.userId === userId)) mentions.push({ userId, name });
+          return `@${name}`;
+        }
+        if (!href || href === text) return text;
+        return `[${text}](${href})`;
+      }
+      default:
+        return blockText(el);
+    }
+  };
+
+  const lines = (s: string) => s.replace(/\n+$/, "").split("\n");
+
+  const blockText = (el: Element): string => {
+    const parts: string[] = [];
+    let run = "";
+    const flush = () => {
+      if (run !== "") parts.push(run);
+      run = "";
+    };
+    for (const n of Array.from(el.childNodes)) {
+      const tag = n.nodeType === Node.ELEMENT_NODE ? (n as Element).tagName.toLowerCase() : "";
+      switch (tag) {
+        case "p":
+        case "div":
+          flush();
+          parts.push(blockText(n as Element));
+          break;
+        case "pre":
+          flush();
+          parts.push("```\n" + ((n as Element).textContent ?? "").replace(/\n$/, "") + "\n```");
+          break;
+        case "blockquote":
+          flush();
+          parts.push(lines(blockText(n as Element)).map((l) => `> ${l}`).join("\n"));
+          break;
+        case "ul":
+        case "ol": {
+          flush();
+          const items = Array.from((n as Element).children).filter((c) => c.tagName.toLowerCase() === "li");
+          parts.push(items.map((li, i) => `${tag === "ol" ? `${i + 1}.` : "-"} ${blockText(li).replace(/\n/g, " ")}`).join("\n"));
+          break;
+        }
+        default:
+          run += inline(n);
+      }
+    }
+    flush();
+    return parts.join("\n");
+  };
+
+  const text = blockText(root).trim();
+  return { text: text || body, mentions };
+}

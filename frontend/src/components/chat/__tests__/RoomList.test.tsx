@@ -44,10 +44,10 @@ describe("RoomList", () => {
     expect(within(family).getByText("Dave: Dinner?")).toBeTruthy();
   });
 
-  it("has People, Groups, then one filter per network present", () => {
+  it("has People, Groups, then one filter per network present, then Saved", () => {
     renderList();
     const filters = within(screen.getByRole("group", { name: "Filters" })).getAllByRole("button").map((b) => b.textContent);
-    expect(filters).toEqual(["People", "Groups", "Signal", "WhatsApp", "Matrix"]);
+    expect(filters).toEqual(["People", "Groups", "Signal", "WhatsApp", "Matrix", "Saved"]);
   });
 
   it("filters by People, Groups and network; a second click shows all again", () => {

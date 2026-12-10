@@ -39,6 +39,8 @@ const PROFILE_RETRY: Duration = Duration::from_secs(300);
 const MEMBERS_REFRESH: Duration = Duration::from_secs(600);
 /// Longest `mxc://` URI turned into an avatar URL.
 pub const MAX_MXC: usize = 512;
+/// Custom emoji shortcodes kept per client.
+const MAX_SHORTCODES: usize = 2000;
 
 /// A showable event: its sender and type, what it shows as, and when it was
 /// sent (`origin_server_ts`, ms).
@@ -228,6 +230,16 @@ pub fn event_shown(event: &Value, utd: bool) -> Option<Shown> {
     }
 }
 
+/// An edit (`m.replace`) as the message it makes: its `m.new_content`;
+/// `None` for any other event.
+pub fn edit_shown(event: &Value) -> Option<Shown> {
+    let content = &event["content"];
+    if event["type"] != "m.room.message" || content["m.relates_to"]["rel_type"] != "m.replace" {
+        return None;
+    }
+    message_shown(&content["m.new_content"])
+}
+
 /// Per-client room facts shared by the routes and the sync handlers.
 pub struct RoomMeta {
     client: Client,
@@ -254,6 +266,8 @@ pub struct RoomMeta {
     paginating: tokio::sync::Semaphore,
     /// When each room's member list was last asked of the homeserver.
     members_asked: Mutex<HashMap<OwnedRoomId, Instant>>,
+    /// Custom emoji reactions seen (Slack): `mxc://` key → `:shortcode:`.
+    shortcodes: Mutex<HashMap<String, String>>,
 }
 
 impl RoomMeta {
@@ -270,7 +284,22 @@ impl RoomMeta {
             paginated: Mutex::new(HashMap::new()),
             paginating: tokio::sync::Semaphore::new(LAST_PARALLEL),
             members_asked: Mutex::new(HashMap::new()),
+            shortcodes: Mutex::new(HashMap::new()),
         }
+    }
+
+    /// Remember a custom emoji's shortcode (at most [`MAX_SHORTCODES`]).
+    pub fn set_shortcode(&self, mxc: &str, code: &str) {
+        let mut map = self.shortcodes.lock().unwrap();
+        if map.len() >= MAX_SHORTCODES && !map.contains_key(mxc) {
+            map.clear();
+        }
+        map.insert(mxc.to_string(), cap(code, 100));
+    }
+
+    /// A custom emoji's shortcode, if a reaction with it was seen.
+    pub fn shortcode(&self, mxc: &str) -> Option<String> {
+        self.shortcodes.lock().unwrap().get(mxc).cloned()
     }
 
     /// The rooms of an external account on `server`: network `matrix` unless
@@ -566,14 +595,15 @@ impl RoomMeta {
         let latest = match room.latest_event() {
             LatestEventValue::Remote(ev) => {
                 let v: Value = ev.raw().deserialize_as().unwrap_or_default();
-                let shown = event_shown(&v, ev.kind.is_utd());
+                let shown = event_shown(&v, ev.kind.is_utd()).or_else(|| edit_shown(&v));
                 let ts = v["origin_server_ts"].as_u64();
                 v["sender"].as_str().map(|s| (s.to_string(), v["type"].clone())).zip(shown).zip(ts)
             }
             LatestEventValue::LocalIsSending(l) | LatestEventValue::LocalCannotBeSent(l) | LatestEventValue::LocalHasBeenSent { value: l, .. } => {
                 let (raw, t) = l.content.raw();
                 let content: Value = raw.deserialize_as().unwrap_or_default();
-                let shown = event_shown(&json!({ "type": t, "content": content }), false);
+                let v = json!({ "type": t, "content": content });
+                let shown = event_shown(&v, false).or_else(|| edit_shown(&v));
                 self.client.user_id().map(|u| (u.to_string(), json!(t))).zip(shown).zip(Some(u64::from(l.timestamp.0)))
             }
             _ => None,
@@ -596,7 +626,25 @@ impl RoomMeta {
     /// The newest showable event among the room's events in memory.
     async fn last_loaded(&self, room: &Room) -> Option<Found> {
         let (cache, _handles) = self.client.event_cache()?.room(room.room_id()).await.ok()?;
-        cache.rfind_map_event_in_memory_by(found).await.ok().flatten()
+        // Newest first: an edit seen before the message it corrects shows
+        // instead of it.
+        let mut edits: HashMap<String, Shown> = HashMap::new();
+        cache
+            .rfind_map_event_in_memory_by(|ev| {
+                let v: Value = ev.raw().deserialize_as().ok()?;
+                if let (Some(target), Some(shown)) = (v["content"]["m.relates_to"]["event_id"].as_str(), edit_shown(&v)) {
+                    edits.entry(target.to_string()).or_insert(shown);
+                    return None;
+                }
+                let (head, ts) = found(ev)?;
+                match v["event_id"].as_str().and_then(|id| edits.remove(id)) {
+                    Some(edited) => Some(((head.0, edited), ts)),
+                    None => Some((head, ts)),
+                }
+            })
+            .await
+            .ok()
+            .flatten()
     }
 
     /// A room whose loaded events show nothing (the room list syncs only its
@@ -703,6 +751,8 @@ impl RoomMeta {
             // of the Chat icon's count (`crate::unread_badge::chat_room_counts`).
             "muted": matches!(room.user_defined_notification_mode().await, Some(matrix_sdk::notification_settings::RoomNotificationMode::Mute)),
             "low_priority": room.is_low_priority(),
+            // Marked unread by the user (here or in another client).
+            "marked_unread": room.is_marked_unread(),
             // When the last message was sent (see `last`); null without one.
             "ts": ts,
             "last": last,
@@ -868,6 +918,15 @@ mod tests {
         let b = b.unwrap();
         assert!(b.len() <= MAX_BODY && b.len() > MAX_BODY - 2);
         assert!(b.chars().all(|c| c == 'å'));
+    }
+
+    #[test]
+    fn an_edit_shows_as_its_new_text() {
+        let edit = json!({"type": "m.room.message", "content": {"msgtype": "m.text", "body": "* hi", "m.new_content": {"msgtype": "m.text", "body": "hi", "format": "org.matrix.custom.html", "formatted_body": "<b>hi</b>"}, "m.relates_to": {"rel_type": "m.replace", "event_id": "$e"}}});
+        let shown = edit_shown(&edit).unwrap();
+        assert_eq!((shown.kind, shown.body.as_deref(), shown.formatted.as_deref()), ("message", Some("hi"), Some("<b>hi</b>")));
+        assert_eq!(edit_shown(&json!({"type": "m.room.message", "content": {"msgtype": "m.text", "body": "hi"}})), None);
+        assert_eq!(edit_shown(&json!({"type": "m.reaction", "content": {"m.relates_to": {"rel_type": "m.annotation"}}})), None);
     }
 
     #[test]

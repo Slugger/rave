@@ -202,7 +202,9 @@ describe("chat composer", () => {
     expect(quote.textContent).toBe("Boblunch?");
 
     const row = screen.getAllByTestId("chat-message")[0].closest("[data-event-id]") as HTMLElement;
-    fireEvent.click(within(row).getByTestId("chat-action-reply"));
+    // With threads the toolbar answers in a thread; the plain answer is in the ⋮ menu.
+    fireEvent.click(within(row).getByTestId("chat-action-more"));
+    fireEvent.click(screen.getByTestId("chat-menu-reply"));
     expect(screen.getByTestId("chat-reply-preview").textContent).toContain("Replying to Bob");
     fireEvent.change(box(), { target: { value: "at noon" } });
     fireEvent.keyDown(box(), { key: "Enter" });

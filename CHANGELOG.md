@@ -34,6 +34,24 @@ version may change configuration or behaviour. Details of each change are in
   and when sharing to a chat), the coloured letter where there is none. A chat with one person
   shows theirs. The pictures come through Rave (`/api/chat/avatar`) as small square thumbnails,
   only PNG, JPEG, WebP or GIF, cached in the browser.
+- **Chat (experimental): reactions, edits, deletions and more on a message, like Slack.**
+  Reactions show under the message as chips with the emoji and how many (yours outlined in the
+  accent colour, who reacted on hover); a click adds or takes back yours, the round button after
+  them adds another. On a computer a toolbar appears over the message on hover: add a reaction,
+  answer in a thread (a plain answer where the network has no threads), forward (to another chat
+  or as a new mail), make a task in Tasks that links back to the message, and ⋮ with: edit (in
+  the message's place, with the formatting bar; Up arrow in the empty composer edits your last
+  message, Esc cancels, Enter saves), mark the chat unread, save the message (a "Saved" filter in
+  the chat list lists them), remind me (in 20 minutes, 1 hour, 3 hours, tomorrow, next week or a
+  time of your own: a task with a reminder), get notified about new replies in a thread (where
+  the chat server can), copy a link to the message (it opens the chat there; a matrix.to link too
+  for your own Matrix account), copy the text, and delete your message for everyone (asks
+  first). A long press on a phone opens the same as a sheet, with quick reactions. Shortcuts
+  while a message is under the pointer: E, U, L, Ctrl+Shift+S, Ctrl+C, Del. Edited messages say
+  "(edited)", and an edit of the last message changes the chat list's preview. What a network
+  takes is respected: WhatsApp keeps one reaction per person (a new one replaces yours), networks
+  without edits or deletions do not offer them, and time limits for edits and deletions apply.
+  Reactions and deletions by others show at once in an open chat.
 - **Chat (experimental): link previews** that the bridges send (Slack unfurls, WhatsApp and
   Signal previews) show as cards under the message, with the picture (a GIF moves); Rave never
   fetches the links itself. The "400x216px image" text Slack's bridge adds for a picture-only

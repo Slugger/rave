@@ -354,7 +354,7 @@ export function useMarkChatRead() {
       apiPost<unknown>(`/chat/rooms/${encodeURIComponent(room)}/read`, { event_id: eventId }),
     onMutate: ({ room }) => {
       qc.setQueryData<ChatRoomsResponse>(CHAT_ROOMS_KEY, (old) =>
-        old ? { ...old, rooms: old.rooms.map((r) => (r.id === room ? { ...r, unread: 0, notifications: 0 } : r)) } : old,
+        old ? { ...old, rooms: old.rooms.map((r) => (r.id === room ? { ...r, unread: 0, notifications: 0, marked_unread: false } : r)) } : old,
       );
     },
   });
@@ -442,7 +442,7 @@ function upsertRoom(qc: QueryClient, room: ChatRoom) {
 
 /** Whether a realtime event is a chat one (handled by applyChatEvent). */
 export function isChatEvent(e: { type: string }): e is ChatWsEvent {
-  return e.type === "ChatMessage" || e.type === "ChatRoomUpdate" || e.type === "ChatBridgeLogin";
+  return e.type === "ChatMessage" || e.type === "ChatRoomUpdate" || e.type === "ChatBridgeLogin" || e.type === "ChatTimelineChange";
 }
 
 /** Apply a chat event from the WebSocket to the caches. */
@@ -481,6 +481,10 @@ export function applyChatEvent(qc: QueryClient, e: ChatWsEvent): void {
       }
       break;
     }
+    case "ChatTimelineChange":
+      // A reaction or a deletion: the room's messages load again (the list's last message stays).
+      if (e.data?.room) qc.invalidateQueries({ queryKey: chatTimelineKey(e.data.room) });
+      break;
     case "ChatBridgeLogin": {
       const d = e.data;
       qc.setQueryData<BridgeLoginStatus>(bridgeLoginKey(d.bridge), { login_id: d.login_id, step: d.step });

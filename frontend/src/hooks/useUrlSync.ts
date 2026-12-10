@@ -47,6 +47,7 @@ function applyView(v: UrlView) {
   }
   if (v.viewMode === "chat") {
     if (v.chatRoomId !== s.chatRoomId) s.setChatRoom(v.chatRoomId);
+    if (v.chatEventId) s.setChatFocus(v.chatEventId);
     return;
   }
   if (v.viewMode !== "mail") return;

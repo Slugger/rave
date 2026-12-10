@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   allowedFormats,
+  fromMatrix,
   codeBlock,
   insertLink,
   mentionAt,
@@ -106,5 +107,23 @@ describe("editing helpers", () => {
     expect(mentionAt("@", 1)).toEqual({ query: "", start: 0 });
     expect(mentionAt("mail a@b", 8)).toBeNull();
     expect(mentionAt("hi @bob there", 13)).toBeNull();
+  });
+});
+
+describe("fromMatrix (editing a sent message)", () => {
+  it("turns the HTML back into the composer's marks and mentions", () => {
+    const text = "hi *bold* _it_ ~gone~ `code` @Bob Smith [site](https://example.com)\n> quoted\n- one\n- two";
+    const out = toMatrix(text, { mentions: [{ userId: "@bob:example.com", name: "Bob Smith" }] });
+    const back = fromMatrix(out.body, out.formatted);
+    expect(back.text).toBe(text);
+    expect(back.mentions).toEqual([{ userId: "@bob:example.com", name: "Bob Smith" }]);
+  });
+
+  it("keeps plain text, code blocks and numbered lists, and drops the reply fallback", () => {
+    expect(fromMatrix("plain", null)).toEqual({ text: "plain", mentions: [] });
+    expect(fromMatrix("x", "<pre><code>a\nb\n</code></pre>").text).toBe("```\na\nb\n```");
+    expect(fromMatrix("x", "<ol><li>a</li><li>b</li></ol>").text).toBe("1. a\n2. b");
+    expect(fromMatrix("x", "<mx-reply><blockquote>old</blockquote></mx-reply>new").text).toBe("new");
+    expect(fromMatrix("x", '<a href="https://example.com">https://example.com</a>').text).toBe("https://example.com");
   });
 });

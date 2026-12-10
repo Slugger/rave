@@ -409,7 +409,10 @@ export function Composer({
   onCancelReply,
   thread,
   initialText,
+  initialMentions,
   autoFocus,
+  edit: editMode,
+  onEditLast,
   testId = "chat-composer",
 }: {
   room: ChatRoom;
@@ -425,7 +428,13 @@ export function Composer({
   thread?: { alsoInRoom: boolean; setAlsoInRoom: (on: boolean) => void } | null;
   /** Text to start with (a share); taken when it changes. */
   initialText?: string | null;
+  /** The people the initial text mentions (an edited message's). */
+  initialMentions?: Mention[];
   autoFocus?: boolean;
+  /** Editing a message in its place: Cancel and Save instead of files and send; Esc cancels. */
+  edit?: { onCancel: () => void } | null;
+  /** Up arrow in the empty field: edit the user's last message (true: it will be). */
+  onEditLast?: () => boolean;
   testId?: string;
 }) {
   const t = useTranslations("chat");
@@ -433,7 +442,7 @@ export function Composer({
   const mobile = useIsMobile();
   const allowed = useMemo(() => allowedFormats(room.features), [room.features]);
   const [text, setText] = useState(initialText ?? "");
-  const [mentions, setMentions] = useState<Mention[]>([]);
+  const [mentions, setMentions] = useState<Mention[]>(initialMentions ?? []);
   const [focused, setFocused] = useState(false);
   const [formatBar, setFormatBar] = useState(false);
   const [emojiOpen, setEmojiOpen] = useState(false);
@@ -461,7 +470,7 @@ export function Composer({
     if (autoFocus || replyTo) area.current?.focus();
   }, [autoFocus, replyTo]);
 
-  const expanded = !mobile || focused || text !== "" || staged.length > 0 || formatBar || emojiOpen || !!replyTo || !!thread;
+  const expanded = !mobile || focused || text !== "" || staged.length > 0 || formatBar || emojiOpen || !!replyTo || !!thread || !!editMode;
   // On a computer the formatting bar is always there (as in Slack); a phone opens it with "Aa".
   const showFormatBar = !mobile || formatBar;
 
@@ -518,7 +527,7 @@ export function Composer({
     setCursor(0);
   };
 
-  const canSend = text.trim() !== "" || staged.length > 0;
+  const canSend = text.trim() !== "" || (!editMode && staged.length > 0);
 
   const submit = () => {
     if (!canSend) return;
@@ -578,8 +587,17 @@ export function Composer({
         onCancelReply();
         return;
       }
+      if (editMode) {
+        e.preventDefault();
+        editMode.onCancel();
+        return;
+      }
     }
-    if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing && !mobile) {
+    if (e.key === "ArrowUp" && onEditLast && text === "" && !e.shiftKey && !e.altKey && !e.ctrlKey && !e.metaKey && onEditLast()) {
+      e.preventDefault();
+      return;
+    }
+    if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing && (!mobile || !!editMode)) {
       e.preventDefault();
       submit();
       return;
@@ -633,11 +651,11 @@ export function Composer({
 
   return (
     <div
-      className="relative border-t border-border bg-background"
+      className={cn("relative bg-background", editMode ? "rounded-lg border border-border shadow-sm" : "border-t border-border")}
       data-testid={testId}
       data-expanded={expanded}
     >
-      {addOpen && (
+      {addOpen && !editMode && (
         <AddSheet
           mobile={mobile}
           onClose={() => setAddOpen(false)}
@@ -735,7 +753,7 @@ export function Composer({
 
       {expanded && (
         <div className="flex items-center gap-0.5 px-2 pb-2 pt-1" data-testid="chat-toolbar">
-          {plusButton}
+          {!editMode && plusButton}
           {mobile && (
             <ToolButton label={t("formatting")} onClick={() => setFormatBar((o) => !o)} active={formatBar} disabled={!anyFormat} testId="chat-format-toggle">
               <Type className="size-4" />
@@ -766,7 +784,31 @@ export function Composer({
             </label>
           )}
           <span className="flex-1" />
-          {canRecord && micButton}
+          {editMode && (
+            <>
+              <button
+                type="button"
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={editMode.onCancel}
+                data-testid="chat-edit-cancel"
+                className="h-8 rounded-md border border-border px-3 text-sm font-medium hover:bg-accent"
+              >
+                {t("cancel")}
+              </button>
+              <button
+                type="button"
+                disabled={!canSend}
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={submit}
+                data-testid="chat-edit-save"
+                className="ml-1.5 h-8 rounded-md bg-primary px-3 text-sm font-medium text-primary-foreground disabled:bg-muted disabled:text-muted-foreground"
+              >
+                {t("save")}
+              </button>
+            </>
+          )}
+          {!editMode && canRecord && micButton}
+          {!editMode && (
           <button
             type="button"
             aria-label={t("send")}
@@ -779,6 +821,7 @@ export function Composer({
           >
             <SendHorizontal className="size-4" />
           </button>
+          )}
         </div>
       )}
     </div>
