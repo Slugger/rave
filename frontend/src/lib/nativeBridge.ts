@@ -19,6 +19,11 @@
  *   buildPrintFrameDocument (strict CSP, no script); the JSON is at most
  *   NATIVE_PRINT_MAX_CHARS. The app renders it in a WebView of its own without
  *   JavaScript and hands it to Android's print service.
+ * - `bridge-login` `{id, network, name, url, user_agent, fields, extract_js}`:
+ *   a chat bridge's cookies step; the app opens `url` (https only) in a
+ *   WebView of its own, picks the fields (the step's spec) out of cookies,
+ *   localStorage, request headers and `extract_js`, and answers
+ *   `bridge-login-result`. One at a time; only if `capabilities` said so.
  *
  * App → page
  * - `push-registration` `{device_id, push_ref, p256dh, auth, name}`: the page
@@ -31,6 +36,10 @@
  * - `resume`: the app came back after a while in the background (the page may
  *   not have seen visibilitychange); it reconnects and refetches mail as on
  *   coming back visible (see lib/mailResume).
+ * - `capabilities` `{bridge_login}`: after each `ready` (older apps send
+ *   nothing): what this app can do.
+ * - `bridge-login-result` `{id, status, fields?}`: `status` ok (with
+ *   `fields`, id → value as stored), cancelled, busy, unsupported or error.
  */
 
 import { hashToView } from "@/lib/urlState";
@@ -66,7 +75,12 @@ export type AppMessage =
   | ({ type: "compose" } & ComposeRequest)
   | { type: "open"; hash: string }
   | { type: "back" }
-  | { type: "resume" };
+  | { type: "resume" }
+  | { type: "capabilities"; bridge_login: boolean }
+  | { type: "bridge-login-result"; id: string; status: BridgeLoginStatus; fields: Record<string, string> };
+
+export type BridgeLoginStatus = "ok" | "cancelled" | "busy" | "unsupported" | "error";
+const LOGIN_STATUSES: BridgeLoginStatus[] = ["ok", "cancelled", "busy", "unsupported", "error"];
 
 function bridge(): Bridge | null {
   if (typeof window === "undefined") return null;
@@ -153,6 +167,17 @@ export function parseAppMessage(raw: unknown): AppMessage | null {
       return { type: "back" };
     case "resume":
       return { type: "resume" };
+    case "capabilities":
+      return { type: "capabilities", bridge_login: m.bridge_login === true };
+    case "bridge-login-result": {
+      const status = LOGIN_STATUSES.find((x) => x === m.status);
+      if (typeof m.id !== "string" || !status) return null;
+      const fields: Record<string, string> = {};
+      if (m.fields && typeof m.fields === "object") {
+        for (const [k, v] of Object.entries(m.fields as Record<string, unknown>)) if (typeof v === "string" && v.length <= 65_536) fields[k] = v;
+      }
+      return { type: "bridge-login-result", id: m.id, status, fields };
+    }
     default:
       return null;
   }
@@ -178,6 +203,7 @@ export function onAppMessage(handler: Handler): () => void {
   b.onmessage = (event) => {
     const message = parseAppMessage(event?.data);
     if (!message) return;
+    if (message.type === "capabilities") setCapabilities({ bridgeLogin: message.bridge_login });
     for (const h of [...handlers]) h(message);
   };
   return () => {
@@ -265,4 +291,88 @@ export function attachmentToFile(a: ComposeAttachment): File | null {
   } catch {
     return null;
   }
+}
+
+// --- what the app can do (its `capabilities` message) ----------------------
+
+export type AppCapabilities = { bridgeLogin: boolean };
+const NO_CAPABILITIES: AppCapabilities = { bridgeLogin: false };
+let capabilities = NO_CAPABILITIES;
+const capabilityListeners = new Set<() => void>();
+
+function setCapabilities(c: AppCapabilities): void {
+  if (c.bridgeLogin === capabilities.bridgeLogin) return;
+  capabilities = c;
+  for (const l of [...capabilityListeners]) l();
+}
+
+/** The app's capabilities (none outside the app, or from an older app). */
+export function appCapabilities(): AppCapabilities {
+  return capabilities;
+}
+
+/** For useSyncExternalStore. */
+export function subscribeAppCapabilities(listener: () => void): () => void {
+  capabilityListeners.add(listener);
+  return () => {
+    capabilityListeners.delete(listener);
+  };
+}
+
+/** For tests: forget what the app said. */
+export function resetAppCapabilities(): void {
+  capabilities = NO_CAPABILITIES;
+}
+
+// --- signing in to a chat network in the app (a bridge's cookies step) ------
+
+export type BridgeLoginField = {
+  id: string;
+  required?: boolean;
+  pattern?: string;
+  sources?: { type: string; name: string; cookie_domain?: string; request_url_regex?: string }[];
+};
+
+export type BridgeLoginRequest = {
+  network: string;
+  /** Shown in the app's top bar. */
+  name: string;
+  url: string;
+  userAgent?: string;
+  fields: BridgeLoginField[];
+  extractJs?: string;
+};
+
+export type BridgeLoginResult = { status: BridgeLoginStatus; fields: Record<string, string> };
+
+let loginSeq = 0;
+
+/**
+ * Open the network's sign-in page in the app and wait for the fields it
+ * found. The values only come back here; the caller submits them to the
+ * bridge as the step's answer.
+ */
+export function startBridgeLogin(req: BridgeLoginRequest): Promise<BridgeLoginResult> {
+  const id = `login-${Date.now().toString(36)}-${++loginSeq}`;
+  return new Promise((resolve) => {
+    if (!isNativeApp()) {
+      resolve({ status: "unsupported", fields: {} });
+      return;
+    }
+    const off = onAppMessage((m) => {
+      if (m.type !== "bridge-login-result" || m.id !== id) return;
+      off();
+      resolve({ status: m.status, fields: m.fields });
+    });
+    postToApp({
+      type: "bridge-login",
+      id,
+      network: req.network,
+      name: req.name,
+      url: req.url,
+      user_agent: req.userAgent ?? null,
+      fields: req.fields,
+      extract_js: req.extractJs ?? null,
+    });
+  });
 }

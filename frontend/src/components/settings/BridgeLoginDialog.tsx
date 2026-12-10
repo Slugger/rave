@@ -1,9 +1,9 @@
 "use client";
 
-import { useEffect, useRef, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore, type FormEvent } from "react";
 import { Dialog } from "radix-ui";
 import QRCode from "react-qr-code";
-import { AlertTriangle, Check, CheckCircle2, Circle, ExternalLink, Loader2, X } from "lucide-react";
+import { AlertTriangle, Check, CheckCircle2, Circle, ExternalLink, Loader2, Smartphone, X } from "lucide-react";
 import { useQueryClient } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -16,7 +16,9 @@ import {
   useBridgeLoginStatus,
   useStartBridgeLogin,
 } from "@/hooks/useChat";
-import { fieldLabel, fieldsFromPaste, fieldValueFor, fieldValueOk } from "@/lib/bridgeCookies";
+import { fieldLabel, fieldsFromPaste, fieldValueFor, fieldValueOk, stepValues } from "@/lib/bridgeCookies";
+import { appCapabilities, isNativeApp, startBridgeLogin, subscribeAppCapabilities } from "@/lib/nativeBridge";
+import { useIsMobile } from "@/hooks/useIsMobile";
 import { networkName } from "@/lib/chat";
 import { useTranslations } from "@/lib/i18n";
 import type { BridgeCookiesParams, BridgeInputAttachment, BridgeInputField, BridgeStep, ChatBridge } from "@/types/chat";
@@ -169,6 +171,98 @@ function InputStep({
   );
 }
 
+/** Whether the Android app around this page can sign in to a network itself. */
+function useAppBridgeLogin(): boolean {
+  return useSyncExternalStore(subscribeAppCapabilities, () => appCapabilities().bridgeLogin, () => false);
+}
+
+/**
+ * The cookie step in the Rave Android app: the app opens the network's
+ * sign-in page, picks up the fields once the user is signed in and hands
+ * them back ([onFields] submits them; false when something is missing).
+ * Elsewhere: a note that the app can do it.
+ */
+function AppSignIn({
+  params,
+  network,
+  networkId,
+  onFields,
+}: {
+  params: BridgeCookiesParams | undefined;
+  network: string;
+  networkId: string;
+  onFields: (fields: Record<string, string>) => boolean;
+}) {
+  const t = useTranslations("settings.chat");
+  const canApp = useAppBridgeLogin();
+  const mobile = useIsMobile();
+  const [state, setState] = useState<"idle" | "waiting" | "cancelled" | "busy" | "error" | "incomplete">("idle");
+  const url = cookiesUrl(params);
+  const fields = params?.fields ?? [];
+  if (!url || fields.length === 0) return null;
+
+  if (!isNativeApp()) {
+    const android = typeof navigator !== "undefined" && /Android/i.test(navigator.userAgent);
+    return (
+      <p className="flex gap-2 text-xs text-muted-foreground" data-testid="bridge-app-note">
+        <Smartphone className="mt-px size-3.5 shrink-0" aria-hidden />
+        {android || mobile ? t("appSignInPhone", { network }) : t("appSignInDesktop", { network })}
+      </p>
+    );
+  }
+  if (!canApp) {
+    return (
+      <p className="text-xs text-muted-foreground" data-testid="bridge-app-note">
+        {t("appSignInUpdate", { network })}
+      </p>
+    );
+  }
+
+  const open = async () => {
+    setState("waiting");
+    const r = await startBridgeLogin({
+      network: networkId,
+      name: network,
+      url,
+      userAgent: params?.user_agent,
+      fields,
+      extractJs: params?.extract_js,
+    });
+    if (r.status === "ok") setState(onFields(r.fields) ? "idle" : "incomplete");
+    else if (r.status === "cancelled") setState("cancelled");
+    else if (r.status === "busy") setState("busy");
+    else setState("error");
+  };
+
+  const message =
+    state === "waiting"
+      ? t("appSignInWaiting")
+      : state === "cancelled"
+        ? t("appSignInCancelled")
+        : state === "busy"
+          ? t("appSignInBusy")
+          : state === "error"
+            ? t("appSignInFailed")
+            : state === "incomplete"
+              ? t("appSignInIncomplete")
+              : t("appSignInHint", { network });
+  return (
+    <div className="space-y-2 rounded-lg border border-border p-3" data-testid="bridge-app-signin">
+      <Button type="button" className="w-full" onClick={() => void open()} disabled={state === "waiting"}>
+        {state === "waiting" ? <Loader2 className="size-4 animate-spin" /> : <Smartphone className="size-4" aria-hidden />}
+        {t("appSignIn")}
+      </Button>
+      <p
+        role={state === "error" || state === "incomplete" || state === "cancelled" ? "alert" : undefined}
+        className={`text-xs ${state === "error" || state === "incomplete" ? "text-destructive" : "text-muted-foreground"}`}
+        data-testid="bridge-app-status"
+      >
+        {message}
+      </p>
+    </div>
+  );
+}
+
 /**
  * The cookie sign-in without a webview: the user signs in on the network's
  * site in their own browser, copies a request from the developer tools and
@@ -178,12 +272,14 @@ function InputStep({
 function CookiesStep({
   params,
   network,
+  networkName: shownName,
   busy,
   onSubmit,
   onOtherMethod,
 }: {
   params: BridgeCookiesParams | undefined;
   network: string;
+  networkName: string;
   busy: boolean;
   onSubmit: (v: Record<string, string>) => void;
   onOtherMethod: () => void;
@@ -197,7 +293,9 @@ function CookiesStep({
   const [paste, setPaste] = useState("");
   const [typed, setTyped] = useState<Record<string, string>>({});
   const [tried, setTried] = useState(false);
-  const found = fieldsFromPaste(fields, paste);
+  // What the Android app picked up on the network's own page.
+  const [fromApp, setFromApp] = useState<Record<string, string>>({});
+  const found = { ...fieldsFromPaste(fields, paste), ...fromApp };
   const raw = (id: string) => (typed[id] ?? "").trim() || found[id] || "";
   const value = (f: (typeof fields)[number]) => fieldValueFor(f, raw(f.id));
   const required = fields.filter((f) => f.required);
@@ -205,15 +303,23 @@ function CookiesStep({
   // Inputs for what the paste lacks (required ones), once something is pasted.
   // Slack: always, as its steps also say how to fill them in by hand.
   const missing =
-    paste.trim() || network === "slack" ? required.filter((f) => !found[f.id] || !fieldValueOk(f, fieldValueFor(f, found[f.id]))) : [];
+    paste.trim() || network === "slack" || Object.keys(fromApp).length > 0 ? required.filter((f) => !found[f.id] || !fieldValueOk(f, fieldValueFor(f, found[f.id]))) : [];
 
   const submit = (e: FormEvent) => {
     e.preventDefault();
     setTried(true);
-    if (required.some((f) => !ok(f))) return;
-    const out: Record<string, string> = {};
-    for (const f of fields) if (value(f)) out[f.id] = value(f);
+    const out = stepValues(fields, raw);
+    if (out) onSubmit(out);
+  };
+
+  // The app's values go in as found; complete, they are sent as a form submit would.
+  const fromAppSignIn = (values: Record<string, string>) => {
+    setFromApp(values);
+    const pasted = fieldsFromPaste(fields, paste);
+    const out = stepValues(fields, (id) => (typed[id] ?? "").trim() || values[id] || pasted[id] || "");
+    if (!out) return false;
     onSubmit(out);
+    return true;
   };
 
   if (fields.length === 0) {
@@ -231,6 +337,7 @@ function CookiesStep({
 
   return (
     <form onSubmit={submit} className="space-y-3" data-testid="bridge-cookies-step">
+      <AppSignIn params={params} network={shownName} networkId={network} onFields={fromAppSignIn} />
       {network === "slack" ? (
         <SlackCookieSteps />
       ) : (
@@ -382,6 +489,7 @@ function StepView({
   onOtherMethod: () => void;
 }) {
   const t = useTranslations("settings.chat");
+  const canApp = useAppBridgeLogin() && isNativeApp();
   switch (step.type) {
     case "display_and_wait": {
       const d = step.display_and_wait;
@@ -429,6 +537,27 @@ function StepView({
       // A captcha (Slack's email sign-in) has to be solved in the network's
       // own page, which Rave cannot embed: say so and offer another method.
       if ((step.cookies?.fields ?? []).some((f) => f.id === "captcha_token")) {
+        if (canApp) {
+          // The app shows the network's own page, so its captcha can be solved there.
+          const captchaFields = step.cookies?.fields ?? [];
+          return (
+            <div className="space-y-3">
+              <AppSignIn
+                params={step.cookies}
+                network={network}
+                networkId={networkId}
+                onFields={(values) => {
+                  const out = stepValues(captchaFields, (id) => values[id] ?? "");
+                  if (out) onInput(out);
+                  return !!out;
+                }}
+              />
+              <Button type="button" variant="outline" onClick={onOtherMethod}>
+                {t("otherMethod")}
+              </Button>
+            </div>
+          );
+        }
         return (
           <div className="space-y-3">
             <p role="alert" className="rounded-md bg-amber-500/10 px-4 py-3 text-sm" data-testid="bridge-captcha">
@@ -445,6 +574,7 @@ function StepView({
           key={step.step_id}
           params={step.cookies}
           network={networkId}
+          networkName={network}
           busy={busy}
           onSubmit={onInput}
           onOtherMethod={onOtherMethod}

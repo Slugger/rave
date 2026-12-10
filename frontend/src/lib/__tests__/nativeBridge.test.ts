@@ -111,3 +111,15 @@ describe("the Android app bridge", () => {
     expect(await pushEndpointHeader()).toEqual({ "X-Native-Device": "3f2b8c1e-0000-4000-8000-000000000001" });
   });
 });
+
+describe("in-app chat sign-in messages", () => {
+  it("parses capabilities and bridge-login results, keeping only string fields", () => {
+    expect(parseAppMessage(JSON.stringify({ type: "capabilities", bridge_login: true }))).toEqual({ type: "capabilities", bridge_login: true });
+    expect(parseAppMessage(JSON.stringify({ type: "capabilities" }))).toEqual({ type: "capabilities", bridge_login: false });
+    expect(
+      parseAppMessage(JSON.stringify({ type: "bridge-login-result", id: "a", status: "ok", fields: { d: "xoxd-1", n: 5 } })),
+    ).toEqual({ type: "bridge-login-result", id: "a", status: "ok", fields: { d: "xoxd-1" } });
+    expect(parseAppMessage(JSON.stringify({ type: "bridge-login-result", id: "a", status: "weird" }))).toBeNull();
+    expect(parseAppMessage(JSON.stringify({ type: "bridge-login-result", status: "ok" }))).toBeNull();
+  });
+});
