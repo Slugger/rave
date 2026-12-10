@@ -351,7 +351,7 @@ impl External {
         Self { net, enabled, public_url, pending: Mutex::new(HashMap::new()), device: Mutex::new(HashMap::new()) }
     }
 
-    fn take_pending(&self, user: &str) {
+    pub(super) fn take_pending(&self, user: &str) {
         self.pending.lock().unwrap().retain(|_, p| p.user != user);
     }
 

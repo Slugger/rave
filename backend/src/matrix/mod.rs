@@ -26,6 +26,12 @@
 //!   [`Account::External`], with its own store in `matrix-ext/`, its own
 //!   client, end-to-end encryption with recovery and verification
 //!   ([`verify`]). Its rooms join the same chat list.
+//! - Per user ([`MatrixManager::stop_user`], [`MatrixManager::resume`],
+//!   [`MatrixManager::remove_user`]): a user shut down (disabled, password
+//!   reset, directory moved) has their clients stopped and none started while
+//!   their gate is closed, also at boot; signing in starts them again. A
+//!   deleted user's bridge logins are logged out, the internal account
+//!   deactivated and the devices logged out.
 
 pub mod bridges;
 pub mod external;
@@ -194,7 +200,7 @@ pub async fn init(data_dir: &str, event_bus: Arc<EventBus>, db: Arc<crate::db::p
     GLOBAL.set(manager.clone()).map_err(|_| "Matrix already set up".to_string())?;
     // Users with a stored session opted in: start them in the background.
     tokio::spawn(async move {
-        let users = manager.stored_users();
+        let users = manager.users_to_start();
         tracing::info!(users = users.len(), max_clients, "Matrix: starting connected users");
         for (user, account) in users {
             if let Err(e) = manager.start_account(&user, account).await {
@@ -206,6 +212,9 @@ pub async fn init(data_dir: &str, event_bus: Arc<EventBus>, db: Arc<crate::db::p
                     let mut delay = Duration::from_secs(5);
                     for _ in 0..START_RETRIES {
                         tokio::time::sleep(delay).await;
+                        if manager.db.gate().is_closed(&user) {
+                            return;
+                        }
                         match manager.start_account(&user, account).await {
                             Ok(()) => return,
                             Err(e) => tracing::warn!(user = %short(&user), error = %e, "Matrix: could not start client"),
@@ -304,6 +313,16 @@ pub(crate) fn now_ms() -> u64 {
 }
 
 impl MatrixManager {
+    /// The name the user's chat secrets are bound to: the directory's name,
+    /// or the one it had before it was moved (`users::shutdown::CHAT_OWNER_FILE`).
+    fn key_name(&self, user: &str) -> String {
+        std::fs::read_to_string(self.data_dir.join(user).join(crate::users::shutdown::CHAT_OWNER_FILE))
+            .ok()
+            .map(|s| s.trim().to_string())
+            .filter(|s| crate::db::pool::valid_user_hash(s))
+            .unwrap_or_else(|| user.to_string())
+    }
+
     fn matrix_dir(&self, user: &str) -> PathBuf {
         self.account_dir(user, Account::Main)
     }
@@ -316,8 +335,9 @@ impl MatrixManager {
     /// the user (and the account).
     fn store_key(&self, user: &str, account: Account) -> [u8; 32] {
         let mut key = [0u8; 32];
+        let user = self.key_name(user);
         let info = match account {
-            Account::Main => user.to_string(),
+            Account::Main => user,
             Account::External => format!("{user}|external"),
         };
         Hkdf::<Sha256>::new(Some(b"rave matrix store v1"), &self.file_key)
@@ -342,7 +362,7 @@ impl MatrixManager {
         };
         let plain = serde_json::to_vec(&StoredSession { session: matrix, oauth, homeserver: homeserver.to_string() })
             .map_err(|e| e.to_string())?;
-        self.write_sealed(&self.account_dir(user, account).join(SESSION_FILE), &Self::aad(user, account), &plain)
+        self.write_sealed(&self.account_dir(user, account).join(SESSION_FILE), &Self::aad(&self.key_name(user), account), &plain)
     }
 
     fn write_sealed(&self, path: &Path, aad: &str, plain: &[u8]) -> Result<(), String> {
@@ -362,7 +382,7 @@ impl MatrixManager {
 
     fn load_account(&self, user: &str) -> Option<InternalAccount> {
         let sealed = std::fs::read(self.account_path(user)).ok()?;
-        let (plain, _) = self.session_box.open(&Self::account_aad(user), &sealed)?;
+        let (plain, _) = self.session_box.open(&Self::account_aad(&self.key_name(user)), &sealed)?;
         serde_json::from_slice(&plain).ok()
     }
 
@@ -379,7 +399,7 @@ impl MatrixManager {
     fn load_session(&self, user: &str, account: Account) -> Result<Option<StoredSession>, String> {
         let path = self.account_dir(user, account).join(SESSION_FILE);
         let Ok(sealed) = std::fs::read(&path) else { return Ok(None) };
-        let (plain, _) = self.session_box.open(&Self::aad(user, account), &sealed).ok_or("session does not open")?;
+        let (plain, _) = self.session_box.open(&Self::aad(&self.key_name(user), account), &sealed).ok_or("session does not open")?;
         serde_json::from_slice(&plain).map(Some).map_err(|e| e.to_string())
     }
 
@@ -396,6 +416,12 @@ impl MatrixManager {
             }
         }
         out
+    }
+
+    /// The accounts to start at boot: those with a stored session, except
+    /// users shut down (disabled users' gates are closed at start).
+    fn users_to_start(&self) -> Vec<(String, Account)> {
+        self.stored_users().into_iter().filter(|(user, _)| !self.db.gate().is_closed(user)).collect()
     }
 
     async fn builder(&self, user: &str, account: Account, homeserver: &str) -> Result<Client, String> {
@@ -529,7 +555,7 @@ impl MatrixManager {
             let localpart = register_internal(&client, cfg, &cfg.localparts(login, user), &password).await?;
             let user_id = format!("@{localpart}:{}", cfg.server_name);
             let plain = serde_json::to_vec(&InternalAccount { user_id: user_id.clone(), password }).map_err(|e| e.to_string())?;
-            self.write_sealed(&self.account_path(user), &Self::account_aad(user), &plain)?;
+            self.write_sealed(&self.account_path(user), &Self::account_aad(&self.key_name(user)), &plain)?;
             tracing::info!(user = %short(user), "Matrix: registered an internal account");
         }
         let session = client.matrix_auth().session().ok_or("no session after sign-in")?;
@@ -547,6 +573,10 @@ impl MatrixManager {
 
     /// Start one of a user's clients from the stored session.
     pub async fn start_account(&self, user: &str, account: Account) -> Result<(), String> {
+        // Shut down (disabled, being deleted or moved): not until they sign in.
+        if self.db.gate().is_closed(user) {
+            return Err("this user is shut down".into());
+        }
         let others = match account {
             Account::Main => self.external.lock().await.len(),
             Account::External => self.clients.lock().await.len(),
@@ -560,13 +590,8 @@ impl MatrixManager {
         }
         let stored = self.load_session(user, account)?.ok_or("not connected")?;
         let started = Instant::now();
-        let client = self.builder(user, account, &stored.homeserver).await?;
-        let session: AuthSession = match (stored.oauth, stored.session) {
-            (Some(o), _) => o.into(),
-            (None, Some(m)) => m.into(),
-            (None, None) => return Err("stored session is empty".into()),
-        };
-        client.restore_session(session).await.map_err(|e| format!("restore: {e}"))?;
+        let homeserver = stored.homeserver.clone();
+        let client = self.restored(user, account, stored).await?;
         let token_rejected = Arc::new(std::sync::atomic::AtomicBool::new(false));
         let stats = Arc::new(std::sync::Mutex::new(SyncStats { started_ms: now_ms(), ..Default::default() }));
         let mut tasks = Vec::new();
@@ -574,7 +599,7 @@ impl MatrixManager {
         // Tokens refreshed: seal them again.
         {
             let mut changes = client.subscribe_to_session_changes();
-            let (client, user, homeserver) = (client.clone(), user.to_string(), stored.homeserver.clone());
+            let (client, user, homeserver) = (client.clone(), user.to_string(), homeserver);
             let rejected = token_rejected.clone();
             let me = global().cloned();
             tasks.push(tokio::spawn(async move {
@@ -1019,7 +1044,6 @@ impl MatrixManager {
     }
 
     /// Stop all of a user's clients.
-    #[cfg(test)]
     pub async fn stop_all(&self, user: &str) {
         for account in [Account::Main, Account::External] {
             self.stop_account(user, account).await;
@@ -1033,6 +1057,113 @@ impl MatrixManager {
             t.abort();
         }
         tracing::info!(user = %short(user), account = account.as_str(), uptime_s = c.started.elapsed().as_secs(), "Matrix: client stopped");
+    }
+
+    /// Shut the user's chat down (disable, password reset, directory moved,
+    /// delete): both clients stopped with their background tasks, a sign-in
+    /// to an external account or a bridge login in progress cancelled. Their
+    /// data stays; [`Self::resume`] starts the clients again.
+    pub async fn stop_user(&self, user: &str) {
+        self.stop_all(user).await;
+        self.ext.take_pending(user);
+        self.ext.cancel_device_login(user);
+        if let Some(bridges) = self.bridges() {
+            bridges.cancel_all(user).await;
+        }
+        let prefix = format!("{user}|");
+        self.rebuilds.lock().unwrap().retain(|k, _| !k.starts_with(&prefix));
+    }
+
+    /// The user signed in: start their clients that have a stored session
+    /// and are not running (stopped by a shutdown, or not started at boot).
+    /// In the background; failures are logged.
+    pub fn resume(self: &Arc<Self>, user: &str) {
+        let (me, user) = (self.clone(), user.to_string());
+        tokio::spawn(async move {
+            for account in [Account::Main, Account::External] {
+                if me.get_account(&user, account).await.is_some()
+                    || !me.account_dir(&user, account).join(SESSION_FILE).is_file()
+                {
+                    continue;
+                }
+                if let Err(e) = me.start_account(&user, account).await {
+                    tracing::warn!(user = %short(&user), account = account.as_str(), error = %e, "Matrix: could not start client after sign-in");
+                }
+            }
+        });
+    }
+
+    /// The user is being deleted: stop their chat, then on the networks and
+    /// homeservers remove what Rave made for them. In internal mode every
+    /// bridge login of their account is logged out (WhatsApp, Signal and the
+    /// like drop the linked device) and the account is deactivated; a device
+    /// left (another mode, or deactivation failed) and the external
+    /// account's device are logged out. Best effort: failures are logged.
+    /// Their files go with the data directory; call this before it is removed.
+    pub async fn remove_user(&self, user: &str) -> Removal {
+        let mut out = Removal::default();
+        let main = self.get(user).await.map(|c| c.client.clone());
+        let external = self.get_account(user, Account::External).await.map(|c| c.client.clone());
+        self.stop_user(user).await;
+
+        if let (Some(cfg), Some(account)) = (self.internal.as_ref(), self.load_account(user)) {
+            out.bridge_logins = cfg.bridges.logout_everywhere(user, &account.user_id).await;
+            match deactivate_internal(&cfg.homeserver, &account).await {
+                Ok(()) => out.deactivated = true,
+                Err(e) => tracing::warn!(user = %short(user), error = %e, "Matrix: could not deactivate the internal account"),
+            }
+        }
+        // Deactivation logged every device out already.
+        if !out.deactivated {
+            out.main_logged_out = self.log_out(user, Account::Main, main).await;
+        }
+        out.external_logged_out = self.log_out(user, Account::External, external).await;
+        tracing::info!(
+            user = %short(user),
+            bridge_logins = out.bridge_logins,
+            deactivated = out.deactivated,
+            main_logged_out = out.main_logged_out,
+            external_logged_out = out.external_logged_out,
+            "Matrix: chat of a deleted user removed"
+        );
+        out
+    }
+
+    /// Log one of the user's devices out: the stopped client given, else one
+    /// built from the stored session. False when there was none or it failed.
+    async fn log_out(&self, user: &str, account: Account, client: Option<Client>) -> bool {
+        let client = match client {
+            Some(c) => c,
+            None => match self.load_session(user, account) {
+                Ok(Some(stored)) => match self.restored(user, account, stored).await {
+                    Ok(c) => c,
+                    Err(e) => {
+                        tracing::warn!(user = %short(user), account = account.as_str(), error = %e, "Matrix: could not restore the session to log out");
+                        return false;
+                    }
+                },
+                _ => return false,
+            },
+        };
+        match client.logout().await {
+            Ok(_) => true,
+            Err(e) => {
+                tracing::warn!(user = %short(user), account = account.as_str(), error = %e, "Matrix: logout failed");
+                false
+            }
+        }
+    }
+
+    /// A client on the user's store with the stored session, not syncing.
+    async fn restored(&self, user: &str, account: Account, stored: StoredSession) -> Result<Client, String> {
+        let client = self.builder(user, account, &stored.homeserver).await?;
+        let session: AuthSession = match (stored.oauth, stored.session) {
+            (Some(o), _) => o.into(),
+            (None, Some(m)) => m.into(),
+            (None, None) => return Err("stored session is empty".into()),
+        };
+        client.restore_session(session).await.map_err(|e| format!("restore: {e}"))?;
+        Ok(client)
     }
 
     /// Disconnect: log the device out at the homeserver and forget it here.
@@ -1082,6 +1213,61 @@ impl MatrixManager {
 struct InternalAccount {
     user_id: String,
     password: String,
+}
+
+/// What [`MatrixManager::remove_user`] did.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub struct Removal {
+    /// Network logins logged out of the bridges.
+    pub bridge_logins: usize,
+    /// The internal account was deactivated.
+    pub deactivated: bool,
+    pub main_logged_out: bool,
+    pub external_logged_out: bool,
+}
+
+/// Each call of a deactivation ends after this.
+const DEACTIVATE_TIMEOUT: Duration = Duration::from_secs(20);
+
+/// Deactivate the internal account (the user is deleted): sign in with its
+/// password on a client of its own (memory store) and deactivate it with
+/// that password (user-interactive auth). The homeserver logs every device
+/// out, leaves the rooms and never gives the name out again.
+async fn deactivate_internal(homeserver: &str, account: &InternalAccount) -> Result<(), String> {
+    use matrix_sdk::ruma::api::client::uiaa::{MatrixUserIdentifier, Password, UserIdentifier};
+    let client = Client::builder()
+        .homeserver_url(homeserver)
+        .request_config(RequestConfig::new().timeout(DEACTIVATE_TIMEOUT))
+        .build()
+        .await
+        .map_err(|e| format!("client: {e}"))?;
+    client
+        .matrix_auth()
+        .login_username(&account.user_id, &account.password)
+        .initial_device_display_name("Rave")
+        .send()
+        .await
+        .map_err(|e| format!("login: {e}"))?;
+    let mut session: Option<String> = None;
+    // First without auth (the server answers with a UIA session), then with the password.
+    for attempt in 0..2 {
+        let auth = (attempt > 0).then(|| {
+            let mut p = Password::new(
+                UserIdentifier::Matrix(MatrixUserIdentifier::new(account.user_id.clone())),
+                account.password.clone(),
+            );
+            p.session = session.clone();
+            AuthData::Password(p)
+        });
+        match client.account().deactivate(None, auth, true).await {
+            Ok(_) => return Ok(()),
+            Err(e) => match e.as_uiaa_response() {
+                Some(uiaa) if attempt == 0 => session = uiaa.session.clone(),
+                _ => return Err(format!("deactivate: {e}")),
+            },
+        }
+    }
+    Err("deactivate: the homeserver asked for more than the password".into())
 }
 
 fn random_password() -> String {
@@ -1349,6 +1535,9 @@ fn preview(shown: Option<&rooms::Shown>) -> Option<String> {
         None => what.to_string(),
     })
 }
+
+#[cfg(test)]
+mod lifecycle_tests;
 
 #[cfg(test)]
 mod tests {

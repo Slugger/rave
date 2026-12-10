@@ -688,6 +688,11 @@ async fn create_login_session(
     if !db_pool_manager.gate().reopen(&user_hash) {
         return server_config_error(StatusCode::SERVICE_UNAVAILABLE, "This account is being removed".to_string());
     }
+    // Chat stopped by a shutdown (or not started at boot) starts again.
+    #[cfg(feature = "matrix")]
+    if let Some(m) = crate::matrix::global() {
+        m.resume(&user_hash);
+    }
     if !resolved.exists
         && let Err(e) = login_case::claim_new_dir(server_db, &resolved.scope, &user_hash).await
     {

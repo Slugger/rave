@@ -576,6 +576,37 @@ impl BridgeLogins {
         }
     }
 
+    /// The user is deleted: cancel their logins in progress and log every
+    /// network login of `mxid` out of every bridge (the bridges then remove
+    /// their linked devices from the networks). All bridges at once; a
+    /// bridge that fails is logged and skipped. Returns the logins logged out.
+    pub async fn logout_everywhere(&self, user: &str, mxid: &str) -> usize {
+        self.cancel_all(user).await;
+        let counts = futures::future::join_all(self.bridges.iter().map(|b| async move {
+            let whoami = match b.prov.whoami(mxid).await {
+                Ok(w) => w,
+                Err(e) => {
+                    tracing::warn!(bridge = %b.cfg.id, error = %e, "Bridge whoami failed; its logins were not logged out");
+                    return 0;
+                }
+            };
+            let ids: Vec<String> = whoami["logins"]
+                .as_array()
+                .map(|l| l.iter().filter_map(|l| l["id"].as_str().filter(|id| !id.is_empty()).map(str::to_string)).collect())
+                .unwrap_or_default();
+            let mut n = 0;
+            for id in ids {
+                match b.prov.logout(mxid, &id).await {
+                    Ok(_) => n += 1,
+                    Err(e) => tracing::warn!(bridge = %b.cfg.id, error = %e, "Bridge logout failed"),
+                }
+            }
+            n
+        }))
+        .await;
+        counts.into_iter().sum()
+    }
+
     async fn cancel_current(&self, user: &str, bridge: &str) {
         let Some(mut a) = self.active.lock().unwrap().remove(&(user.to_string(), bridge.to_string())) else { return };
         // Tell the bridge first, then drop the long poll (which alone would
@@ -660,7 +691,7 @@ impl BridgeLogins {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use axum::extract::{Path, Query, State};
     use axum::http::{HeaderMap, StatusCode};
@@ -669,9 +700,9 @@ mod tests {
     use std::sync::atomic::AtomicUsize;
 
     const SECRET: &str = "test-secret";
-    const ALICE: &str = "@alice:chat.example.com";
+    pub(crate) const ALICE: &str = "@alice:chat.example.com";
 
-    fn bridges_json(url: &str) -> String {
+    pub(crate) fn bridges_json(url: &str) -> String {
         json!([{
             "id": "whatsapp", "name": "WhatsApp", "provisioning_url": url, "shared_secret": SECRET,
             "bot_mxid": "@whatsappbot:chat.example.com", "ghost_prefix": "@whatsapp_",
@@ -718,13 +749,13 @@ mod tests {
 
     /// What the mock bridge saw and how it behaves.
     #[derive(Default)]
-    struct Mock {
+    pub(crate) struct Mock {
         /// display_and_wait calls answered so far.
         waits: AtomicUsize,
         /// Long polls the client dropped before an answer.
         dropped: AtomicUsize,
         cancels: AtomicUsize,
-        logouts: Mutex<Vec<String>>,
+        pub(crate) logouts: Mutex<Vec<String>>,
         inputs: Mutex<Vec<Value>>,
         /// Answer the long poll after this long (refresh), this many times,
         /// then hang.
@@ -770,7 +801,7 @@ mod tests {
                "display_and_wait": {"type": "qr", "data": format!("qr-{n}")}})
     }
 
-    async fn mock(m: Arc<Mock>) -> String {
+    pub(crate) async fn mock(m: Arc<Mock>) -> String {
         let app = Router::new()
             .route("/_matrix/provision/v3/whoami", get(|h: HeaderMap, Query(q): Query<UserQ>| async move {
                 authorised(&h, &q)?;
@@ -1026,5 +1057,19 @@ mod tests {
         assert!(logins.current("u1", "whatsapp").is_none());
         assert!(rx.try_recv().is_err());
         assert!(matches!(logins.start("u1", ALICE, "signal", "qr").await, Err(LoginError::UnknownBridge)));
+    }
+
+    #[tokio::test]
+    async fn logout_everywhere_logs_out_every_login_and_cancels() {
+        let m = Arc::new(Mock { refreshes: 0, ..Default::default() });
+        let (logins, _rx) = setup(m.clone()).await;
+        logins.start("u1", ALICE, "whatsapp", "qr").await.unwrap();
+        assert_eq!(logins.logout_everywhere("u1", ALICE).await, 1);
+        assert_eq!(*m.logouts.lock().unwrap(), ["46700000000"]);
+        assert_eq!(m.cancels.load(Ordering::SeqCst), 1, "the login in progress was cancelled");
+        assert!(logins.current("u1", "whatsapp").is_none());
+        // A bridge that refuses whoami: nothing logged out, no error.
+        assert_eq!(logins.logout_everywhere("u2", "@bob:chat.example.com").await, 0);
+        assert_eq!(m.logouts.lock().unwrap().len(), 1);
     }
 }
