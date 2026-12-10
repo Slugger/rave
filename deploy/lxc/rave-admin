@@ -1717,6 +1717,11 @@ cmd_update() {
   fi
   prune
   echo "Updated Rave $cur → $ver. Go back with: rave-admin rollback"
+  # Chat (beta) came with 0.12: off until the admin turns it on, so say how.
+  if ! grep -q '^MATRIX_EXTERNAL=' "$RAVE_ENV" 2>/dev/null; then
+    echo "New: chat (beta). Users can connect their own Matrix account once you add"
+    echo "MATRIX_EXTERNAL=on to $RAVE_ENV and run: systemctl restart rave"
+  fi
   run_config_migrations ||
     die "Rave $ver runs, but a configuration change failed (above); fix it and run: rave-admin migrate"
 }
