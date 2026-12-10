@@ -288,9 +288,25 @@ export function useSendChatFile(room: string) {
 export function useChatMembers(room: string, enabled: boolean) {
   return useQuery({
     queryKey: ["chat", "members", room],
-    queryFn: () => apiGet<{ members: ChatMember[] }>(`/chat/rooms/${encodeURIComponent(room)}/members`).then((r) => r.members),
+    queryFn: () =>
+      apiGet<{ members: ChatMember[]; truncated?: boolean }>(`/chat/rooms/${encodeURIComponent(room)}/members`).then((r) => ({
+        members: r.members,
+        truncated: r.truncated === true,
+      })),
     enabled,
     staleTime: 5 * 60_000,
+  });
+}
+
+/** Members matching `q`, asked of the server: for rooms with more members than it lists at once. */
+export function useChatMemberSearch(room: string, q: string, enabled: boolean) {
+  return useQuery({
+    queryKey: ["chat", "members", room, q],
+    queryFn: () =>
+      apiGet<{ members: ChatMember[] }>(`/chat/rooms/${encodeURIComponent(room)}/members?q=${encodeURIComponent(q)}`).then((r) => r.members),
+    enabled: enabled && q !== "",
+    staleTime: 60_000,
+    placeholderData: keepPreviousData,
   });
 }
 

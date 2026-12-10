@@ -27,7 +27,7 @@ import {
   X,
 } from "lucide-react";
 import { toast } from "sonner";
-import { useChatMembers, type ChatSendText } from "@/hooks/useChat";
+import { useChatMemberSearch, useChatMembers, type ChatSendText } from "@/hooks/useChat";
 import { useIsMobile } from "@/hooks/useIsMobile";
 import { isNativeApp } from "@/lib/nativeBridge";
 import { useVoiceRecorder, voiceRecordingSupported, type VoiceClip } from "@/hooks/useVoiceRecorder";
@@ -43,13 +43,16 @@ import {
   type Mention,
   type TextEdit,
 } from "@/lib/chatFormat";
-import { roomTitle } from "@/lib/chat";
+import { foldName, mentionMatches, roomTitle } from "@/lib/chat";
 import { formatFileSize } from "@/lib/i18n/format";
 import { useTranslations } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
 import type { ChatMember, ChatMessage, ChatRoom } from "@/types/chat";
+import { ChatAvatar } from "./ChatAvatar";
 import { pastedFiles } from "./ChatFiles";
 import { useShownLabel } from "./useShownLabel";
+import { createPortal } from "react-dom";
+import { caretRect, placeAboveSelection } from "@/lib/textareaCaret";
 
 const EmojiPicker = dynamic(() => import("@/components/mail/EmojiPicker").then((m) => m.EmojiPicker), { ssr: false });
 
@@ -59,7 +62,6 @@ export interface ComposerSend {
   files: File[];
 }
 
-const fold = (s: string) => s.toLowerCase().normalize("NFD").replace(/\p{M}/gu, "");
 
 const clock = (ms: number) => {
   const s = Math.floor(ms / 1000);
@@ -145,6 +147,43 @@ function applyFormat(kind: FormatKind, text: string, start: number, end: number)
   }
 }
 
+/** The floating bar's size, for placing it before it is drawn. */
+const FLOAT_BUTTON = 32;
+const FLOAT_HEIGHT = 40;
+
+/**
+ * The formatting buttons over selected text (as Element and Slack show them): only what the room
+ * takes; mousedown does not take the focus, so the selection stays and the button applies to it.
+ */
+function SelectionFormatBar({
+  pos,
+  kinds,
+  onFormat,
+}: {
+  pos: { left: number; top: number };
+  kinds: FormatKind[];
+  onFormat: (kind: FormatKind) => void;
+}) {
+  const t = useTranslations("chat");
+  if (typeof document === "undefined") return null;
+  return createPortal(
+    <div
+      role="toolbar"
+      aria-label={t("formatting")}
+      data-testid="chat-selection-format-bar"
+      style={{ left: pos.left, top: pos.top }}
+      className="fixed z-[70] flex items-center gap-0.5 rounded-lg border border-border bg-popover p-1 shadow-lg"
+    >
+      {FORMAT_BUTTONS.filter((b) => kinds.includes(b.kind)).map(({ kind, icon: Icon }) => (
+        <ToolButton key={kind} label={t(`format.${kind}`)} onClick={() => onFormat(kind)} testId={`chat-selection-format-${kind}`}>
+          <Icon className="size-4" />
+        </ToolButton>
+      ))}
+    </div>,
+    document.body,
+  );
+}
+
 /** The members matching a typed @-query. */
 function MentionList({
   members,
@@ -179,10 +218,13 @@ function MentionList({
             onMouseDown={(e) => e.preventDefault()}
             onMouseEnter={() => onHover(i)}
             onClick={() => onPick(m)}
-            className={cn("flex w-full min-w-0 flex-col items-start rounded px-2 py-1 text-left", i === active && "bg-accent")}
+            className={cn("flex w-full min-w-0 items-center gap-2 rounded px-2 py-1 text-left", i === active && "bg-accent")}
           >
-            <span className="w-full truncate text-sm">{m.name}</span>
-            <span className="w-full truncate text-[11px] text-muted-foreground">{m.user_id}</span>
+            <ChatAvatar avatar={m.avatar} name={m.name} seed={m.user_id} thumb={48} className="size-6 text-[11px]" />
+            <span className="flex min-w-0 flex-1 flex-col">
+              <span className="w-full truncate text-sm">{m.name}</span>
+              <span className="w-full truncate text-[11px] text-muted-foreground">{m.user_id}</span>
+            </span>
           </button>
         ))
       )}
@@ -399,6 +441,9 @@ export function Composer({
   const [cursor, setCursor] = useState(0);
   const [mentionIdx, setMentionIdx] = useState(0);
   const [mentionDismissed, setMentionDismissed] = useState<number | null>(null);
+  // The floating bar over selected text: where it goes, and a selection Esc closed it for.
+  const [selBar, setSelBar] = useState<{ left: number; top: number } | null>(null);
+  const [selDismissed, setSelDismissed] = useState<string | null>(null);
   const area = useRef<HTMLTextAreaElement>(null);
   const emojiAnchor = useRef<HTMLSpanElement>(null);
   const recorder = useVoiceRecorder();
@@ -416,16 +461,20 @@ export function Composer({
     if (autoFocus || replyTo) area.current?.focus();
   }, [autoFocus, replyTo]);
 
-  const expanded = !mobile || focused || text !== "" || staged.length > 0 || formatBar || !!replyTo || !!thread;
+  const expanded = !mobile || focused || text !== "" || staged.length > 0 || formatBar || emojiOpen || !!replyTo || !!thread;
+  // On a computer the formatting bar is always there (as in Slack); a phone opens it with "Aa".
+  const showFormatBar = !mobile || formatBar;
 
   const typing = mentionAt(text, cursor);
   const mentionOpen = !!typing && focused && mentionDismissed !== typing.start;
   const members = useChatMembers(room.id, mentionOpen);
-  const matches = useMemo(() => {
-    if (!typing) return [];
-    const q = fold(typing.query);
-    return (members.data ?? []).filter((m) => !q || fold(m.name).includes(q) || m.user_id.toLowerCase().includes(q)).slice(0, 8);
-  }, [members.data, typing]);
+  const query = typing ? foldName(typing.query) : "";
+  // A room with more members than the server lists at once: it searches them too.
+  const searched = useChatMemberSearch(room.id, query, mentionOpen && members.data?.truncated === true);
+  const matches = useMemo(
+    () => (typing ? mentionMatches(members.data?.members ?? [], searched.data ?? [], query) : []),
+    [members.data, searched.data, typing, query],
+  );
 
   /** Change the text and put the selection where the edit says (after React has rendered it). */
   const edit = (e: TextEdit) => {
@@ -481,6 +530,23 @@ export function Composer({
     reset();
   };
 
+  /** Show, move or hide the floating bar for the field's selection. */
+  const trackSelection = (dismissed: string | null = selDismissed) => {
+    const el = area.current;
+    const kinds = FORMAT_BUTTONS.filter((b) => allowed.has(b.kind));
+    if (!el || kinds.length === 0 || document.activeElement !== el || el.selectionStart === el.selectionEnd) {
+      setSelBar(null);
+      return;
+    }
+    if (dismissed === `${el.selectionStart}-${el.selectionEnd}`) {
+      setSelBar(null);
+      return;
+    }
+    const anchor = caretRect(el, el.selectionStart);
+    const size = { width: kinds.length * (FLOAT_BUTTON + 2) + 10, height: FLOAT_HEIGHT };
+    setSelBar(placeAboveSelection(anchor, size, { width: window.innerWidth, height: window.innerHeight }));
+  };
+
   const onKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
     if (mentionOpen && matches.length > 0) {
       if (e.key === "ArrowDown" || e.key === "ArrowUp") {
@@ -498,6 +564,13 @@ export function Composer({
       if (mentionOpen && typing) {
         e.preventDefault();
         setMentionDismissed(typing.start);
+        return;
+      }
+      if (selBar) {
+        e.preventDefault();
+        const el = e.currentTarget;
+        setSelDismissed(`${el.selectionStart}-${el.selectionEnd}`);
+        setSelBar(null);
         return;
       }
       if (replyTo && onCancelReply) {
@@ -534,6 +607,7 @@ export function Composer({
   };
 
   const anyFormat = FORMAT_BUTTONS.some((b) => allowed.has(b.kind));
+  const floatKinds = FORMAT_BUTTONS.filter((b) => allowed.has(b.kind)).map((b) => b.kind);
   const replyName = replyTo ? (replyTo.own ? t("you") : replyTo.sender_name || replyTo.sender) : "";
   const replyText = replyTo ? (labelOf(replyTo) ?? replyTo.body ?? "") : "";
 
@@ -572,7 +646,8 @@ export function Composer({
           canRecord={canRecord}
         />
       )}
-      {mentionOpen && <MentionList members={matches} loading={members.isLoading} active={Math.min(mentionIdx, Math.max(0, matches.length - 1))} onPick={pickMention} onHover={setMentionIdx} />}
+      {selBar && !mentionOpen && <SelectionFormatBar pos={selBar} kinds={floatKinds} onFormat={format} />}
+      {mentionOpen && <MentionList members={matches} loading={members.isLoading || searched.isFetching} active={Math.min(mentionIdx, Math.max(0, matches.length - 1))} onPick={pickMention} onHover={setMentionIdx} />}
 
       {replyTo && (
         <div className="mx-2 mt-2 flex items-start gap-2 rounded-md border-l-2 border-primary bg-muted/60 px-2 py-1 text-xs" data-testid="chat-reply-preview">
@@ -601,7 +676,7 @@ export function Composer({
         </div>
       )}
 
-      {expanded && formatBar && (
+      {expanded && showFormatBar && anyFormat && (
         <div className="flex items-center gap-0.5 overflow-x-auto px-2 pt-1.5" role="toolbar" aria-label={t("formatting")} data-testid="chat-format-bar">
           {FORMAT_BUTTONS.map(({ kind, icon: Icon }) => (
             <ToolButton
@@ -627,14 +702,24 @@ export function Composer({
             setCursor(e.target.selectionStart ?? e.target.value.length);
             setMentionIdx(0);
           }}
-          onSelect={(e) => setCursor(e.currentTarget.selectionStart ?? 0)}
+          onSelect={(e) => {
+            setCursor(e.currentTarget.selectionStart ?? 0);
+            trackSelection();
+          }}
+          onMouseUp={() => trackSelection()}
+          onKeyUp={(e) => {
+            if (e.key !== "Escape") trackSelection();
+          }}
           onKeyDown={onKeyDown}
           onPaste={(e) => {
             const files = pastedFiles(e);
             if (files) onStage(files);
           }}
           onFocus={() => setFocused(true)}
-          onBlur={() => setFocused(false)}
+          onBlur={() => {
+            setFocused(false);
+            setSelBar(null);
+          }}
           rows={1}
           placeholder={placeholder}
           aria-label={placeholder}
@@ -651,15 +736,17 @@ export function Composer({
       {expanded && (
         <div className="flex items-center gap-0.5 px-2 pb-2 pt-1" data-testid="chat-toolbar">
           {plusButton}
-          <ToolButton label={t("formatting")} onClick={() => setFormatBar((o) => !o)} active={formatBar} disabled={!anyFormat} testId="chat-format-toggle">
-            <Type className="size-4" />
-          </ToolButton>
+          {mobile && (
+            <ToolButton label={t("formatting")} onClick={() => setFormatBar((o) => !o)} active={formatBar} disabled={!anyFormat} testId="chat-format-toggle">
+              <Type className="size-4" />
+            </ToolButton>
+          )}
           <span ref={emojiAnchor} className="inline-flex">
             <ToolButton label={t("emoji")} onClick={() => setEmojiOpen((o) => !o)} active={emojiOpen} testId="chat-emoji">
               <Smile className="size-4" />
             </ToolButton>
           </span>
-          {emojiOpen && <EmojiPicker anchor={emojiAnchor} onPick={(emoji) => insert(emoji)} onClose={() => setEmojiOpen(false)} />}
+          {emojiOpen && <EmojiPicker anchor={emojiAnchor} prefer="above" onPick={(emoji) => insert(emoji)} onClose={() => setEmojiOpen(false)} />}
           <ToolButton
             label={t("mention")}
             testId="chat-mention"

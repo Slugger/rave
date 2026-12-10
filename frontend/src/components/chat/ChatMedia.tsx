@@ -2,13 +2,66 @@
 
 import { useState } from "react";
 import { Dialog } from "radix-ui";
-import { Download, File, Film, Image as ImageIcon, Music, X } from "lucide-react";
+import { Download, ExternalLink, File, Film, Image as ImageIcon, Music, X } from "lucide-react";
 import { chatMediaUrl, fitBox, isInlineImage } from "@/lib/chatMedia";
 import { formatFileSize } from "@/lib/i18n/format";
 import { useTranslations } from "@/lib/i18n";
-import type { ChatMedia as Media, ChatMessage } from "@/types/chat";
+import type { ChatLinkPreview, ChatMedia as Media, ChatMessage } from "@/types/chat";
 
 const ICONS: Record<string, typeof File> = { "m.image": ImageIcon, "m.video": Film, "m.audio": Music };
+
+/**
+ * A link preview the bridge sent: the picture (through this server, loaded when scrolled near, a GIF
+ * as it is so it moves), the site, title and description; the card opens the link in a new tab.
+ * Nothing is fetched from the link itself.
+ */
+export function LinkPreviewCard({ room, eventId, preview }: { room: string; eventId: string; preview: ChatLinkPreview }) {
+  const [broken, setBroken] = useState(false);
+  let host = "";
+  try {
+    const u = new URL(preview.url);
+    if (u.protocol !== "https:" && u.protocol !== "http:") return null;
+    host = u.hostname;
+  } catch {
+    return null;
+  }
+  const img = preview.image;
+  const box = img ? fitBox(img.width, img.height, 360) : null;
+  const text = preview.title || preview.description;
+  return (
+    <a
+      href={preview.url}
+      target="_blank"
+      rel="noopener noreferrer"
+      className="mt-1.5 block max-w-[360px] overflow-hidden rounded-lg border border-border bg-background/60 text-left no-underline hover:bg-accent/40"
+      data-testid="chat-link-preview"
+    >
+      {img && !broken && (
+        // eslint-disable-next-line @next/next/no-img-element -- served by the API, not a static asset
+        <img
+          src={chatMediaUrl(room, eventId, { preview: preview.index })}
+          alt=""
+          loading="lazy"
+          decoding="async"
+          referrerPolicy="no-referrer"
+          onError={() => setBroken(true)}
+          className={box ? "block w-full bg-black/5 object-cover dark:bg-white/10" : "block max-h-64 w-full object-cover"}
+          style={box ? { aspectRatio: `${box.width} / ${box.height}` } : undefined}
+          data-testid="chat-link-preview-image"
+        />
+      )}
+      <span className="block px-2.5 py-1.5">
+        <span className="flex items-center gap-1 text-[11px] text-muted-foreground">
+          <ExternalLink className="size-3 shrink-0" aria-hidden />
+          <span className="truncate">{preview.site || host}</span>
+        </span>
+        {preview.title && <span className="line-clamp-2 block text-sm font-medium text-foreground">{preview.title}</span>}
+        {preview.description && <span className="line-clamp-3 block text-xs text-muted-foreground">{preview.description}</span>}
+        {!text && <span className="block truncate text-xs text-muted-foreground">{preview.url}</span>}
+      </span>
+    </a>
+  );
+}
 
 /** A picture opened over the chat, with a download and a close button. */
 function Lightbox({ src, download, name, onClose }: { src: string; download: string; name: string; onClose: () => void }) {

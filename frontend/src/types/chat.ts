@@ -117,6 +117,7 @@ export interface ChatRoom {
   /** When the last message was sent, ms; null when the room has none. */
   ts: number | null;
   last: ChatLast | null;
+  /** The room's picture, else in a chat with one person theirs: a path under /api (see ChatAvatar), or null. */
   avatar: string | null;
   /** The bridge's `com.beeper.room_features` (what the network takes), or null. */
   features?: RoomFeatures | null;
@@ -172,6 +173,8 @@ export interface ChatMessage extends ChatShown {
   event_id: string;
   sender: string;
   sender_name: string | null;
+  /** The sender's picture (a path under /api, see ChatAvatar), or null; older servers leave it out. */
+  sender_avatar?: string | null;
   own: boolean;
   ts: number;
   /** Matrix HTML (formatted_body) or null; shown sanitized, else `body`. */
@@ -186,6 +189,21 @@ export interface ChatMessage extends ChatShown {
   thread_root?: string | null;
   /** On a thread's first message: how many answers the server counts. */
   thread_replies?: number | null;
+  /** The bridge's previews of links in the message (older servers leave it out). */
+  link_previews?: ChatLinkPreview[];
+  /** The event (the message or its edit) whose previews these are: their pictures are asked for by it. */
+  previews_event?: string | null;
+}
+
+/** A link preview as the bridge sent it (`com.beeper.linkpreviews`); nothing is fetched from the link. */
+export interface ChatLinkPreview {
+  /** Its place among the message's previews: the picture is `?preview=<index>`. */
+  index: number;
+  url: string;
+  title: string | null;
+  description: string | null;
+  site: string | null;
+  image: { width: number | null; height: number | null; mimetype: string | null } | null;
 }
 
 /** The message a message answers, as far as it could be loaded (sender null: not loaded). */
@@ -200,6 +218,8 @@ export interface ChatReplyTo extends ChatShown {
 export interface ChatMember {
   user_id: string;
   name: string;
+  /** Their picture (a path under /api), or null; older servers leave it out. */
+  avatar?: string | null;
 }
 
 export interface ChatTimeline {

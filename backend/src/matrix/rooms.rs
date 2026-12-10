@@ -31,6 +31,14 @@ const LAST_PAGES: usize = 3;
 const LAST_PAGINATION_TIMEOUT: Duration = Duration::from_secs(8);
 const LAST_PARALLEL: usize = 4;
 const LAST_RETRY: Duration = Duration::from_secs(600);
+/// How long a global profile (see `RoomMeta::profile`) is kept, and a failed
+/// lookup before it is tried again.
+const PROFILE_TTL: Duration = Duration::from_secs(3600);
+const PROFILE_RETRY: Duration = Duration::from_secs(300);
+/// How often the member list for mentions is asked of the homeserver again.
+const MEMBERS_REFRESH: Duration = Duration::from_secs(600);
+/// Longest `mxc://` URI turned into an avatar URL.
+pub const MAX_MXC: usize = 512;
 
 /// A showable event: its sender and type, what it shows as, and when it was
 /// sent (`origin_server_ts`, ms).
@@ -232,9 +240,10 @@ pub struct RoomMeta {
     /// The bridge ghosts of the user's own network accounts: messages they
     /// send from the phone come from these.
     own_ghosts: Mutex<HashSet<String>>,
-    /// Global display names of senders whose room membership has none (a
-    /// bridge ghost that joined before the bridge named it), for the run.
-    profiles: Mutex<HashMap<String, Option<String>>>,
+    /// Global profiles of senders whose room membership lacks a display name
+    /// or avatar (a bridge ghost that joined before the bridge named it):
+    /// when asked, and what came back (`None`: the lookup failed).
+    profiles: Mutex<HashMap<String, (Instant, Option<Profile>)>>,
     /// The user's contacts, for names that are phone numbers.
     names: Option<std::sync::Arc<super::names::ContactNames>>,
     /// An external account: its homeserver's name (shown with its rooms).
@@ -243,6 +252,8 @@ pub struct RoomMeta {
     paginated: Mutex<HashMap<OwnedRoomId, PaginatedSlot>>,
     /// How many rooms page back at once.
     paginating: tokio::sync::Semaphore,
+    /// When each room's member list was last asked of the homeserver.
+    members_asked: Mutex<HashMap<OwnedRoomId, Instant>>,
 }
 
 impl RoomMeta {
@@ -258,6 +269,7 @@ impl RoomMeta {
             external: None,
             paginated: Mutex::new(HashMap::new()),
             paginating: tokio::sync::Semaphore::new(LAST_PARALLEL),
+            members_asked: Mutex::new(HashMap::new()),
         }
     }
 
@@ -283,10 +295,87 @@ impl RoomMeta {
         }
     }
 
-    /// The room's name as the chat list shows it.
+    /// The room's name as the chat list shows it: its `m.room.name`, else
+    /// (no alias either, as in a bridge's group DM) the other people's names
+    /// (see [`Self::members_name`]), else the SDK's computed name.
     pub async fn room_name(&self, room: &Room) -> Option<String> {
+        let named = room.name().is_some_and(|n| !n.trim().is_empty()) || room.canonical_alias().is_some();
+        if !named && let Some(n) = self.members_name(room).await {
+            return Some(n);
+        }
         let name = room.cached_display_name()?.to_string();
         Some(self.contact_name(name).await)
+    }
+
+    /// A person's name in a room for a room title: `hint` (their membership's
+    /// name as the room summary has it), else their membership's, else their
+    /// global profile's, else their Matrix ID's local part; as a contact name
+    /// when it is a phone number. Never loads the room's members.
+    async fn person_name(&self, room: &Room, id: &UserId, hint: Option<&str>) -> String {
+        let mut name = hint.filter(|n| !n.trim().is_empty()).map(str::to_string);
+        if name.is_none()
+            && let Ok(Some(m)) = room.get_member_no_sync(id).await
+        {
+            name = m.display_name().filter(|n| !n.trim().is_empty()).map(str::to_string);
+        }
+        if name.is_none() {
+            name = self.profile_name(id).await;
+        }
+        self.contact_name(name.unwrap_or_else(|| id.localpart().to_string())).await
+    }
+
+    /// An unnamed room's title from its other members (not the user, not
+    /// bridge bots): up to [`TITLE_NAMES`] names, and `+N` for the rest
+    /// (language-neutral; also used in push notifications). `None` without
+    /// anyone to name.
+    async fn members_name(&self, room: &Room) -> Option<String> {
+        let bots = self.bots_of(room).await;
+        let skip = |u: &UserId| self.is_own(u.as_str()) || bots.iter().any(|b| b == u.as_str());
+        let mut people: Vec<(matrix_sdk::ruma::OwnedUserId, Option<String>)> =
+            room.heroes().await.into_iter().filter(|h| !skip(&h.user_id)).map(|h| (h.user_id, h.display_name)).collect();
+        if people.is_empty() {
+            let mut targets: Vec<_> = room.direct_targets().into_iter().filter_map(|t| t.into_user_id()).filter(|u| !skip(u)).collect();
+            targets.sort();
+            people = targets.into_iter().map(|u| (u, None)).collect();
+        }
+        if people.is_empty() {
+            return None;
+        }
+        let mut names = Vec::new();
+        for (id, hint) in people.iter().take(TITLE_NAMES) {
+            names.push(self.person_name(room, id, hint.as_deref()).await);
+        }
+        let others_total = room.joined_members_count().saturating_sub(1 + self.bots_joined(room, &bots).await).max(people.len() as u64);
+        Some(title_from_names(&names, others_total))
+    }
+
+    /// How many of `bots` are joined to the room (as far as the store knows;
+    /// a bridged room whose bot it does not know counts one).
+    async fn bots_joined(&self, room: &Room, bots: &[String]) -> u64 {
+        let (mut joined, mut known) = (0, false);
+        for b in bots {
+            let Ok(id) = <&UserId>::try_from(b.as_str()) else { continue };
+            if let Ok(Some(m)) = room.get_member_no_sync(id).await {
+                known = true;
+                if *m.membership() == MembershipState::Join {
+                    joined += 1;
+                }
+            }
+        }
+        if !known && self.bridge(room).await.info.is_some() { 1 } else { joined }
+    }
+
+    /// Have the room's next `members()` ask the homeserver for the member
+    /// list again, at most once per [`MEMBERS_REFRESH`]: the store can keep a
+    /// member as invited after they joined (seen with a ghost invited
+    /// together with the user and joining afterwards).
+    pub fn refresh_members(&self, room: &Room) {
+        let mut asked = self.members_asked.lock().unwrap();
+        let due = asked.get(room.room_id()).is_none_or(|t| t.elapsed() >= MEMBERS_REFRESH);
+        if due {
+            asked.insert(room.room_id().to_owned(), Instant::now());
+            room.mark_members_missing();
+        }
     }
 
     pub fn set_own_ghosts(&self, ghosts: HashSet<String>) {
@@ -314,19 +403,107 @@ impl RoomMeta {
         self.contact_name(name).await
     }
 
-    /// The sender's global display name, asked once per run: a bridge ghost
-    /// can join a room before the bridge sets its name, and the homeserver
-    /// need not copy the later name into the room.
+    /// The sender's global display name: a bridge ghost can join a room
+    /// before the bridge sets its name, and the homeserver need not copy the
+    /// later name into the room.
     async fn profile_name(&self, id: &UserId) -> Option<String> {
-        if let Some(known) = self.profiles.lock().unwrap().get(id.as_str()) {
-            return known.clone();
+        self.profile(id).await.and_then(|p| p.name)
+    }
+
+    /// The sender's global profile, asked at most once per [`PROFILE_TTL`]
+    /// (a failed lookup, or a profile without a name or picture, again after
+    /// [`PROFILE_RETRY`]).
+    async fn profile(&self, id: &UserId) -> Option<Profile> {
+        if let Some((at, known)) = self.profiles.lock().unwrap().get(id.as_str()) {
+            // A profile without a name or picture may get them soon (a ghost
+            // the bridge has not filled in yet): asked again sooner.
+            let complete = known.as_ref().is_some_and(|p| p.name.is_some() && p.avatar.is_some());
+            let ttl = if complete { PROFILE_TTL } else { PROFILE_RETRY };
+            if at.elapsed() < ttl {
+                return known.clone();
+            }
         }
-        let name = match self.client.account().fetch_user_profile_of(id).await {
-            Ok(p) => p.get("displayname").and_then(|v| v.as_str()).filter(|s| !s.is_empty()).map(str::to_string),
-            Err(_) => return None,
+        let profile = match self.client.account().fetch_user_profile_of(id).await {
+            Ok(p) => {
+                let field = |k: &str| p.get(k).and_then(|v| v.as_str().map(str::to_string)).filter(|s| !s.is_empty());
+                Some(Profile { name: field("displayname"), avatar: field("avatar_url") })
+            }
+            Err(e) => {
+                tracing::debug!(error = %e, "Matrix: profile lookup");
+                None
+            }
         };
-        self.profiles.lock().unwrap().insert(id.as_str().to_string(), name.clone());
-        name
+        self.profiles.lock().unwrap().insert(id.as_str().to_string(), (Instant::now(), profile.clone()));
+        profile
+    }
+
+    /// The account this client is, as the web app names it.
+    pub fn account(&self) -> &'static str {
+        if self.external.is_some() { "external" } else { "main" }
+    }
+
+    /// The Rave URL (under `/api`) of an avatar `mxc://` URI of this
+    /// account, or `None` for one that is not a valid `mxc://` URI. The web
+    /// app adds `&size=`.
+    pub fn avatar_url(&self, mxc: &str) -> Option<String> {
+        avatar_path(self.account(), mxc)
+    }
+
+    /// A member's avatar `mxc://` URI: their room membership's, else (a
+    /// ghost that joined before the bridge set its picture) their global
+    /// profile's. Members are loaded lazily as in [`Self::sender_name`].
+    async fn member_avatar_mxc(&self, room: &Room, id: &UserId) -> Option<String> {
+        let member = match room.get_member_no_sync(id).await {
+            Ok(Some(m)) => Some(m),
+            _ => room.get_member(id).await.ok().flatten(),
+        };
+        match member.as_ref().and_then(|m| m.avatar_url()) {
+            Some(u) => Some(u.to_string()),
+            None => self.profile(id).await.and_then(|p| p.avatar),
+        }
+    }
+
+    /// The user's global profile: `(display name, avatar mxc://)`, or
+    /// `None` when it could not be fetched. Remembered as [`Self::profile`].
+    pub async fn global_profile(&self, id: &UserId) -> Option<(Option<String>, Option<String>)> {
+        self.profile(id).await.map(|p| (p.name, p.avatar))
+    }
+
+    /// The sender's avatar as a Rave URL (see [`Self::avatar_url`]), or
+    /// `None` when they have none.
+    pub async fn sender_avatar(&self, room: &Room, sender: &str) -> Option<String> {
+        let id = <&UserId>::try_from(sender).ok()?;
+        self.avatar_url(&self.member_avatar_mxc(room, id).await?)
+    }
+
+    /// A room's avatar as a Rave URL: its own (`m.room.avatar`), else for a
+    /// chat with one person (not a group) that person's: the direct target,
+    /// else the first room hero that is neither the user nor a bridge bot.
+    pub async fn room_avatar(&self, room: &Room, group: bool) -> Option<String> {
+        if let Some(u) = room.avatar_url() {
+            return self.avatar_url(u.as_str());
+        }
+        if group {
+            return None;
+        }
+        let bots = self.bots_of(room).await;
+        let skip = |u: &UserId| self.is_own(u.as_str()) || bots.iter().any(|b| b == u.as_str());
+        let mut targets: Vec<_> = room.direct_targets().into_iter().filter_map(|t| t.into_user_id()).filter(|u| !skip(u)).collect();
+        targets.sort();
+        let heroes = room.heroes().await;
+        if let Some(id) = targets.first() {
+            if let Some(h) = heroes.iter().find(|h| &h.user_id == id)
+                && let Some(u) = &h.avatar_url
+            {
+                return self.avatar_url(u.as_str());
+            }
+            return self.avatar_url(&self.member_avatar_mxc(room, id).await?);
+        }
+        let hero = heroes.into_iter().find(|h| !skip(&h.user_id))?;
+        match hero.avatar_url {
+            Some(u) => self.avatar_url(u.as_str()),
+            None => self.avatar_url(&self.member_avatar_mxc(room, &hero.user_id).await?),
+        }
     }
 
     /// The room's bridge state, from the synced state, else (internal mode)
@@ -507,13 +684,14 @@ impl RoomMeta {
             bots_joined = 1;
         }
         let room_type = bridge.info.as_ref().and_then(|i| i.room_type.as_deref());
+        let group = is_group(room_type, direct, room.name().is_some_and(|n| !n.is_empty()), room.joined_members_count(), bots_joined);
         let (last, ts) = self.last(room).await.unzip();
         json!({
             "id": room.room_id().as_str(),
             "name": self.room_name(room).await,
             "encrypted": room.latest_encryption_state().await.map(|s| s.is_encrypted()).unwrap_or(false),
             "direct": direct,
-            "is_group": is_group(room_type, direct, room.name().is_some_and(|n| !n.is_empty()), room.joined_members_count(), bots_joined),
+            "is_group": group,
             // The bridged network (`whatsapp`, `signal`, ...); `matrix` for an
             // external account's own rooms, null for the internal account's.
             "network": bridge.info.as_ref().map(|i| i.network.as_str()).or(self.external.as_ref().map(|_| "matrix")),
@@ -524,10 +702,53 @@ impl RoomMeta {
             // When the last message was sent (see `last`); null without one.
             "ts": ts,
             "last": last,
-            "avatar": Value::Null,
+            // A Rave URL (under /api) of the room's or the other person's
+            // picture, or null.
+            "avatar": self.room_avatar(room, group).await,
             "features": bridge.features,
         })
     }
+}
+
+/// Names in a title made from a room's members.
+const TITLE_NAMES: usize = 3;
+
+/// `Anna, Bo, Carl` for up to [`TITLE_NAMES`] of `total` people, `+N` for
+/// the rest (`Anna, Bo, Carl +2`).
+pub fn title_from_names(names: &[String], total: u64) -> String {
+    let shown = &names[..names.len().min(TITLE_NAMES)];
+    let rest = total.saturating_sub(shown.len() as u64);
+    let list = shown.join(", ");
+    if rest > 0 { format!("{list} +{rest}") } else { list }
+}
+
+/// A user's global profile: display name and avatar `mxc://` URI.
+#[derive(Debug, Clone, Default)]
+struct Profile {
+    name: Option<String>,
+    avatar: Option<String>,
+}
+
+/// `/chat/avatar?account=…&mxc=…` (a path under `/api`) for a valid
+/// `mxc://` URI of at most [`MAX_MXC`] bytes, else `None`.
+pub fn avatar_path(account: &str, mxc: &str) -> Option<String> {
+    if !valid_mxc(mxc) {
+        return None;
+    }
+    let enc: String = url::form_urlencoded::byte_serialize(mxc.as_bytes()).collect();
+    Some(format!("/chat/avatar?account={account}&mxc={enc}"))
+}
+
+/// Whether `s` is a syntactically valid `mxc://server/media-id` URI of at
+/// most [`MAX_MXC`] bytes (the media ID only `A-Z a-z 0-9 _ -`).
+pub fn valid_mxc(s: &str) -> bool {
+    if s.len() > MAX_MXC {
+        return false;
+    }
+    let Some((server, id)) = s.strip_prefix("mxc://").and_then(|r| r.split_once('/')) else { return false };
+    !id.is_empty()
+        && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+        && <&matrix_sdk::ruma::ServerName>::try_from(server).is_ok()
 }
 
 /// At most one emission per key and `gap`: keys marked meanwhile wait until
@@ -566,6 +787,30 @@ impl<K: Hash + Eq + Clone> Throttle<K> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn titles_from_members() {
+        let n = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        assert_eq!(title_from_names(&n(&["Anna"]), 1), "Anna");
+        assert_eq!(title_from_names(&n(&["Anna", "Bo"]), 2), "Anna, Bo");
+        assert_eq!(title_from_names(&n(&["Anna", "Bo", "Carl"]), 3), "Anna, Bo, Carl");
+        assert_eq!(title_from_names(&n(&["Anna", "Bo", "Carl"]), 6), "Anna, Bo, Carl +3");
+        assert_eq!(title_from_names(&n(&["Anna", "Bo", "Carl", "Dan"]), 4), "Anna, Bo, Carl +1");
+        // Fewer counted than named: no negative rest.
+        assert_eq!(title_from_names(&n(&["Anna", "Bo"]), 1), "Anna, Bo");
+    }
+
+    #[test]
+    fn avatar_paths_only_for_valid_mxc() {
+        assert_eq!(avatar_path("main", "mxc://example.com/AbC_d-1").as_deref(), Some("/chat/avatar?account=main&mxc=mxc%3A%2F%2Fexample.com%2FAbC_d-1"));
+        assert!(avatar_path("external", "mxc://chat.example.com:8448/x").unwrap().starts_with("/chat/avatar?account=external&mxc="));
+        for bad in ["", "mxc://", "mxc://example.com", "mxc://example.com/", "mxc://example.com/a/b", "mxc://example.com/a?b", "mxc://exa mple.com/a",
+            "https://example.com/a", "mxc://example.com/a&account=external", "mxc:///a"] {
+            assert!(!valid_mxc(bad), "{bad}");
+        }
+        assert!(!valid_mxc(&format!("mxc://example.com/{}", "a".repeat(MAX_MXC))));
+        assert!(valid_mxc("mxc://[::1]:8448/abc"));
+    }
 
     #[test]
     fn bridge_state_events() {

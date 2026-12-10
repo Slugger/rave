@@ -88,20 +88,58 @@ function rememberRecent(emoji: string): void {
   }
 }
 
+/** The picker's size: at most this wide and tall, less on a small screen. */
+const PICKER_WIDTH = 320;
+const PICKER_HEIGHT = 380;
+/** Space kept to the window's edges. */
+const EDGE = 8;
+
+/** The visible part of the window (the on-screen keyboard of a phone shrinks it). */
+function viewportBox(): { left: number; top: number; width: number; height: number } {
+  const vv = typeof window !== "undefined" ? window.visualViewport : null;
+  if (vv) return { left: vv.offsetLeft, top: vv.offsetTop, width: vv.width, height: vv.height };
+  return { left: 0, top: 0, width: window.innerWidth, height: window.innerHeight };
+}
+
 /**
- * A small emoji picker: search (English or Swedish), recent ones, and a tab per
- * group. Everything uses mousedown + preventDefault so the editor keeps its
- * selection and the emoji goes where the cursor was.
+ * Where the picker goes for an anchor: below it, or above when there is more room there
+ * (always above with `prefer: "above"` unless that has too little room), kept inside the
+ * visible window; its height shrinks to the room there is.
+ */
+export function placePicker(
+  anchor: { left: number; top: number; bottom: number },
+  view: { left: number; top: number; width: number; height: number },
+  prefer: "above" | "below" = "below",
+): { left: number; top: number; width: number; height: number } {
+  const width = Math.min(PICKER_WIDTH, view.width - 2 * EDGE);
+  const roomBelow = view.top + view.height - EDGE - (anchor.bottom + 4);
+  const roomAbove = anchor.top - 4 - (view.top + EDGE);
+  const want = PICKER_HEIGHT;
+  const above = prefer === "above" ? roomAbove >= Math.min(want, 200) || roomAbove >= roomBelow : roomBelow < want && roomAbove > roomBelow;
+  const height = Math.max(160, Math.min(want, above ? roomAbove : roomBelow));
+  const top = above ? Math.max(view.top + EDGE, anchor.top - 4 - height) : Math.min(anchor.bottom + 4, view.top + view.height - EDGE - height);
+  const left = Math.max(view.left + EDGE, Math.min(anchor.left, view.left + view.width - width - EDGE));
+  return { left, top, width, height };
+}
+
+/**
+ * An emoji picker: search (English or Swedish), and every emoji in one
+ * scrolling list by group (recently used first), with a tab per group that
+ * jumps to it. Everything uses mousedown + preventDefault so the editor keeps
+ * its selection and the emoji goes where the cursor was.
  */
 export function EmojiPicker({
   onPick,
   onClose,
   anchor,
+  prefer = "below",
 }: {
   onPick: (emoji: string) => void;
   onClose: () => void;
-  /** The button it opens from; the picker floats below it (above when there is no room). */
+  /** The button it opens from; the picker floats next to it, inside the window. */
   anchor: React.RefObject<HTMLElement | null>;
+  /** Which side of the button it goes when both have room (a chat composer at the bottom: above). */
+  prefer?: "above" | "below";
 }) {
   const t = useTranslations("compose.emoji");
   const tc = useTranslations("common");
@@ -112,24 +150,25 @@ export function EmojiPicker({
   const [recent] = useState<string[]>(readRecent);
   const [group, setGroup] = useState<number>(recent.length > 0 ? -1 : 0);
   const rootRef = useRef<HTMLDivElement>(null);
-  const [pos, setPos] = useState<{ left: number; top: number } | null>(null);
+  const listRef = useRef<HTMLDivElement>(null);
+  const [pos, setPos] = useState<{ left: number; top: number; width: number; height: number } | null>(null);
 
   // Fixed to the viewport (portaled): the toolbar scrolls sideways and would clip it.
   useLayoutEffect(() => {
     const place = () => {
       if (!anchor.current) return;
-      const r = anchor.current.getBoundingClientRect();
-      const width = 288;
-      const height = 340;
-      const left = Math.max(8, Math.min(r.left, window.innerWidth - width - 8));
-      const below = r.bottom + 4;
-      const top = below + height > window.innerHeight - 8 ? Math.max(8, r.top - height - 4) : below;
-      setPos({ left, top });
+      setPos(placePicker(anchor.current.getBoundingClientRect(), viewportBox(), prefer));
     };
     place();
     window.addEventListener("resize", place);
-    return () => window.removeEventListener("resize", place);
-  }, [anchor]);
+    window.visualViewport?.addEventListener("resize", place);
+    window.visualViewport?.addEventListener("scroll", place);
+    return () => {
+      window.removeEventListener("resize", place);
+      window.visualViewport?.removeEventListener("resize", place);
+      window.visualViewport?.removeEventListener("scroll", place);
+    };
+  }, [anchor, prefer]);
 
   useEffect(() => {
     let cancelled = false;
@@ -160,21 +199,67 @@ export function EmojiPicker({
     };
   }, [onClose, anchor]);
 
-  const shown = useMemo(() => {
+  const found = useMemo(() => {
     if (!emojis) return [];
     const q = query.trim().toLowerCase();
-    if (q) {
-      const words = q.split(/\s+/);
-      return emojis.filter((e) => words.every((w) => e.words.includes(w))).slice(0, 160);
+    if (!q) return [];
+    const words = q.split(/\s+/);
+    return emojis.filter((e) => words.every((w) => e.words.includes(w))).slice(0, 200);
+  }, [emojis, query]);
+
+  /** Every group's emoji, recently used first. */
+  const sections = useMemo(() => {
+    if (!emojis) return [];
+    const out: { id: number; title: string; list: Emoji[] }[] = [];
+    if (recent.length > 0) {
+      out.push({
+        id: -1,
+        title: t("recent"),
+        list: recent.map((u) => emojis.find((e) => e.unicode === u) ?? { unicode: u, label: u, words: "", group: -1, order: 0 }),
+      });
     }
-    if (group === -1) return recent.map((u) => emojis.find((e) => e.unicode === u) ?? { unicode: u, label: u, words: "", group: -1, order: 0 });
-    return emojis.filter((e) => e.group === group);
-  }, [emojis, query, group, recent]);
+    for (const g of GROUPS) out.push({ id: g.id, title: t(`groups.${g.title}`), list: emojis.filter((e) => e.group === g.id) });
+    return out;
+  }, [emojis, recent, t]);
 
   const pick = (emoji: string) => {
     rememberRecent(emoji);
     onPick(emoji);
   };
+
+  /** Scroll the list to a group's heading. */
+  const jump = (id: number) => {
+    setGroup(id);
+    const el = listRef.current?.querySelector<HTMLElement>(`[data-emoji-group="${id}"]`);
+    if (el && listRef.current) listRef.current.scrollTop = el.offsetTop - listRef.current.offsetTop;
+  };
+
+  /** The tab follows the group in view while scrolling. */
+  const onScroll = () => {
+    const box = listRef.current;
+    if (!box) return;
+    let current = sections[0]?.id ?? 0;
+    for (const el of box.querySelectorAll<HTMLElement>("[data-emoji-group]")) {
+      if (el.offsetTop - box.offsetTop <= box.scrollTop + 4) current = Number(el.dataset.emojiGroup);
+    }
+    if (current !== group) setGroup(current);
+  };
+
+  const button = (e: Emoji) => (
+    <button
+      key={e.unicode}
+      type="button"
+      title={labelOf(e)}
+      aria-label={labelOf(e)}
+      onMouseDown={(ev) => {
+        ev.preventDefault();
+        pick(e.unicode);
+      }}
+      className="flex aspect-square w-full items-center justify-center rounded text-xl leading-none hover:bg-accent"
+    >
+      {e.unicode}
+    </button>
+  );
 
   if (typeof document === "undefined") return null;
   return createPortal(
@@ -182,18 +267,19 @@ export function EmojiPicker({
       ref={rootRef}
       role="dialog"
       aria-label={t("label")}
-      style={pos ? { left: pos.left, top: pos.top } : { visibility: "hidden" }}
-      className="fixed z-[80] flex w-72 flex-col rounded-lg border border-border bg-popover shadow-lg"
+      data-testid="emoji-picker"
+      style={pos ? { left: pos.left, top: pos.top, width: pos.width, height: pos.height } : { visibility: "hidden" }}
+      className="fixed z-[80] flex flex-col overflow-hidden rounded-lg border border-border bg-popover shadow-lg"
     >
-      <div className="p-2">
+      <div className="shrink-0 p-2">
         <input
           autoFocus
           value={query}
           onChange={(e) => setQuery(e.target.value)}
           onKeyDown={(e) => {
-            if (e.key === "Enter" && shown[0]) {
+            if (e.key === "Enter" && found[0]) {
               e.preventDefault();
-              pick(shown[0].unicode);
+              pick(found[0].unicode);
             }
           }}
           placeholder={t("search")}
@@ -202,16 +288,16 @@ export function EmojiPicker({
         />
       </div>
       {!query && (
-        <div className="flex items-center gap-0.5 border-b border-border px-1.5 pb-1">
+        <div className="flex shrink-0 items-center gap-0.5 overflow-x-auto border-b border-border px-1.5 pb-1">
           {recent.length > 0 && (
             <button
               type="button"
               title={t("recent")}
               onMouseDown={(e) => {
                 e.preventDefault();
-                setGroup(-1);
+                jump(-1);
               }}
-              className={cn("rounded p-1 text-muted-foreground hover:bg-accent", group === -1 && "bg-accent text-foreground")}
+              className={cn("shrink-0 rounded p-1 text-muted-foreground hover:bg-accent", group === -1 && "bg-accent text-foreground")}
             >
               <Clock className="size-4" />
             </button>
@@ -223,33 +309,28 @@ export function EmojiPicker({
               title={t(`groups.${g.title}`)}
               onMouseDown={(e) => {
                 e.preventDefault();
-                setGroup(g.id);
+                jump(g.id);
               }}
-              className={cn("rounded p-1 text-base leading-none hover:bg-accent", group === g.id && "bg-accent")}
+              className={cn("shrink-0 rounded p-1 text-base leading-none hover:bg-accent", group === g.id && "bg-accent")}
             >
               {g.icon}
             </button>
           ))}
         </div>
       )}
-      <div className="grid h-56 grid-cols-8 content-start gap-0.5 overflow-y-auto p-1.5">
-        {!emojis && <p className="col-span-8 p-2 text-xs text-muted-foreground">{tc("loading")}</p>}
-        {emojis && shown.length === 0 && <p className="col-span-8 p-2 text-xs text-muted-foreground">{t("noneFound")}</p>}
-        {shown.map((e) => (
-          <button
-            key={e.unicode}
-            type="button"
-            title={labelOf(e)}
-            aria-label={labelOf(e)}
-            onMouseDown={(ev) => {
-              ev.preventDefault();
-              pick(e.unicode);
-            }}
-            className="flex size-8 items-center justify-center rounded text-xl leading-none hover:bg-accent"
-          >
-            {e.unicode}
-          </button>
-        ))}
+      <div ref={listRef} onScroll={query ? undefined : onScroll} className="relative min-h-0 flex-1 overflow-y-auto overscroll-contain p-1.5" data-testid="emoji-list">
+        {!emojis && <p className="p-2 text-xs text-muted-foreground">{tc("loading")}</p>}
+        {emojis && query && found.length === 0 && <p className="p-2 text-xs text-muted-foreground">{t("noneFound")}</p>}
+        {query ? (
+          <div className="grid grid-cols-8 gap-0.5">{found.map(button)}</div>
+        ) : (
+          sections.map((sec) => (
+            <section key={sec.id} data-emoji-group={sec.id} className="[content-visibility:auto] [contain-intrinsic-size:auto_200px]">
+              <h3 className="sticky top-0 z-[1] bg-popover px-1 py-1 text-[11px] font-medium text-muted-foreground">{sec.title}</h3>
+              <div className="grid grid-cols-8 gap-0.5">{sec.list.map(button)}</div>
+            </section>
+          ))
+        )}
       </div>
     </div>,
     document.body,

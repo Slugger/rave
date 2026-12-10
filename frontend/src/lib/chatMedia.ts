@@ -15,8 +15,9 @@ export const VOICE_TYPE = "org.matrix.msc3245.voice";
 const THUMB_SIDE = 800;
 
 /** The URL of a message's file, its thumbnail, or a download of it. */
-export function chatMediaUrl(room: string, eventId: string, opts: { thumbnail?: boolean; download?: boolean } = {}): string {
-  const q = opts.thumbnail ? "?thumbnail=1" : opts.download ? "?download=1" : "";
+export function chatMediaUrl(room: string, eventId: string, opts: { thumbnail?: boolean; download?: boolean; preview?: number } = {}): string {
+  const q =
+    opts.preview !== undefined ? `?preview=${opts.preview}` : opts.thumbnail ? "?thumbnail=1" : opts.download ? "?download=1" : "";
   return apiLinkUrl(`/chat/rooms/${encodeURIComponent(room)}/media/${encodeURIComponent(eventId)}${q}`);
 }
 
@@ -179,6 +180,21 @@ export function chatFileForm(
 }
 
 /** The size a picture is shown at in the timeline, keeping its shape. */
+/**
+ * The text a bridge adds for a Slack unfurl that is only a picture ("400x216px image" in a quote at
+ * the end), which carries nothing to read: left out of the HTML and the plain text. Matched exactly,
+ * so a quote someone wrote stays.
+ */
+const UNFURL_IMAGE_HTML = /\s*(?:<br\s*\/?>)?\s*<blockquote>\s*\d+\s*[x×]\s*\d+\s*px image\s*(?:<br\s*\/?>)?\s*<\/blockquote>\s*$/i;
+const UNFURL_IMAGE_TEXT = /\n*>\s?\d+\s*[x×]\s*\d+\s*px image\s*$/i;
+
+export function withoutUnfurlFallback(body: string, formatted: string | null | undefined): { body: string; formatted: string | null } {
+  return {
+    body: body.replace(UNFURL_IMAGE_TEXT, ""),
+    formatted: formatted ? formatted.replace(UNFURL_IMAGE_HTML, "") : (formatted ?? null),
+  };
+}
+
 export function fitBox(width: number | null | undefined, height: number | null | undefined, max = 320): { width: number; height: number } | null {
   if (!width || !height || width <= 0 || height <= 0) return null;
   const scale = Math.min(1, max / Math.max(width, height));

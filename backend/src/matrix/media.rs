@@ -179,6 +179,102 @@ pub fn thumbnail_source(content: &Value) -> Option<MediaSource> {
     serde_json::from_value(v).ok()
 }
 
+/// Most link previews passed on per message.
+const MAX_PREVIEWS: usize = 5;
+/// A link preview's picture: a thumbnail this large, or the original GIF
+/// (to keep it moving) up to [`MAX_PREVIEW_GIF`] bytes.
+const PREVIEW_THUMB: u32 = 800;
+const MAX_PREVIEW_GIF: usize = 10 * 1024 * 1024;
+
+/// A preview field that may be a number or a string of one (mautrix's
+/// `IntOrString`).
+fn int_or_string(v: &Value) -> Option<u64> {
+    v.as_u64().or_else(|| v.as_str().and_then(|s| s.trim().parse().ok())).filter(|n| *n > 0)
+}
+
+/// The previews' entries of a message (`com.beeper.linkpreviews`, as the
+/// mautrix bridges send them), each with its index there.
+fn preview_entries(content: &Value) -> impl Iterator<Item = (usize, &Value)> {
+    content["com.beeper.linkpreviews"].as_array().into_iter().flatten().enumerate().take(MAX_PREVIEWS).filter(|(_, p)| p.is_object())
+}
+
+/// The content holding a message's previews: an edit's new content, else
+/// the content itself.
+pub fn previews_content(content: &Value) -> &Value {
+    if content["m.new_content"].is_object() { &content["m.new_content"] } else { content }
+}
+
+/// The picture of a preview: an encrypted file (`beeper:image:encryption`)
+/// or a plain `og:image` mxc URI.
+fn preview_image_source(p: &Value) -> Option<MediaSource> {
+    let enc = &p["beeper:image:encryption"];
+    if enc.is_object() && enc["url"].as_str().is_some_and(crate::matrix::rooms::valid_mxc) {
+        return serde_json::from_value(json!({ "file": enc })).ok();
+    }
+    let url = p["og:image"].as_str().filter(|u| crate::matrix::rooms::valid_mxc(u))?;
+    serde_json::from_value(json!({ "url": url })).ok()
+}
+
+/// The link previews of a message for the web app: `[{index, url, title,
+/// description, site, image: {width, height, mimetype} | null}]`, only
+/// what the sender (a bridge) put in the event; the picture's bytes come
+/// from `GET /rooms/{room}/media/{event}?preview=<index>`, never its key or
+/// a URL to fetch elsewhere. Entries without an http(s) link are left out.
+pub fn link_previews(content: &Value) -> Vec<Value> {
+    let text = |v: &Value, max: usize| v.as_str().map(str::trim).filter(|s| !s.is_empty()).map(|s| crate::matrix::rooms::cap(s, max));
+    preview_entries(content)
+        .filter_map(|(i, p)| {
+            let url = text(&p["matched_url"], 2048).or_else(|| text(&p["og:url"], 2048))?;
+            let lower = url.to_ascii_lowercase();
+            if !(lower.starts_with("https://") || lower.starts_with("http://")) {
+                return None;
+            }
+            let image = preview_image_source(p).map(|_| {
+                json!({
+                    "width": int_or_string(&p["og:image:width"]),
+                    "height": int_or_string(&p["og:image:height"]),
+                    "mimetype": text(&p["og:image:type"], 255),
+                })
+            });
+            Some(json!({
+                "index": i,
+                "url": url,
+                "title": text(&p["og:title"], 512),
+                "description": text(&p["og:description"], 2048),
+                "site": text(&p["og:site_name"], 256),
+                "image": image,
+            }))
+        })
+        .collect()
+}
+
+/// The picture of a message's link preview `index`: for a plain picture
+/// the homeserver's thumbnail (at most [`PREVIEW_THUMB`] pixels), a GIF as
+/// it is (so it moves) when small enough; an encrypted one decrypted. Only
+/// raster images: the caller refuses anything [`sniff_image`] does not know.
+pub async fn fetch_preview_image(client: &Client, content: &Value, index: usize) -> Result<Vec<u8>, FetchError> {
+    let p = preview_entries(previews_content(content)).find(|(i, _)| *i == index).map(|(_, p)| p).ok_or(FetchError::NotFound)?;
+    let src = preview_image_source(p).ok_or(FetchError::NotFound)?;
+    let media = client.media();
+    let gif = p["og:image:type"].as_str().is_some_and(|t| t.eq_ignore_ascii_case("image/gif"));
+    let small = int_or_string(&p["og:image:size"]).is_none_or(|s| s <= MAX_PREVIEW_GIF as u64);
+    if matches!(src, MediaSource::Plain(_)) && !(gif && small) {
+        let settings = MediaThumbnailSettings::new(UInt::from(PREVIEW_THUMB), UInt::from(PREVIEW_THUMB));
+        let req = MediaRequestParameters { source: src.clone(), format: MediaFormat::Thumbnail(settings) };
+        match media.get_media_content(&req, true).await {
+            Ok(data) if sniff_image(&data).is_some() => return Ok(data),
+            Ok(_) => tracing::debug!("Matrix: preview thumbnail is not a raster image"),
+            Err(e) => tracing::debug!(error = %e, "Matrix: preview thumbnail"),
+        }
+    }
+    let req = MediaRequestParameters { source: src, format: MediaFormat::File };
+    let data = media.get_media_content(&req, true).await.map_err(|e| FetchError::Failed(e.to_string()))?;
+    if data.len() > MAX_PREVIEW_GIF {
+        return Err(FetchError::TooLarge);
+    }
+    Ok(data)
+}
+
 /// What could not be fetched.
 #[derive(Debug)]
 pub enum FetchError {
@@ -231,6 +327,32 @@ pub async fn fetch(client: &Client, msgtype: &str, content: &Value, thumbnail: b
     let req = MediaRequestParameters { source: src, format: MediaFormat::File };
     let data = media.get_media_content(&req, true).await.map_err(|e| FetchError::Failed(e.to_string()))?;
     Ok((data, declared))
+}
+
+/// An avatar (`mxc://` URI, plain media) as a `size`×`size` thumbnail,
+/// cropped, through the media cache; when the homeserver makes none, the
+/// picture itself if it is at most `max_file` bytes. The bytes are not
+/// checked here: the caller serves only raster images ([`sniff_image`]).
+pub async fn fetch_avatar(client: &Client, mxc: &str, size: u32, max_file: usize) -> Result<Vec<u8>, FetchError> {
+    use matrix_sdk::ruma::api::client::media::get_content_thumbnail::v3::Method;
+    let uri = matrix_sdk::ruma::OwnedMxcUri::from(mxc);
+    if !uri.is_valid() {
+        return Err(FetchError::NotFound);
+    }
+    let media = client.media();
+    let settings = MediaThumbnailSettings::with_method(Method::Crop, UInt::from(size), UInt::from(size));
+    let req = MediaRequestParameters { source: MediaSource::Plain(uri.clone()), format: MediaFormat::Thumbnail(settings) };
+    match media.get_media_content(&req, true).await {
+        Ok(data) if sniff_image(&data).is_some() => return Ok(data),
+        Ok(_) => tracing::debug!("Matrix: avatar thumbnail is not a raster image"),
+        Err(e) => tracing::debug!(error = %e, "Matrix: avatar thumbnail"),
+    }
+    let req = MediaRequestParameters { source: MediaSource::Plain(uri), format: MediaFormat::File };
+    let data = media.get_media_content(&req, true).await.map_err(|e| FetchError::Failed(e.to_string()))?;
+    if data.len() > max_file {
+        return Err(FetchError::TooLarge);
+    }
+    Ok(data)
 }
 
 /// A raster image's type from its first bytes.
@@ -456,6 +578,39 @@ mod tests {
         assert_eq!(byte_range(Some("items=0-1"), 100), Ok(None));
         assert_eq!(byte_range(Some("bytes=x-1"), 100), Ok(None));
         assert_eq!(byte_range(Some("bytes=0-"), 0), Err(()));
+    }
+
+    #[test]
+    fn link_previews_from_the_bridge() {
+        let content = json!({
+            "body": "see https://example.com/a",
+            "com.beeper.linkpreviews": [
+                {"matched_url": "https://example.com/a", "og:title": " A page ", "og:description": "About it", "og:site_name": "Example",
+                 "og:image": "mxc://example.com/img", "og:image:width": 400, "og:image:height": "216", "og:image:type": "image/gif"},
+                {"matched_url": "javascript:alert(1)", "og:title": "x"},
+                {"og:url": "http://example.com/b", "beeper:image:encryption": {"url": "mxc://example.com/enc", "key": {"kty": "oct", "key_ops": ["encrypt", "decrypt"], "alg": "A256CTR", "k": "qcHVMSgYg-71CauWBezXI5qkaRb0LuIy-Wx5kIaHMIA", "ext": true}, "iv": "X85+XgHN+HEAAAAAAAAAAA", "hashes": {"sha256": "5qG4fFnbbVdlAB1Q72JDKwCagV6Dbkx9uds4rSak37c"}, "v": "v2"}},
+                {"matched_url": "https://example.com/c", "og:image": "https://example.com/c.png"},
+                "nonsense"
+            ]
+        });
+        let p = link_previews(&content);
+        assert_eq!(p.len(), 3);
+        assert_eq!(p[0]["index"], 0);
+        assert_eq!(p[0]["title"], "A page");
+        assert_eq!(p[0]["site"], "Example");
+        assert_eq!(p[0]["image"], json!({"width": 400, "height": 216, "mimetype": "image/gif"}));
+        assert_eq!(p[1]["index"], 2);
+        assert_eq!(p[1]["url"], "http://example.com/b");
+        assert!(p[1]["image"].is_object());
+        assert!(!p[1].to_string().contains("qcHVMSgYg"));
+        // A picture that is not an mxc URI is never fetched.
+        assert_eq!(p[2]["index"], 3);
+        assert!(p[2]["image"].is_null());
+        assert!(matches!(preview_image_source(&content["com.beeper.linkpreviews"][2]), Some(MediaSource::Encrypted(_))));
+        assert!(link_previews(&json!({"body": "x"})).is_empty());
+        let edit = json!({"body": "* x", "m.new_content": content.clone()});
+        assert_eq!(link_previews(previews_content(&edit)).len(), 3);
+        assert!(link_previews(&json!({"com.beeper.linkpreviews": "x"})).is_empty());
     }
 
     #[test]

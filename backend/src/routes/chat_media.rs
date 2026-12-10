@@ -36,6 +36,9 @@ pub struct MediaQuery {
     thumbnail: Option<String>,
     #[serde(default)]
     download: Option<String>,
+    /// The picture of the message's link preview with this index.
+    #[serde(default)]
+    preview: Option<usize>,
 }
 
 fn flag(v: &Option<String>) -> bool {
@@ -61,7 +64,8 @@ fn clean_filename(name: &str) -> String {
 }
 
 /// `GET /api/chat/rooms/{id}/media/{event_id}` (`?thumbnail=1`,
-/// `?download=1`): the file of a media message or sticker in a joined room,
+/// `?download=1`, `?preview=<index>` for a link preview's picture): the
+/// file of a media message or sticker in a joined room,
 /// decrypted, with the headers of a mail attachment (sandboxed, `nosniff`,
 /// inline only for passive types) and single byte ranges for players.
 pub async fn media(
@@ -76,6 +80,9 @@ pub async fn media(
     let ev = room.load_or_fetch_event(&eid, None).await.map_err(|_| not_found())?;
     let v: Value = ev.raw().deserialize_as().unwrap_or_default();
     let content = &v["content"];
+    if let Some(index) = q.preview {
+        return preview_image(&c.client, content, index).await;
+    }
     let msgtype = match v["type"].as_str() {
         Some("m.room.message") => content["msgtype"].as_str().filter(|t| MEDIA_TYPES.contains(t)),
         Some("m.sticker") => Some("m.sticker"),
@@ -96,6 +103,116 @@ pub async fn media(
     })?;
     let name = content["filename"].as_str().filter(|f| !f.is_empty()).or_else(|| content["body"].as_str()).unwrap_or("file");
     Ok(file_response(data, &mime, &clean_filename(name), flag(&q.download), headers.get(header::RANGE)))
+}
+
+/// Avatar thumbnail sizes the web app asks for (CSS pixels 24–48 at 1× and
+/// 2×); anything else is the larger.
+const AVATAR_SIZES: [u32; 2] = [48, 96];
+/// A server that cannot make a thumbnail: the picture itself, up to this.
+const MAX_AVATAR_FILE: usize = 2 * 1024 * 1024;
+/// Avatars never change under an `mxc://` URI: kept for 30 days.
+const AVATAR_CACHE: &str = "private, max-age=2592000, immutable";
+
+#[derive(Deserialize)]
+pub struct AvatarQuery {
+    #[serde(default)]
+    account: crate::matrix::Account,
+    mxc: String,
+    #[serde(default)]
+    size: Option<u32>,
+}
+
+/// The `ETag` of an avatar: the URI and size it was made for (the bytes
+/// under an `mxc://` URI do not change).
+fn avatar_etag(mxc: &str, size: u32) -> String {
+    use sha2::Digest;
+    let mut h = sha2::Sha256::new();
+    h.update(mxc.as_bytes());
+    h.update(size.to_be_bytes());
+    let d = h.finalize();
+    format!("\"{}\"", d[..12].iter().map(|b| format!("{b:02x}")).collect::<String>())
+}
+
+/// `GET /api/chat/avatar?account=main|external&mxc=mxc://…&size=48|96`: a
+/// person's or room's picture as a square thumbnail (cropped), fetched by
+/// the user's own client of that account (authenticated media, so only what
+/// the account could fetch anyway) through the SDK's media cache. Only PNG,
+/// JPEG, WebP and GIF by their bytes (no SVG); hardened as chat media,
+/// cached privately with an `ETag`.
+pub async fn avatar(
+    Extension(session): Extension<SessionState>,
+    Query(q): Query<AvatarQuery>,
+    headers: HeaderMap,
+) -> Result<Response, AppError> {
+    if !crate::matrix::rooms::valid_mxc(&q.mxc) {
+        return Err(AppError::BadRequest("bad mxc URI".to_string()));
+    }
+    let size = q.size.filter(|s| AVATAR_SIZES.contains(s)).unwrap_or(AVATAR_SIZES[1]);
+    let c = super::chat::account_client(&session.user_hash, q.account).await?;
+    let etag = avatar_etag(&q.mxc, size);
+    let fresh = headers.get(header::IF_NONE_MATCH).and_then(|v| v.to_str().ok()).is_some_and(|v| v.split(',').any(|t| t.trim() == etag));
+    if fresh {
+        let mut res = StatusCode::NOT_MODIFIED.into_response();
+        avatar_headers(res.headers_mut(), &etag);
+        return Ok(res);
+    }
+    let data = media::fetch_avatar(&c.client, &q.mxc, size, MAX_AVATAR_FILE).await.map_err(|e| match e {
+        FetchError::NotFound => AppError::NotFound("No such picture".to_string()),
+        FetchError::TooLarge => AppError::Status {
+            status: StatusCode::PAYLOAD_TOO_LARGE,
+            code: CHAT_FILE_TOO_LARGE,
+            message: "This picture is larger than this server serves".to_string(),
+        },
+        FetchError::Failed(e) => {
+            tracing::debug!(error = %e, "Matrix: avatar download failed");
+            AppError::Status { status: StatusCode::BAD_GATEWAY, code: "CHAT_MEDIA_FAILED", message: "The picture could not be fetched".to_string() }
+        }
+    })?;
+    let Some(mime) = media::sniff_image(&data) else {
+        return Err(AppError::Status {
+            status: StatusCode::UNSUPPORTED_MEDIA_TYPE,
+            code: CHAT_FILE_NOT_ALLOWED,
+            message: "Not a picture this server shows".to_string(),
+        });
+    };
+    let mut res = super::untrusted::file_response(data, mime, "avatar");
+    avatar_headers(res.headers_mut(), &etag);
+    Ok(res)
+}
+
+fn avatar_headers(h: &mut HeaderMap, etag: &str) {
+    h.insert(header::CACHE_CONTROL, HeaderValue::from_static(AVATAR_CACHE));
+    if let Ok(v) = HeaderValue::from_str(etag) {
+        h.insert(header::ETAG, v);
+    }
+    super::untrusted::harden(h);
+}
+
+/// The picture of a link preview (`?preview=<index>`): raster images only,
+/// hardened as chat media, cached privately.
+async fn preview_image(client: &matrix_sdk::Client, content: &Value, index: usize) -> Result<Response, AppError> {
+    let data = media::fetch_preview_image(client, content, index).await.map_err(|e| match e {
+        FetchError::NotFound => AppError::NotFound("No such picture".to_string()),
+        FetchError::TooLarge => AppError::Status {
+            status: StatusCode::PAYLOAD_TOO_LARGE,
+            code: CHAT_FILE_TOO_LARGE,
+            message: "This picture is larger than this server serves".to_string(),
+        },
+        FetchError::Failed(e) => {
+            tracing::debug!(error = %e, "Matrix: preview picture download failed");
+            AppError::Status { status: StatusCode::BAD_GATEWAY, code: "CHAT_MEDIA_FAILED", message: "The picture could not be fetched".to_string() }
+        }
+    })?;
+    let Some(mime) = media::sniff_image(&data) else {
+        return Err(AppError::Status {
+            status: StatusCode::UNSUPPORTED_MEDIA_TYPE,
+            code: CHAT_FILE_NOT_ALLOWED,
+            message: "Not a picture this server shows".to_string(),
+        });
+    };
+    let mut res = super::untrusted::file_response(data, mime, "preview");
+    res.headers_mut().insert(header::CACHE_CONTROL, HeaderValue::from_static("private, max-age=604800"));
+    Ok(res)
 }
 
 /// The bytes as a hardened file response (see `routes::untrusted`), a
@@ -278,6 +395,19 @@ pub async fn send_attachment(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn avatar_etags() {
+        let a = avatar_etag("mxc://example.com/a", 48);
+        assert!(a.starts_with('"') && a.ends_with('"') && a.len() == 26);
+        assert_eq!(a, avatar_etag("mxc://example.com/a", 48));
+        assert_ne!(a, avatar_etag("mxc://example.com/a", 96));
+        assert_ne!(a, avatar_etag("mxc://example.com/b", 48));
+        let mut h = HeaderMap::new();
+        avatar_headers(&mut h, &a);
+        assert_eq!(h[header::CACHE_CONTROL], AVATAR_CACHE);
+        assert_eq!(h[header::X_CONTENT_TYPE_OPTIONS], "nosniff");
+    }
 
     #[test]
     fn waveforms_are_clamped() {
