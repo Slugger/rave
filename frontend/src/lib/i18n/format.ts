@@ -1,15 +1,15 @@
 /**
- * Dates, times, numbers and sizes in the language shown and the chosen date
- * format (lib/dateLocale.ts). Plain functions, so they work in helpers and
+ * Dates, times, numbers and sizes in the language shown. Dates and times also
+ * follow the date format setting. Plain functions, so they work in helpers and
  * hooks too; a component that uses them re-renders on a language change as
  * long as it also calls useTranslations/useLocale (or a parent passes new props).
  */
 import { appLocale } from "@/lib/dateLocale";
-import { translate } from "./runtime";
+import { formatTag, translate } from "./runtime";
 
 /** 1234.5 → "1,234.5" / "1 234,5". */
 export function formatNumber(n: number, options?: Intl.NumberFormatOptions): string {
-  return new Intl.NumberFormat(appLocale(), options).format(n);
+  return new Intl.NumberFormat(formatTag("browser"), options).format(n);
 }
 
 const UNITS = ["kilobyte", "megabyte", "gigabyte", "terabyte"] as const;

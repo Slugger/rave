@@ -12,6 +12,11 @@ version may change configuration or behaviour. Details of each change are in
   the attachments are in the body the browser signed or encrypted, so the server no longer builds
   the whole message once more just for its headers (when sending, and for the copy in Sent).
 
+### Fixed
+
+- Mailbox usage and other numbers keep the language’s decimal separator when ISO dates and
+  24-hour times are enabled.
+
 ## [0.11.0] – 2026-12-09
 
 ### Upgrading
