@@ -261,6 +261,7 @@ branch (search index, sync, sessions, UI and ports of oxi fixes), and two securi
   past the bottom of the compose window.
 - **Date format** (Settings → Appearance): the browser's format or ISO (`2026-12-03 14:00`), an account
   setting that all devices follow; every date and time in Rav uses it, including the event form.
+  Number formatting follows the selected language and the browser’s region for that language.
 - **Reading layout** (Settings → Reading), account settings that all devices follow:
   the reading pane right of the list, below it (a draggable divider, its height remembered per
   device) or off (an opened message takes the list's place, with a back arrow and Escape); the list

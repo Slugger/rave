@@ -1,9 +1,9 @@
 import { formatTag } from "@/lib/i18n/runtime";
 
 /**
- * The locale Rave formats dates, times and numbers with. It follows the
- * language shown (lib/i18n): month and weekday names, relative times, the
- * decimal separator. The date format setting (Settings → Appearance) picks how
+ * The locale Rave formats dates and times with. It follows the
+ * language shown (lib/i18n) for month and weekday names and relative times.
+ * The date format setting (Settings → Appearance) picks how
  * dates are written: "browser" uses the language's usual way (the browser's
  * own region when it speaks that language, e.g. en-GB), "iso" writes
  * ISO-style dates and 24-hour times (2026-12-03 08:23) in either language.
