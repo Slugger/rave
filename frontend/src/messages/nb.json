@@ -3478,6 +3478,7 @@
     "lockedSignIn": "Ikke tilgjengelig i demoen: innlogging i andre postbokser er slått av",
     "lockedJobs": "Ikke tilgjengelig i demoen: jobber over mange meldinger er slått av",
     "lockedAgents": "Ikke tilgjengelig i demoen: KI-agenter når ikke den delte demopostkassen",
+    "lockedChat": "Ikke tilgjengelig i demoen: chat forblir slått på for alle",
     "exampleAccount": "Eksempelkonto",
     "accountsIntro": "I din egen Rave legger du til Gmail, Outlook og andre kontoer her; demoen kan ikke koble til andre servere.",
     "tabOff": "Dette er slått av i demoen.",

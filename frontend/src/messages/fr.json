@@ -3478,6 +3478,7 @@
     "lockedSignIn": "Non disponible dans la démo : la connexion à d'autres boîtes est désactivée",
     "lockedJobs": "Non disponible dans la démo : les tâches sur de nombreux messages sont désactivées",
     "lockedAgents": "Indisponible dans la démo : les agents IA n’ont pas accès à la boîte de démonstration partagée",
+    "lockedChat": "Indisponible dans la démo : le chat reste activé pour tout le monde",
     "exampleAccount": "Compte d'exemple",
     "accountsIntro": "Dans votre propre Rave, vous ajoutez ici Gmail, Outlook et d'autres comptes ; la démo ne peut pas se connecter à d'autres serveurs.",
     "tabOff": "C'est désactivé dans la démo.",

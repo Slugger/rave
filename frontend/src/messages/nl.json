@@ -3478,6 +3478,7 @@
     "lockedSignIn": "Niet beschikbaar in de demo: inloggen bij andere mailboxen staat uit",
     "lockedJobs": "Niet beschikbaar in de demo: taken over veel berichten staan uit",
     "lockedAgents": "Niet beschikbaar in de demo: AI-agents kunnen niet bij de gedeelde demomailbox",
+    "lockedChat": "Niet beschikbaar in de demo: chat blijft voor iedereen aan",
     "exampleAccount": "Voorbeeldaccount",
     "accountsIntro": "In je eigen Rave voeg je hier Gmail, Outlook en andere accounts toe; de demo kan geen verbinding maken met andere servers.",
     "tabOff": "Dit staat uit in de demo.",

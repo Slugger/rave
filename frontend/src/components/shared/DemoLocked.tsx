@@ -15,7 +15,7 @@ import { cn } from "@/lib/utils";
  */
 
 /** Why something is off in the demo: a key in `demo` of the messages. */
-export type DemoLockReason = "lockedServers" | "lockedUploads" | "lockedSecurity" | "lockedSignIn" | "lockedJobs" | "lockedAgents";
+export type DemoLockReason = "lockedServers" | "lockedUploads" | "lockedSecurity" | "lockedSignIn" | "lockedJobs" | "lockedAgents" | "lockedChat";
 
 /** True in the public demo. */
 export function useDemo(): boolean {

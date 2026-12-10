@@ -74,6 +74,16 @@ afterEach(() => {
 });
 
 describe("chat composer", () => {
+  it("shows the add and voice buttons locked in the public demo, which refuses uploads", async () => {
+    const { fetchMock } = setup([msg(1)], ROOM, { "GET /health": () => json(200, { status: "ok", capabilities: ["demo"] }) });
+    await screen.findByText("message 1");
+    await waitFor(() => expect(screen.getByTestId("chat-add").hasAttribute("data-demo-locked")).toBe(true));
+    fireEvent.click(screen.getByTestId("chat-add"));
+    expect(screen.queryByTestId("chat-add-sheet")).toBeNull();
+    expect(screen.getByRole("tooltip", { hidden: true }).textContent).toBe("Not available in the demo: uploads are turned off");
+    expect(fetchMock.mock.calls.some(([input]) => String(input).includes("/attachments"))).toBe(false);
+  });
+
   it("formats the selection from the Aa bar and sends HTML with the text as typed", async () => {
     const { sent } = setup([msg(1)]);
     await screen.findByText("message 1");

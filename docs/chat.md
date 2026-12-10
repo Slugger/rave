@@ -168,7 +168,9 @@ COMPOSE_PROFILES=chat,${CHAT_BRIDGES}
 
 The bridges: `whatsapp`, `signal`, `telegram`, `gmessages` (Google Messages: SMS and RCS through
 your Android phone), `slack`, `facebook` (Messenger), `instagram`, `linkedin`, `bluesky` and
-`twitter` (X). Discord is not included yet.
+`twitter` (X). Discord is not included yet. `CHAT_BRIDGES=none` (with `COMPOSE_PROFILES=chat`)
+runs the homeserver without bridges: chat between Rave users only, as in the
+[public demo](../deploy/demo/README.md#chat).
 
 **Telegram** only lets registered apps in. Sign in at [my.telegram.org](https://my.telegram.org),
 open *API development tools*, create an app (any name; the platform does not matter) and put its

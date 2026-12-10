@@ -3478,6 +3478,7 @@
     "lockedSignIn": "Not available in the demo: signing in to other mailboxes is turned off",
     "lockedJobs": "Not available in the demo: jobs over many messages are turned off",
     "lockedAgents": "Not available in the demo: AI agents can't reach the shared demo mailbox",
+    "lockedChat": "Not available in the demo: chat stays on for everyone",
     "exampleAccount": "Example account",
     "accountsIntro": "In your own Rave you add Gmail, Outlook and other accounts here; the demo can't connect to other servers.",
     "tabOff": "This is turned off in the demo.",

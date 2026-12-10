@@ -28,6 +28,7 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import { useChatMemberSearch, useChatMembers, type ChatSendText } from "@/hooks/useChat";
+import { DemoLocked, LOCKED_CLASS, useDemo } from "@/components/shared/DemoLocked";
 import { useIsMobile } from "@/hooks/useIsMobile";
 import { isNativeApp } from "@/lib/nativeBridge";
 import { useVoiceRecorder, voiceRecordingSupported, type VoiceClip } from "@/hooks/useVoiceRecorder";
@@ -448,6 +449,9 @@ export function Composer({
   testId?: string;
 }) {
   const t = useTranslations("chat");
+  // The public demo refuses uploads (pictures, files, voice): the buttons stay, locked.
+  const demo = useDemo();
+  const tDemo = useTranslations("demo");
   const labelOf = useShownLabel();
   const mobile = useIsMobile();
   const allowed = useMemo(() => allowedFormats(room.features), [room.features]);
@@ -658,13 +662,30 @@ export function Composer({
     );
   }
 
-  const plusButton = (
+  // In the demo: drawn as the tool buttons, but a click only says why not.
+  const lockedTool = (label: string, testId: string, icon: ReactNode, className?: string) => (
+    <DemoLocked reason="lockedUploads" note="popover" side="top" align="start">
+      {(locked) => (
+        <button
+          type="button"
+          aria-label={label}
+          title={label}
+          data-testid={testId}
+          {...locked}
+          className={cn("flex size-8 shrink-0 items-center justify-center rounded-md text-muted-foreground", LOCKED_CLASS, className)}
+        >
+          {icon}
+        </button>
+      )}
+    </DemoLocked>
+  );
+  const plusButton = demo ? lockedTool(t("addMenu"), "chat-add", <Plus className="size-4" />, cn(!expanded && "rounded-full bg-muted")) : (
     <ToolButton label={t("addMenu")} onClick={() => setAddOpen((o) => !o)} active={addOpen} testId="chat-add" keepFocus={false}
       className={cn(!expanded && "rounded-full bg-muted")}>
       <Plus className="size-4" />
     </ToolButton>
   );
-  const micButton = (
+  const micButton = demo ? lockedTool(t("recordVoice"), "chat-mic", <Mic className="size-4" />) : (
     <ToolButton label={t("recordVoice")} onClick={startRecording} disabled={recorder.state === "starting"} testId="chat-mic" keepFocus={false}>
       <Mic className="size-4" />
     </ToolButton>
@@ -752,7 +773,8 @@ export function Composer({
           onKeyDown={onKeyDown}
           onPaste={(e) => {
             const files = pastedFiles(e);
-            if (files) onStage(files);
+            if (files && demo) toast.error(tDemo("lockedUploads"));
+            else if (files) onStage(files);
           }}
           onFocus={() => setFocused(true)}
           onBlur={() => {

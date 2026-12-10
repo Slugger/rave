@@ -5,6 +5,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { Plus } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
+import { DemoLocked, LOCKED_CLASS, useDemo } from "@/components/shared/DemoLocked";
 import { Switch } from "@/components/ui/switch";
 import {
   chatIsOn,
@@ -352,6 +353,8 @@ export function ChatSettings() {
   const { data: state } = useChatState();
   const connect = useConnectChat();
   const disconnect = useDisconnectChat();
+  // The demo's chat is shared: it cannot be turned off.
+  const demo = useDemo();
   const qc = useQueryClient();
   // Back from a Matrix homeserver's sign-in page.
   useEffect(() => {
@@ -382,7 +385,15 @@ export function ChatSettings() {
             label={state.connected ? t("onAs", { userId: state.user_id ?? "" }) : t("turnOnLabel")}
             description={t("storedHere")}
           >
-            {state.connected ? (
+            {state.connected && demo ? (
+              <DemoLocked reason="lockedChat">
+                {(locked) => (
+                  <Button variant="outline" size="sm" className={LOCKED_CLASS} {...locked}>
+                    {t("turnOff")}
+                  </Button>
+                )}
+              </DemoLocked>
+            ) : state.connected ? (
               <Button variant="outline" size="sm" onClick={turnOff} disabled={disconnect.isPending}>
                 {t("turnOff")}
               </Button>

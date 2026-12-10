@@ -577,6 +577,10 @@ pub struct DemoConfig {
     /// answers) per client address.
     #[serde(default = "default_demo_sends_per_hour")]
     pub sends_per_hour: u32,
+    /// `DEMO_CHAT_SENDS_PER_HOUR`: chat messages sent, edited or forwarded
+    /// per client address.
+    #[serde(default = "default_demo_chat_sends_per_hour")]
+    pub chat_sends_per_hour: u32,
     /// `DEMO_DRAFTS_PER_HOUR`: new drafts per client address.
     #[serde(default = "default_demo_drafts_per_hour")]
     pub drafts_per_hour: u32,
@@ -623,6 +627,7 @@ impl Default for DemoConfig {
             max_body_kb: default_demo_max_body_kb(),
             max_message_kb: default_demo_max_message_kb(),
             sends_per_hour: default_demo_sends_per_hour(),
+            chat_sends_per_hour: default_demo_chat_sends_per_hour(),
             drafts_per_hour: default_demo_drafts_per_hour(),
             searches_per_minute: default_demo_searches_per_minute(),
             writes_per_minute: default_demo_writes_per_minute(),
@@ -646,6 +651,9 @@ fn default_demo_max_message_kb() -> u64 {
 }
 fn default_demo_sends_per_hour() -> u32 {
     20
+}
+fn default_demo_chat_sends_per_hour() -> u32 {
+    60
 }
 fn default_demo_drafts_per_hour() -> u32 {
     30
@@ -724,6 +732,9 @@ impl AppConfig {
             return Err(format!("DEMO_COOKIE_SAMESITE must be strict, lax or none, not `{}`", d.cookie_samesite));
         }
         d.home_url()?;
+        if let Some(problem) = crate::demo::chat_env_problem(|k| std::env::var(k).ok()) {
+            return Err(problem);
+        }
         crate::demo::DemoAccount::parse_list(&d.accounts)?;
         crate::demo::frame_ancestors(&d.frame_ancestors).map(|_| ())
     }

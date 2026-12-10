@@ -3478,6 +3478,7 @@
     "lockedSignIn": "Finns inte i demon: inloggning i andra brevlådor är avstängd",
     "lockedJobs": "Finns inte i demon: jobb över många meddelanden är avstängda",
     "lockedAgents": "Inte tillgängligt i demon: AI-agenter kommer inte åt den delade demobrevlådan",
+    "lockedChat": "Inte tillgängligt i demon: chatten är på för alla",
     "exampleAccount": "Exempelkonto",
     "accountsIntro": "I din egen Rave lägger du till Gmail, Outlook och andra konton här; demon kan inte ansluta till andra servrar.",
     "tabOff": "Det här är avstängt i demon.",

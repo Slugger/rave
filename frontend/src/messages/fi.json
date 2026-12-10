@@ -3478,6 +3478,7 @@
     "lockedSignIn": "Ei käytettävissä demossa: kirjautuminen muihin postilaatikoihin on poistettu käytöstä",
     "lockedJobs": "Ei käytettävissä demossa: monen viestin työt on poistettu käytöstä",
     "lockedAgents": "Ei käytettävissä demossa: tekoälyagentit eivät pääse jaettuun demopostilaatikkoon",
+    "lockedChat": "Ei käytettävissä demossa: chat pysyy päällä kaikille",
     "exampleAccount": "Esimerkkitili",
     "accountsIntro": "Omassa Ravessasi lisäät täällä Gmailin, Outlookin ja muita tilejä; demo ei voi yhdistää muihin palvelimiin.",
     "tabOff": "Tämä on poistettu käytöstä demossa.",

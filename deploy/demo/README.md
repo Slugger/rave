@@ -1,23 +1,32 @@
 # Rave public demo
 
-A demo where anyone can try Rave with a made-up mailbox: no sign-up, no typing, nothing
-real. It runs Rave with `DEMO_MODE=true` (see [docs/configuration.md](../../docs/configuration.md#public-demo-demo_mode))
-next to a Dovecot that holds one generated mailbox, puts everything back every hour, and is
-built for visitors who will try to abuse it.
+A demo where anyone can try Rave with a made-up mailbox and made-up chats: no sign-up, no
+typing, nothing real. It runs Rave with `DEMO_MODE=true` (see [docs/configuration.md](../../docs/configuration.md#public-demo-demo_mode))
+next to a Dovecot that holds one generated mailbox and a chat server of its own with generated
+conversations, puts everything back every hour, and is built for visitors who will try to
+abuse it.
 
 ```
  visitor ──HTTPS──▶ Traefik ──(rave-demo-proxy, internal)──▶ rave ──(demo, internal)──▶ dovecot
  docs page                                                    DEMO_MODE    IMAP 143        Maildir (seed)
  (iframe)                                                     sink ──LMTP 24──▶ (demo domain only)
+                                                              │
+                                                              └──(rave-demo-chat, internal)──▶ matrix
+                                                                   client API 8008              Continuwuity (seed)
 ```
 
 - **rave**: `DEMO_MODE=true`. The start page signs in to the shared account by itself
   (`POST /api/auth/demo`); `/demo` leads there too. Only a fixed list of changes is let through
   (reading, flagging, moving, deleting, drafts, sending, search, folders, tags, contacts,
   templates, filters, calendar, settings); uploads, imports, other accounts, other servers and
-  account changes are refused with 403 `DEMO_MODE`.
+  account changes are refused with 403 `DEMO_MODE`. Chat (beta) works in the seeded rooms;
+  see [Chat](#chat).
 - **dovecot**: IMAP for Rave and LMTP for the demo's "sent" mail, nothing else (no ManageSieve,
   no doveadm API, no IMAPS). The one user is written to a tmpfs at start.
+- **matrix**: [Continuwuity](https://continuwuity.org), the chat server of
+  `deploy/stack`'s chat profile, with the made-up chats. Not federated, no bridges, no port,
+  reached by Rave only. **chat-init** (the stack's `chat/init.sh`, `CHAT_BRIDGES=none`) writes
+  its config and secrets into the state before it starts.
 - **tika** (optional, `--profile tika` and `TIKA_URL=http://tika:9998`): attachment text for
   search. Off by default: it needs ~1 GB and the seed's attachments are small.
 - No Gotenberg at runtime, no SMTP server, no image proxy. Office attachments are still previewed:
@@ -28,7 +37,8 @@ built for visitors who will try to abuse it.
 to recipients in the demo login's own domain (so writing to `alex@example.com` lands in the
 inbox, from the demo identity, marked `[Demo visitor]`, as plain text) and dropped for everyone
 else; Rave files the usual copy in Sent. Filters cannot forward (a forward would come back
-into the same inbox and loop). Both networks are
+into the same inbox and loop). Chat messages stay on the demo's own homeserver, which is not
+federated and has no bridges. All three networks are
 `internal: true` (no gateway), so no container can reach the internet even if something tried.
 
 ## Files
@@ -39,9 +49,9 @@ into the same inbox and loop). Both networks are
 | `compose.local.yml` | For a workstation: publishes Rave on `127.0.0.1:3011` (adds an ordinary bridge network; see the file). |
 | `dovecot/` | The demo's Dovecot configuration and start script. |
 | `seed/generate.py` | Makes the mailbox: ~2000 messages over three years (threads, newsletters, receipts with small generated PDF/DOCX/XLSX attachments, invitations, junk, drafts), 40 contacts and 40 calendar events. The PDFs are drawn with vector shapes and the PDF base fonts (2–7 KB each): invoices and receipts with a header band, addresses, an itemised table with VAT and totals and payment details, hosting invoices with a second page of usage as a bar chart, e-tickets, and 4–6 page A5 print proofs with crop marks. The newest mail includes 20 HTML messages of the usual shapes (newsletters, an order confirmation, shipping updates with a progress bar, an event invitation, a password reset and a security alert, a product update, a dark marketing mail and one with its own dark mode, a code-review thread from a shared notification address, flight, hotel, train and table bookings), and the meeting invitations are HTML too; their images are inline (`cid:`) PNGs drawn by the script, so nothing is fetched from elsewhere. Python standard library only; the same `--seed` and `--end-date` give byte-identical output. Only made-up people and reserved domains (`example.com/org/net`, `*.example`). Most inbox mail is addressed to two example connected accounts (see [Connected accounts](#connected-accounts)), listed in `accounts.json`. Tags are IMAP keywords on the messages, as another mail program would set them (Clients/Copperleaf, Clients/Harbor & Finch, Clients/Quillmark on client mail, Personal on friends' and family's mail, Follow up on a few recent unanswered client messages), listed with their names and colours in `tags.json`. |
-| `seed/seed_api.py` | Signs in through the API (the first sign-in, which also adds the example connected accounts), adds the contacts and events, names the identity, waits until Rave has synced and indexed the mailbox, then gives the tags Rave made from the keywords their names and colours from `tags.json`. |
+| `seed/seed_api.py` | Signs in through the API (the first sign-in, which also adds the example connected accounts), adds the contacts and events, names the identity, turns chat on for the demo login and runs `chat_seed.py` (with `--chat-hs`), waits until Rave lists the chats and has synced and indexed the mailbox, then gives the tags Rave made from the keywords their names and colours from `tags.json`. |
 | `seed/warm_previews.py` | Converts every office attachment of the seed mailbox with the seed-time Gotenberg and writes the PDFs into the demo user's preview cache under Rave's keys. |
-| `seed/chat_seed.py` | Made-up chat for the demo user on a deploy/stack chat profile without real bridges (not used by `demo.sh`; the public demo is mail-only). See [Chat data](#chat-data). |
+| `seed/chat_seed.py` | Made-up chats for the demo user on a homeserver without real bridges; `seed_api.py` runs it for the demo, and it works on a deploy/stack chat profile too. See [Chat data](#chat-data). |
 | `demo.sh` | `setup` (once, as root: the state's own disk image), `seed`, `reset`, `guard`, `up`, `down`. `seed`, `reset`, `guard` and `up` hold a lock, so they never overlap; every start is followed by a check that Rave reports `demo` in `/api/health` (else Rave is stopped). |
 | `systemd/` | Timers: reset every hour on the hour, disk guard every 5 minutes at :02, :07, ... |
 | `test/iframe.html` | A local page that frames the demo twice (phone and desktop), as the docs site will. |
@@ -81,20 +91,28 @@ Measured locally (x86-64, seed of 2000 messages, one signed-in browser plus 23 s
 
 | Service | Limit | Idle | Under that load |
 |---|---|---|---|
-| rave | 384 MB (no swap), 1 CPU, 256 pids, no capabilities | ~10 MB | ~20–30 MB (a search takes ~0.1 s) |
+| rave | 512 MB (no swap), 1 CPU, 256 pids, no capabilities | ~10 MB (~50 MB with chat) | ~20–30 MB (a search takes ~0.1 s); with chat ~135 MB |
 | dovecot | 256 MB (no swap), 0.5 CPU, 128 pids, a few capabilities | ~12 MB | ~15 MB |
+| matrix (Continuwuity) | 256 MB (no swap), 0.5 CPU, 128 pids, no capabilities | ~80 MB | ~120 MB |
+| chat-init | 32 MB, no network; runs for a second before the homeserver | | |
 | tika (optional) | 1 GB, 1 CPU | ~300 MB | |
 
-The state (Maildir, Rave's database and search index) is about 11 MB; the snapshot is a second
-copy. It lives on its own fixed-size disk image (`sudo ./demo.sh setup`, 3 GB by default), so a
+The chat figures were measured on x86-64 (8 cores) with 25 visitors at once, each opening all 15
+chats three times, fetching their pictures, searching and sending three messages (4.5 s in all;
+Rave peaked at ~90 % of a CPU, the homeserver at ~20 %). Without chat Rave stays far below
+384 MB; with it keep 512 MB. On a 2-vCPU ARM host the whole demo stays under 1 GB of limits
+(Rave 512 MB, Dovecot 256 MB, homeserver 256 MB) and uses about 150 MB idle.
+
+The state (Maildir, Rave's database, search index and chat store, the homeserver's database)
+is about 30 MB; the snapshot is a second copy. It lives on its own fixed-size disk image (`sudo ./demo.sh setup`, 3 GB by default), so a
 demo that fills up breaks only the demo, never the host. Between resets the growth is bounded by
 Rave's caps (body sizes, text fields, rows per table, rates per client and overall), Dovecot's
 quota (200 MB, 5000 messages) and `./demo.sh guard` (state over `DEMO_MAX_STATE_MB`, default
 1024, or less than `DEMO_MIN_FREE_MB`, default 512, free on the image). If the image is still
 short of space right after a guard reset, something else fills it: the guard then alerts
 (`DEMO_NTFY_URL`, optional, at most hourly) and backs off for `DEMO_GUARD_BACKOFF` seconds
-(1800) instead of resetting in a loop. Seeding takes about two minutes. Rave's memory can come
-down to 256 MB if memory is tight.
+(1800) instead of resetting in a loop. Seeding takes about three minutes. Without chat, Rave's
+memory can come down to 256 MB if memory is tight.
 
 ## Office previews
 
@@ -112,6 +130,53 @@ never contacts a converter in `DEMO_MODE`.
 
 `DEMO_OFFICE_PREVIEWS=false` skips the conversion and turns the previews off. Seeding then needs
 no Gotenberg image; with previews on it pulls `GOTENBERG_IMAGE` (about 840 MB) once.
+
+## Chat
+
+Chat (beta) shows 15 made-up conversations over the last week (see [Chat data](#chat-data)):
+WhatsApp, Signal, Telegram and Slack rooms with their network badges, plain Matrix rooms, DMs
+and groups, replies, a thread, reactions, edits, pictures, a PDF, some unread and one muted.
+They live on the demo's own homeserver (`matrix`, Continuwuity), which has no bridges: the
+rooms look as the mautrix bridges make them, but nothing connects to any network.
+
+**What visitors can do** (in the seeded rooms; `WRITES` in `backend/src/demo.rs`): read
+everything, search, write text messages (with formatting and mentions), reply, answer in
+threads, edit and delete the demo login's own messages, forward a message to another seeded
+room, react with an emoji or short text, mark rooms read or unread, save messages, and set a
+room's notifications or snooze it. Messages, edits and forwards count against
+`DEMO_CHAT_SENDS_PER_HOUR` (60 per client address, 600 over all), everything else against
+`DEMO_WRITES_PER_MINUTE`; a request body is at most `DEMO_MAX_BODY_KB` and a message's text and
+HTML at most 8 KB each. Visitors see each other's messages until the next reset, as with mail,
+and share the read state: a room one visitor read (or wrote in) shows no unread count to the
+next until the reset brings the seed's counts back.
+
+**What is refused** (403 `DEMO_MODE`; the web shows the controls locked where it can):
+
+| Refused | Why |
+|---|---|
+| Pictures, files, voice and video messages (`POST /api/chat/rooms/{id}/attachments`), and custom-emoji reactions (`mxc://` keys) | Uploads are refused in the whole demo. Pictures and voice would be served to every visitor until the reset and cannot be checked; a size cap would not change that, so they are refused rather than capped. The seed's own pictures and PDF can still be opened. |
+| New chats: `POST /api/chat/direct` (the mention → DM route), joining and leaving rooms | No rooms with arbitrary Matrix IDs; leaving would take a room away from every visitor (and Rave keeps listing left rooms). The homeserver also refuses new rooms and accounts outside `demo.sh seed` (`allow_room_creation` and `allow_registration` off). |
+| Turning chat off (`DELETE /api/chat/connect`), key recovery and verification | The chat is shared. |
+| Every bridge route (`/api/chat/bridges/*`, reads too) | There are no bridges; network sign-ins would reach the networks. |
+| An external Matrix account (every `/api/chat/connect/*` route but `internal`, reads too) | It signs in to another homeserver. `MATRIX_EXTERNAL` is `off` in `compose.yml`, and Rave refuses to start in `DEMO_MODE` with it on, with `MATRIX_ALLOWED_PRIVATE_HOSTS` set, or with a `MATRIX_MODE` other than `internal`. |
+| Chat pictures from other homeservers (`GET /api/chat/avatar` with an `mxc://` URI not on `MATRIX_SERVER_NAME`) | Nothing may make the homeserver fetch from elsewhere. It is not federated anyway (`allow_federation = false`) and its network has no way out. |
+| Agents (MCP, and so its `chat.send`) | MCP is off in the demo. |
+
+The homeserver runs with federation, presence and URL previews off and small caches. Its
+config comes from the stack's `chat/init.sh` (the same as `deploy/stack`'s chat profile) with
+overrides as `CONTINUWUITY_*` variables in `compose.yml`.
+
+**Seeding and reset.** `demo.sh seed` starts with an empty homeserver database
+(`state/live/matrix`) and config (`state/live/chat-config`, `chat-secrets`; chat-init makes new
+secrets), lets the homeserver accept accounts and rooms for the seed only
+(`DEMO_CHAT_SEEDING=true`), and `seed_api.py` turns chat on for the demo login
+(`@alex:chat.internal`) before `chat_seed.py` makes the rooms, so Rave receives every event
+and counts the unread ones. The snapshot then holds the homeserver's database with Rave's
+per-user chat store (`data/<user>/matrix`) from the same moment, both taken with the
+containers stopped. `demo.sh reset` puts both back together: no leave-and-reseed, so no rooms
+left over in Rave's list and the unread counts are those of the seed. The newest chat messages
+are minutes to hours before the seed, so seed again now and then (weekly keeps "yesterday"
+believable; the hourly reset does not move the dates).
 
 ## Deploying behind Traefik
 
@@ -249,8 +314,37 @@ sudo systemctl daemon-reload
 sudo systemctl enable --now rave-demo-reset.timer rave-demo-guard.timer
 ```
 
-Re-run `./demo.sh seed` now and then (monthly, say) so the newest mail stays recent: the
-mailbox ends on the day it was generated.
+Re-run `./demo.sh seed` now and then so the newest mail and chats stay recent: the mailbox
+ends on the day it was generated, the chats a few hours before it (weekly keeps the chats'
+"yesterday" believable; monthly is enough for mail).
+
+### Updating
+
+A new Rave image, or a new version of this directory:
+
+```sh
+# the image: build and load it as in step 1, or pull a release and pin its digest
+docker pull ghcr.io/henrikekblad/rave:<version>
+docker image inspect --format '{{index .RepoDigests 0}}' ghcr.io/henrikekblad/rave:<version>
+#   -> RAVE_IMAGE=ghcr.io/henrikekblad/rave@sha256:... in .env
+cd /srv/rave && sudo -u rave-demo git pull     # compose.yml, demo.sh, seed/, ../stack/chat/init.sh
+cd deploy/demo
+sudo -u rave-demo ./demo.sh seed               # needed when the seed or the state changed; else ./demo.sh up
+```
+
+`seed` holds the lock (the hourly reset waits for it) and routes no visitors to the demo until
+the new snapshot is taken.
+
+**Adding chat to a mail-only demo** needs an image whose `DEMO_MODE` knows chat (Rave 0.12.1 or
+later; an older image refuses every chat change, and the web then shows nothing to try) and a
+new seed: an older snapshot has no homeserver database and no chat store, and the homeserver
+accepts no new account outside seeding. Then:
+
+```sh
+docker pull forgejo.ellis.link/continuwuation/continuwuity:v26.11.1 alpine:3.22   # optional: seed pulls them
+sudoedit .env        # RAVE_IMAGE (pinned), RAVE_MEMORY=512m if it was set lower
+sudo -u rave-demo ./demo.sh seed
+```
 
 ### 5. The docs page
 
@@ -278,7 +372,9 @@ others until the reset.
 indexed) to `state/live.new` while the demo runs, then stops Rave and Dovecot, swaps it in for
 `state/live` and starts them again, in a few seconds (without room for the copy, the live state
 is removed first).
-Everything visitors did is gone: mail, drafts, folders, settings, sessions. A browser that was
+Everything visitors did is gone: mail, drafts, folders, settings, sessions, chat messages,
+reactions and read markers (the homeserver's database and Rave's chat store come back
+together; the homeserver is stopped for the swap too). A browser that was
 signed in gets "not signed in", lands on the start page and signs in again by itself. File work
 runs in a throwaway container (`--network none`), so the script needs Docker but not root.
 
@@ -305,8 +401,9 @@ thread, reactions, edited messages, mentions, three generated pictures and a sit
 a PDF proof, a few unread rooms and one muted. Python standard library only; pictures and the
 PDF come from `generate.py`'s helpers.
 
-It needs only the stack's chat profile (`COMPOSE_PROFILES=chat`, `MATRIX_MODE=internal`, and no
-bridges: `CHAT_BRIDGES=none`, starting `chat-init matrix rave dovecot` without the mautrix
+`demo.sh seed` runs it through `seed_api.py` against the demo's own homeserver (see
+[Chat](#chat)). On a deploy/stack install it needs only the stack's chat profile
+(`COMPOSE_PROFILES=chat`, `MATRIX_MODE=internal`, and no bridges: `CHAT_BRIDGES=none`, starting `chat-init matrix rave dovecot` without the mautrix
 services) and the homeserver's port on the host, e.g. a compose override with
 `matrix: {ports: ["127.0.0.1:8008:8008"], networks: [chat, edge]}`. The rooms look as the
 mautrix bridges make them (`m.bridge` state, bridge bots, ghosts such as
@@ -331,6 +428,8 @@ and the ghosts leave them first. Rave keeps listing rooms left from elsewhere un
 store is made again, and Rave counts unread messages from the events it has received, so for
 clean unread counts run `--reset-only`, turn chat off and on for the user (`DELETE` then
 `POST /api/chat/connect/internal`, or Settings → Chat), then seed while Rave is connected.
+The demo needs none of this: its reset puts back the homeserver's database and Rave's chat
+store together.
 
 ## Threat model
 
@@ -340,6 +439,7 @@ Assume visitors are hostile and automated.
 |---|---|
 | Uploading malware, illegal or large files to a public site | Every upload route is refused (draft attachments, inline images, contact and calendar imports, PGP keys, share target); bodies over 32 KB are refused (413) before a handler reads them, and text values over 1 KB (bodies 8 KB). |
 | Using the demo to send spam or reach other servers | No SMTP in demo mode (in-process sink, LMTP to the demo domain only); identity SMTP, other accounts, OAuth, WKD, the image and link proxies, push relays and unsubscribing are off or refused (the seed's example accounts are stored switched off and never fetched); both Docker networks are internal (no egress). |
+| Chat as a way in or out | No bridges, no federation, no external Matrix accounts (refused in code and by configuration), no new rooms or DMs with other Matrix IDs, no uploads, pictures only from the demo's own homeserver; the homeserver accepts no new accounts or rooms outside seeding and sits on an internal network that only Rave (and the seed) shares. See [Chat](#chat). |
 | Mail loops | Filters cannot forward in the demo; everywhere, a filter never forwards mail from the account's own addresses or mail a filter forwarded already (`X-Rave-Forwarded`). |
 | Taking over or locking the shared account | Password change, two-step verification, passkeys, app tokens, sign-out of other sessions, administration, password sign-in, new, deleted or renamed identities: refused. Browser ids the server did not hand out are ignored; at most 300 sessions are kept. The Dovecot password is public but changes nothing outside the demo. |
 | Seeing other visitors | The sessions and push-device lists (addresses, browsers) are refused. What visitors write into the shared mailbox (drafts, sent mail, contacts, signatures, folder names) **is** visible to others until the next reset; that is the main residual risk (abusive text). Mail delivered into the inbox is plain text from the demo identity, marked `[Demo visitor]`; the privacy page says so. |

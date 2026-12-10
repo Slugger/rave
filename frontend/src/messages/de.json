@@ -3478,6 +3478,7 @@
     "lockedSignIn": "In der Demo nicht verfügbar: Die Anmeldung bei anderen Postfächern ist deaktiviert",
     "lockedJobs": "In der Demo nicht verfügbar: Aufträge über viele Nachrichten sind deaktiviert",
     "lockedAgents": "In der Demo nicht verfügbar: KI-Agenten erreichen das gemeinsame Demo-Postfach nicht",
+    "lockedChat": "In der Demo nicht verfügbar: Der Chat bleibt für alle eingeschaltet",
     "exampleAccount": "Beispielkonto",
     "accountsIntro": "In deinem eigenen Rave fügst du hier Gmail, Outlook und andere Konten hinzu; die Demo kann keine Verbindung zu anderen Servern herstellen.",
     "tabOff": "In der Demo ist das deaktiviert.",

@@ -3478,6 +3478,7 @@
     "lockedSignIn": "Non disponibile nella demo: l'accesso ad altre caselle è disattivato",
     "lockedJobs": "Non disponibile nella demo: le operazioni su molti messaggi sono disattivate",
     "lockedAgents": "Non disponibile nella demo: gli agenti IA non possono accedere alla casella demo condivisa",
+    "lockedChat": "Non disponibile nella demo: la chat resta attiva per tutti",
     "exampleAccount": "Account di esempio",
     "accountsIntro": "Nel tuo Rave aggiungi qui Gmail, Outlook e altri account; la demo non può connettersi ad altri server.",
     "tabOff": "Nella demo è disattivato.",
