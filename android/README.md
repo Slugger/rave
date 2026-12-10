@@ -7,7 +7,8 @@ notifications, downloads with the session's cookies, and the OAuth callback boun
 - Package `se.sensnology.rave`, app name "Rave Mail", minSdk 26, target/compile SDK 36.
 - Kotlin, plain Views (no Compose, no AppCompat): the only native screens are the setup screen,
   an error screen and a thin top bar shown on foreign sign-in pages.
-- Strings in English (`values/`) and Swedish (`values-sv/`).
+- Strings in English (`values/`) and ten more languages (`values-sv/`, `values-de/`, …; all listed
+  in `localeFilters`).
 
 ## Build
 
@@ -45,6 +46,24 @@ upload key once with `keytool -genkeypair -v -keystore rave-upload.jks -alias up
 Console (Google holds the app signing key; the upload key can be reset). The SHA-256 of the *app
 signing* certificate (Play Console → App integrity) goes into Rave's `/.well-known/assetlinks.json`
 for passkeys in the WebView.
+
+### Side-by-side test build
+
+The `preview` build type is a release build (minified, upload-key signed) with package
+`se.sensnology.rave.test`, label "Rave test" (`src/preview/`) and version name `<version>-test`,
+so it installs next to the Play app for trying a change on a phone:
+
+```sh
+set -a; . /path/to/signing.env; set +a
+./gradlew assemblePreview -PreleaseVersion=0.12.0   # app/build/outputs/apk/preview/app-preview.apk
+adb install -r app/build/outputs/apk/preview/app-preview.apk
+```
+
+It has its own data (sign in to Rave again). Not the same as the Play app: push works only if
+`google-services.json` has a client for `se.sensnology.rave.test` (else its Firebase step is
+skipped and notifications are reported unavailable); passkeys need the package in Rave's
+`assetlinks.json`; the OAuth bounce scheme stays `se.sensnology.rave`, so Android asks which app
+takes it (choose Rave test). Never upload it to Play.
 
 Personal developer accounts created after November 2023 need a closed test with 12 testers for
 14 days before production.
@@ -141,8 +160,51 @@ strings and accepted only from the main frame of the configured origin.
 | `{"type":"back"}` | Back pressed; the page answers `back-result` |
 | `{"type":"resume"}` | the activity resumed after at least 30 s paused (not queued): the page replaces its WebSocket and refetches mail |
 
+| `{"type":"bridge-login","id","network","name","url","user_agent","fields","extract_js"}` | sign in to a chat network for a bridge's cookies step (below) |
+
+| App → page, chat sign-in | |
+|---|---|
+| `{"type":"capabilities","bridge_login":bool}` | after each `ready`; older apps send nothing, so the page offers the in-app sign-in only after this |
+| `{"type":"bridge-login-result","id","status","fields"?}` | `ok` (with `fields`, id → value as stored), `cancelled`, `busy`, `unsupported`, `error` |
+
 App-internal (not part of the page contract): `{"type":"download-chunk",…}` is sent by a reader
 script the app injects for `blob:` downloads.
+
+### Chat sign-in in the app (bridge cookies step)
+
+Some chat bridges sign in with a `cookies` step: a page to log in at, an optional user agent, the
+fields to collect (cookies by name and domain, localStorage keys, request headers, request body
+values) and an optional `extract_js`. In a browser the user has to copy them from the developer
+tools; in the app, the web app's *Sign in in the app* sends `bridge-login` and
+`BridgeLoginActivity` does it:
+
+- The request is checked (`core/BridgeLogin.kt`): https URL with a plain host (≤ 2048 chars), at
+  most 32 fields of 8 sources, bounded names, patterns and `extract_js` (32 KB). One at a time
+  (`busy` otherwise).
+- The page opens in a WebView in its own **WebView profile** (`bridge-login`, androidx.webkit
+  `MULTI_PROFILE`): Rave's cookies and storage are in the default profile and are never read or
+  cleared. Without profile support the app says `capabilities.bridge_login: false`. JavaScript, DOM
+  storage and third-party cookies on (for that WebView), the step's user agent if it gives one;
+  only https navigation (app links like `slack://` are refused), no file chooser, permissions denied.
+- After each page load the step's `extract_js` (an expression for a promise, or a function
+  returning one, resolving to field id → value) is started in the page; every second the app
+  reads the wanted localStorage keys and the extract result (`evaluateJavascript`), the cookies
+  through the profile's `CookieManager.getCookie` for the field's `cookie_domain` (HttpOnly
+  included; else the sign-in host) and the current page below it, and request headers seen in
+  `shouldInterceptRequest` (by `request_url_regex`, else the same site; `Cookie` is rebuilt from the
+  cookie jar for that URL, `User-Agent` is the WebView's). `request_body` and `special` sources
+  come only through `extract_js`.
+- When every required field has a value that fits its pattern (after the same URL-decoding as
+  the web app's `fieldValueFor`), or when the user taps **Done**, the values go back as
+  `bridge-login-result`; the web app normalises them as for a paste and submits the step. Cancel
+  or Back on the first page: `cancelled`.
+- Afterwards the profile's cookies and Web Storage are deleted and then the profile itself
+  (again at the next app start if it was still in use). Values are never logged or stored; the
+  only log lines say which network started and how it ended.
+
+Covered: Slack's `token` step (`d` cookie on slack.com plus the token from `extract_js`) and its
+email sign-in's captcha step; Meta (Messenger/Facebook, Instagram), X and Google Messages cookies
+by domain; LinkedIn's Cookie and X-LI-* headers. Google may refuse to sign in inside a WebView.
 
 ### Intents
 

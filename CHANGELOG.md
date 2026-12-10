@@ -176,6 +176,12 @@ version may change configuration or behaviour. Details of each change are in
   files in its composer, to check and send.
 - **Android app: the camera in file pickers.** Choosing a picture or video (also in mail
   attachments) offers the camera next to the files; the chat's "Camera" opens it directly.
+- **Android app: sign in to Slack, Messenger, Instagram, X and other cookie sign-ins in the app.**
+  When adding a chat account asks for cookies, *Sign in in the app* opens the network's own
+  sign-in page (captchas included); once you are signed in the app picks up the values and sends
+  them, no developer tools needed. The network's session is deleted from the app afterwards. On
+  the desktop the dialog mentions the app. Also: the app's Danish, German, Spanish, Finnish,
+  French, Italian, Norwegian, Dutch and Portuguese texts were left out of the app until now.
 - **Unread count on the Mail icon** (the left rail on the desktop, the bottom bar on phones), as
   the tab title counts it. A right-click, a long press or Shift+F10 on the icon offers **Mark all as
   read**: after asking (with how many), every folder is marked read except Junk, Trash, Drafts and
