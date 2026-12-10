@@ -51,15 +51,41 @@ pub fn next_room(conn: &Connection, account: &str) -> Result<Option<(String, Opt
 }
 
 /// A page was read: the next starts at `token`; `None` means the start of
-/// the room's history was reached.
-pub fn page_read(conn: &Connection, account: &str, room: &str, token: Option<&str>, events: i64, now: i64) -> Result<(), String> {
+/// the room's history was reached. The first page (`from_newest`) covers
+/// the room up to its activity then: later activity is caught up.
+pub fn page_read(conn: &Connection, account: &str, room: &str, token: Option<&str>, events: i64, from_newest: bool, now: i64) -> Result<(), String> {
     conn.execute(
-        "UPDATE chat_index_rooms SET token = ?3, done = ?4, events = events + ?5, updated_at = ?6
+        "UPDATE chat_index_rooms SET token = ?3, done = ?4, events = events + ?5, updated_at = ?6,
+                synced_ts = CASE WHEN ?7 THEN last_ts ELSE synced_ts END
          WHERE account = ?1 AND room_id = ?2",
-        params![account, room, token, i64::from(token.is_none()), events, now],
+        params![account, room, token, i64::from(token.is_none()), events, now, from_newest],
     )
     .map(|_| ())
     .map_err(err("Failed to record chat backfill progress"))
+}
+
+/// A room whose history is read but that has had activity since it was
+/// last caught up: (room, its activity, caught up to).
+pub fn next_catch_up(conn: &Connection, account: &str) -> Result<Option<(String, i64, i64)>, String> {
+    conn.query_row(
+        "SELECT room_id, last_ts, synced_ts FROM chat_index_rooms
+         WHERE account = ?1 AND done = 1 AND last_ts > synced_ts
+         ORDER BY last_ts DESC LIMIT 1",
+        params![account],
+        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+    )
+    .optional()
+    .map_err(err("Failed to read the chat catch-up"))
+}
+
+/// The room is indexed up to its activity `ts`.
+pub fn caught_up(conn: &Connection, account: &str, room: &str, ts: i64) -> Result<(), String> {
+    conn.execute(
+        "UPDATE chat_index_rooms SET synced_ts = MAX(synced_ts, ?3) WHERE account = ?1 AND room_id = ?2",
+        params![account, room, ts],
+    )
+    .map(|_| ())
+    .map_err(err("Failed to record a chat catch-up"))
 }
 
 /// Start the room's history over (the stored token is no longer accepted).
@@ -241,15 +267,20 @@ mod tests {
         add_rooms(&conn, "main", &[("!old:example.com".into(), 10), ("!new:example.com".into(), 20)]).unwrap();
         add_rooms(&conn, "external", &[("!ext:example.org".into(), 5)]).unwrap();
         assert_eq!(next_room(&conn, "main").unwrap(), Some(("!new:example.com".into(), None)));
-        page_read(&conn, "main", "!new:example.com", Some("t1"), 50, 1).unwrap();
+        page_read(&conn, "main", "!new:example.com", Some("t1"), 50, true, 1).unwrap();
         assert_eq!(next_room(&conn, "main").unwrap(), Some(("!new:example.com".into(), Some("t1".into()))));
-        page_read(&conn, "main", "!new:example.com", None, 3, 2).unwrap();
+        page_read(&conn, "main", "!new:example.com", None, 3, false, 2).unwrap();
         assert_eq!(next_room(&conn, "main").unwrap(), Some(("!old:example.com".into(), None)));
-        // Adding again keeps the progress.
+        // Read up to its activity then (20): nothing to catch up.
+        assert_eq!(next_catch_up(&conn, "main").unwrap(), None);
+        // Adding again keeps the progress; newer activity is caught up.
         add_rooms(&conn, "main", &[("!new:example.com".into(), 30)]).unwrap();
+        assert_eq!(next_catch_up(&conn, "main").unwrap(), Some(("!new:example.com".into(), 30, 20)));
+        caught_up(&conn, "main", "!new:example.com", 30).unwrap();
+        assert_eq!(next_catch_up(&conn, "main").unwrap(), None);
         let p = progress(&conn, &["main"]).unwrap();
         assert_eq!((p.rooms_total, p.rooms_done), (2, 1));
-        page_read(&conn, "main", "!old:example.com", Some("t9"), 1, 3).unwrap();
+        page_read(&conn, "main", "!old:example.com", Some("t9"), 1, true, 3).unwrap();
         restart_room(&conn, "main", "!old:example.com").unwrap();
         assert_eq!(next_room(&conn, "main").unwrap(), Some(("!old:example.com".into(), None)));
         assert_eq!(progress(&conn, &["main", "external"]).unwrap().rooms_total, 3);

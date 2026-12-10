@@ -14,6 +14,11 @@
 //!   next page's token in `chat_index_rooms` after each page, so it resumes
 //!   after a restart. At most [`BACKFILL_SLOTS`] pages are read at once over
 //!   all users, with a pause between pages, so live sync and mail go first.
+//! - **Catch-up:** sliding sync sends only the latest events of a room that
+//!   is not open, so a burst of messages reaches the live handler in part.
+//!   Once its history is read, a room whose activity is newer than what was
+//!   read is read again from its newest event down to there (every 30 s at
+//!   most, [`CATCH_UP_PAGES`] pages).
 //! - **Files:** files whose type and size Tika takes (the mail attachment
 //!   rules, images only with OCR) are noted in `chat_index_files`,
 //!   downloaded (and decrypted) and read by Tika one at a time, with the
@@ -46,8 +51,10 @@ const BACKFILL_SLOTS: usize = 2;
 const PAGE_SIZE: u32 = 100;
 /// Pause between two pages of one user.
 const PAGE_PAUSE: Duration = Duration::from_millis(500);
-/// When every room is done: look for new rooms this often.
-const ROOM_SWEEP: Duration = Duration::from_secs(120);
+/// When every room is done: look for new rooms and activity this often.
+const ROOM_SWEEP: Duration = Duration::from_secs(30);
+/// Most pages read to catch a room up.
+const CATCH_UP_PAGES: usize = 10;
 /// Longest wait for one page or one event.
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(60);
 /// Most events written in one commit, and longest wait to gather them.
@@ -377,7 +384,8 @@ impl Indexer {
         Ok(())
     }
 
-    /// Read every joined room's history backwards, newest rooms first.
+    /// Read every joined room's history backwards, newest rooms first; then
+    /// catch up rooms with activity sync did not deliver in full.
     async fn backfill(&self) {
         let account = self.acct();
         let mut failures: u32 = 0;
@@ -392,11 +400,14 @@ impl Indexer {
                 .collect();
             let next = db::pool::with_user_db(&self.db, &self.user, move |c| {
                 chat_index::add_rooms(c, account, &rooms)?;
-                chat_index::next_room(c, account)
+                Ok(match chat_index::next_room(c, account)? {
+                    Some((room, token)) => Some(Work::History { room, token }),
+                    None => chat_index::next_catch_up(c, account)?.map(|(room, last, synced)| Work::CatchUp { room, last, synced }),
+                })
             })
             .await;
-            let (room_id, token) = match next {
-                Ok(Some(n)) => n,
+            let work = match next {
+                Ok(Some(w)) => w,
                 Ok(None) => {
                     tokio::time::sleep(ROOM_SWEEP).await;
                     continue;
@@ -407,6 +418,9 @@ impl Indexer {
                     continue;
                 }
             };
+            let room_id = match &work {
+                Work::History { room, .. } | Work::CatchUp { room, .. } => room.clone(),
+            };
             let room = <&RoomId>::try_from(room_id.as_str())
                 .ok()
                 .and_then(|id| self.client.get_room(id))
@@ -414,15 +428,26 @@ impl Indexer {
             let Some(room) = room else {
                 // Left meanwhile: nothing more to read.
                 let rid = room_id.clone();
-                let _ = db::pool::with_user_db(&self.db, &self.user, move |c| chat_index::page_read(c, account, &rid, None, 0, now_secs())).await;
+                let _ = db::pool::with_user_db(&self.db, &self.user, move |c| {
+                    chat_index::page_read(c, account, &rid, None, 0, true, now_secs())
+                })
+                .await;
                 continue;
             };
-            match self.page(&room, token.clone()).await {
-                Ok((next, count)) => {
+            let result = match work {
+                Work::History { token, .. } => {
+                    let first = token.is_none();
+                    self.page(&room, token).await.map(|(next, count, _)| (Some((next, count, first)), 0))
+                }
+                Work::CatchUp { last, synced, .. } => self.catch_up(&room, synced).await.map(|_| (None, last)),
+            };
+            match result {
+                Ok((page, caught_up_to)) => {
                     failures = 0;
                     let rid = room_id.clone();
-                    let _ = db::pool::with_user_db(&self.db, &self.user, move |c| {
-                        chat_index::page_read(c, account, &rid, next.as_deref(), count, now_secs())
+                    let _ = db::pool::with_user_db(&self.db, &self.user, move |c| match page {
+                        Some((next, count, first)) => chat_index::page_read(c, account, &rid, next.as_deref(), count, first, now_secs()),
+                        None => chat_index::caught_up(c, account, &rid, caught_up_to),
                     })
                     .await;
                     tokio::time::sleep(PAGE_PAUSE).await;
@@ -442,10 +467,25 @@ impl Indexer {
         }
     }
 
+    /// Read a room from its newest event back to `synced` (ms), at most
+    /// [`CATCH_UP_PAGES`] pages: what sync did not deliver.
+    async fn catch_up(&self, room: &Room, synced: i64) -> Result<(), PageError> {
+        let mut token = None;
+        for _ in 0..CATCH_UP_PAGES {
+            let (next, _, oldest) = self.page(room, token).await?;
+            match next {
+                Some(next) if oldest.is_none_or(|t| t >= synced) => token = Some(next),
+                _ => break,
+            }
+            tokio::time::sleep(PAGE_PAUSE).await;
+        }
+        Ok(())
+    }
+
     /// Read and index one page of a room's history from `token` backwards:
-    /// the next page's token (`None` at the start of history) and how many
-    /// events it held.
-    async fn page(&self, room: &Room, token: Option<String>) -> Result<(Option<String>, i64), PageError> {
+    /// the next page's token (`None` at the start of history), how many
+    /// events it held and the oldest one's time.
+    async fn page(&self, room: &Room, token: Option<String>) -> Result<(Option<String>, i64, Option<i64>), PageError> {
         let _slot = SLOTS.acquire().await.map_err(|e| PageError::Failed(e.to_string()))?;
         let mut opts = MessagesOptions::backward();
         opts.from = token.clone();
@@ -460,6 +500,7 @@ impl Indexer {
             Ok(Ok(p)) => p,
         };
         let count = page.chunk.len() as i64;
+        let oldest = page.chunk.iter().filter_map(|e| e.timestamp_raw()).map(|t| u64::from(t.0) as i64).min();
         let mut names = Names::default();
         let mut ops = Vec::new();
         for ev in &page.chunk {
@@ -474,7 +515,7 @@ impl Indexer {
         self.write(ops).await.map_err(PageError::Failed)?;
         // No more: no end token, an empty page, or the same token again.
         let next = page.end.filter(|end| count > 0 && Some(end) != token.as_ref());
-        Ok((next, count))
+        Ok((next, count, oldest))
     }
 
     /// Undecrypted messages: when keys for their session arrive, and due
@@ -654,6 +695,12 @@ enum FileOutcome {
     Retry,
     /// Tika is down: not the file's fault, nothing recorded.
     Later,
+}
+
+/// What the history job does next.
+enum Work {
+    History { room: String, token: Option<String> },
+    CatchUp { room: String, last: i64, synced: i64 },
 }
 
 enum Wake {
