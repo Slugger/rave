@@ -276,6 +276,9 @@ pub enum FileRefusal {
     TooLarge { max: u64 },
 }
 
+/// The room features' file entry for voice messages (MSC3245).
+pub const VOICE_TYPE: &str = "org.matrix.msc3245.voice";
+
 /// The support level a `mime_types` map gives a type: the exact type, else
 /// `type/*`, else `*/*`.
 fn mime_level(types: &serde_json::Map<String, Value>, mime: &str) -> Option<i64> {

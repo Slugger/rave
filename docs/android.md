@@ -187,7 +187,8 @@ The page detects the app by `window.RaveNative` (injected by the app for your se
 and exchanges JSON messages with it: `ready`, `push-enable`, `push-disable`, `push-registered`,
 `back-result`, `can-go-back`, `unread` (`{count}`, whenever the unread count changes while the
 page is open), `print` (below) from the page; `push-registration`, `compose` (a `mailto:` link or a
-share, with attachments), `open` (an in-app `#/…` view, checked; also refetches that folder's list), `back` and `resume`
+share, with attachments; a share has `share: true` and, with chat on, asks "New mail" or "Send in
+chat…"), `open` (an in-app `#/…` view, checked; also refetches that folder's list), `back` and `resume`
 (back after at least 30 s in the background: the page reconnects and refetches mail) from the app. Inside the
 app the page leaves out what does not apply there: the browser notification permission and Web Push
 (Settings → Notifications shows the app's devices instead) and the Linux badge help.

@@ -44,6 +44,15 @@ fn flag(v: &Option<String>) -> bool {
 
 /// A file name fit for a header and a disk: no control characters, no
 /// directories, not empty.
+/// Most waveform points kept.
+const MAX_WAVEFORM: usize = 256;
+
+/// A voice message's waveform as the web app sends it (comma-separated
+/// numbers 0–1); anything else is dropped.
+fn waveform(s: &str) -> Vec<f32> {
+    s.split(',').filter_map(|v| v.trim().parse::<f32>().ok()).filter(|v| v.is_finite()).map(|v| v.clamp(0.0, 1.0)).take(MAX_WAVEFORM).collect()
+}
+
 fn clean_filename(name: &str) -> String {
     let base = name.rsplit(['/', '\\']).next().unwrap_or("");
     let s: String = base.chars().filter(|c| !c.is_control()).collect();
@@ -147,6 +156,11 @@ struct Upload {
     duration_ms: Option<u64>,
     thumbnail_width: Option<u64>,
     thumbnail_height: Option<u64>,
+    /// A recorded voice message (MSC3245), with its waveform (0–1 each).
+    voice: bool,
+    waveform: Option<Vec<f32>>,
+    reply_to: Option<String>,
+    thread: Option<String>,
 }
 
 async fn read_upload(mut multipart: Multipart) -> Result<Upload, AppError> {
@@ -172,6 +186,13 @@ async fn read_upload(mut multipart: Multipart) -> Result<Upload, AppError> {
                 u.thumbnail = Some(data.to_vec());
             }
             "caption" => u.caption = Some(cap(&field.text().await.map_err(bad)?, MAX_BODY)),
+            "voice" => u.voice = field.text().await.map_err(bad)?.trim() == "1",
+            "waveform" => u.waveform = Some(waveform(&field.text().await.map_err(bad)?)),
+            "reply_to" | "thread" => {
+                let v = field.text().await.map_err(bad)?.trim().to_string();
+                let v = (!v.is_empty()).then_some(v);
+                if name == "thread" { u.thread = v } else { u.reply_to = v }
+            }
             "width" | "height" | "duration" | "thumbnail_width" | "thumbnail_height" => {
                 let v = field.text().await.map_err(bad)?.trim().parse::<u64>().ok();
                 match name.as_str() {
@@ -191,8 +212,10 @@ async fn read_upload(mut multipart: Multipart) -> Result<Upload, AppError> {
 /// `POST /api/chat/rooms/{id}/attachments` (multipart): upload a file and
 /// send it as an image, video, audio or file message (encrypted in an
 /// encrypted room), with the image size, a thumbnail and a caption the web
-/// app made. Checked against the network's `com.beeper.room_features` and
-/// the homeserver's upload limit first.
+/// app made; `voice=1` (with `waveform`) makes a recorded clip a voice
+/// message, `reply_to` / `thread` relate it as text does
+/// ([`super::chat_compose`]). Checked against the network's
+/// `com.beeper.room_features` and the homeserver's upload limit first.
 pub async fn send_attachment(
     Extension(session): Extension<SessionState>,
     Path(id): Path<String>,
@@ -205,7 +228,12 @@ pub async fn send_attachment(
     let msgtype = media::msgtype_for(mime.essence_str());
     let size = data.len() as u64;
     let features = c.meta.features(&room).await;
-    media::check_file(features.as_ref(), msgtype, mime.essence_str(), size).map_err(refusal)?;
+    // A voice message goes by the network's voice entry when it has one.
+    let kind = match features.as_ref() {
+        Some(f) if u.voice && msgtype == "m.audio" && f["file"][media::VOICE_TYPE].is_object() => media::VOICE_TYPE,
+        _ => msgtype,
+    };
+    media::check_file(features.as_ref(), kind, mime.essence_str(), size).map_err(refusal)?;
     if let Ok(max) = c.client.load_or_fetch_max_upload_size().await
         && size > u64::from(max)
     {
@@ -217,6 +245,7 @@ pub async fn send_attachment(
     let info = match msgtype {
         "m.image" => AttachmentInfo::Image(BaseImageInfo { width: n(u.width), height: n(u.height), size: UInt::new(size), ..Default::default() }),
         "m.video" => AttachmentInfo::Video(BaseVideoInfo { width: n(u.width), height: n(u.height), size: UInt::new(size), duration, ..Default::default() }),
+        "m.audio" if u.voice => AttachmentInfo::Voice(BaseAudioInfo { duration, size: UInt::new(size), waveform: u.waveform }),
         "m.audio" => AttachmentInfo::Audio(BaseAudioInfo { duration, size: UInt::new(size), ..Default::default() }),
         _ => AttachmentInfo::File(BaseFileInfo { size: UInt::new(size) }),
     };
@@ -231,7 +260,8 @@ pub async fn send_attachment(
             data: t,
         })
     });
-    let mut config = AttachmentConfig::new().info(info).thumbnail(thumbnail);
+    let reply = super::chat_compose::reply_for(u.reply_to.as_deref(), u.thread.as_deref())?;
+    let mut config = AttachmentConfig::new().info(info).thumbnail(thumbnail).reply(reply);
     if let Some(caption) = u.caption.filter(|c| !c.trim().is_empty()) {
         config = config.caption(Some(TextMessageEventContent::markdown(caption)));
     }
@@ -248,6 +278,12 @@ pub async fn send_attachment(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn waveforms_are_clamped() {
+        assert_eq!(waveform("0, 0.5,2,-1,x,NaN"), vec![0.0, 0.5, 1.0, 0.0]);
+        assert_eq!(waveform(&"0.1,".repeat(1000)).len(), MAX_WAVEFORM);
+    }
 
     #[test]
     fn file_names_are_cleaned() {

@@ -4,4 +4,8 @@
     <cache-path
         name="pdf"
         path="pdf/" />
+    <!-- Pictures and videos taken with the camera for a file input (Capture). -->
+    <cache-path
+        name="capture"
+        path="capture/" />
 </paths>

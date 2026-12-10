@@ -54,6 +54,8 @@ class BridgeTest {
         assertEquals("a.txt", att.getString("name"))
         assertEquals("text/plain", att.getString("type"))
         assertEquals("aGVq", att.getString("data"))
+        assertEquals(false, compose.has("share"))
+        assertEquals(true, JSONObject(BridgeProtocol.compose(ComposeRequest(body = "B", share = true))).getBoolean("share"))
 
         val reg = JSONObject(BridgeProtocol.pushRegistration("dev", "ref", "pk", "au", "Pixel"))
         assertEquals("push-registration", reg.getString("type"))

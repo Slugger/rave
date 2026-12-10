@@ -1,12 +1,17 @@
 "use client";
 
-import { Fragment, useEffect, useLayoutEffect, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
-import { ChevronLeft, File, Film, Image as ImageIcon, Loader2, Music, SendHorizontal } from "lucide-react";
+import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { ChevronLeft, CornerUpLeft, File, Film, Image as ImageIcon, Loader2, MessageSquareText, Music, X } from "lucide-react";
 import { ChatMediaView } from "./ChatMedia";
-import { AttachButton, useChatFiles } from "./ChatFiles";
+import { dropHandlers, useChatFiles, type PendingFile } from "./ChatFiles";
+import { Composer, type ComposerSend } from "./Composer";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
-import { TIMELINE_PAGE, useChatTimeline, useChatViewing, useMarkChatRead, useSendChatMessage } from "@/hooks/useChat";
+import { TIMELINE_PAGE, useChatTimeline, useChatViewing, useMarkChatRead, useSendChatMessage, type ChatSendText } from "@/hooks/useChat";
+import { useIsMobile } from "@/hooks/useIsMobile";
+import type { VoiceClip } from "@/hooks/useVoiceRecorder";
+import { quoteLine, roomSupports } from "@/lib/chatFormat";
+import { useChatShareStore } from "@/stores/useChatShareStore";
 import { useDisplayPreferences } from "@/hooks/useDisplayPreferences";
 import { avatarColor, avatarInitial } from "@/lib/avatar";
 import { chatLayoutFor, roomTitle, type ChatLayout } from "@/lib/chat";
@@ -27,6 +32,8 @@ interface Pending {
   key: number;
   body: string;
   failed: boolean;
+  /** Sent in this thread (null: the room). */
+  thread: string | null;
 }
 
 const dayKey = (ts: number) => new Date(ts).toDateString();
@@ -35,8 +42,46 @@ const RUN_GAP = 10 * 60 * 1000;
 
 const MEDIA_ICONS: Record<string, typeof File> = { "m.image": ImageIcon, "m.video": Film, "m.audio": Music };
 
+/** The answered message above a reply: who and what (a click goes to it when it is loaded). */
+function ReplyQuote({ m }: { m: ChatMessage }) {
+  const t = useTranslations("chat");
+  const labelOf = useShownLabel();
+  const r = m.in_reply_to;
+  if (!r) return null;
+  const loaded = r.sender !== null;
+  const who = r.own ? t("you") : r.sender_name || r.sender;
+  const what = loaded ? (labelOf({ kind: r.kind, body: r.body, msgtype: r.msgtype, filename: r.filename }) ?? quoteLine(r.body ?? "")) : t("originalNotLoaded");
+  const go = () => {
+    const el = document.querySelector(`[data-event-id="${CSS.escape(r.event_id)}"]`);
+    if (!el) return;
+    el.scrollIntoView({ block: "center", behavior: "smooth" });
+    el.classList.add("ring-2", "ring-primary/50");
+    setTimeout(() => el.classList.remove("ring-2", "ring-primary/50"), 1200);
+  };
+  return (
+    <button
+      type="button"
+      onClick={go}
+      data-testid="chat-reply-quote"
+      className="mb-1 block w-full min-w-0 rounded border-l-2 border-primary/60 bg-black/5 px-2 py-0.5 text-left text-xs dark:bg-white/10"
+    >
+      {loaded && <span className="block truncate font-medium">{who}</span>}
+      <span className="block truncate opacity-80">{what}</span>
+    </button>
+  );
+}
+
 /** A message's content: its text, the file (picture, player or file card, then the caption), or a label. */
 function MessageContent({ m, room }: { m: ChatMessage; room: string }) {
+  return (
+    <>
+      <ReplyQuote m={m} />
+      <MessageInner m={m} room={room} />
+    </>
+  );
+}
+
+function MessageInner({ m, room }: { m: ChatMessage; room: string }) {
   const labelOf = useShownLabel();
   const label = labelOf(m);
   if (label === null) return <MessageBody body={m.body ?? ""} formatted={m.formatted} />;
@@ -126,11 +171,276 @@ function CompactRow({ m, room, header }: { m: ChatMessage; room: string; header:
   );
 }
 
+/** Reply and reply-in-thread: shown on hover, or after a long press (context menu) on a phone. */
+function MessageActions({
+  m,
+  open,
+  onReply,
+  onThread,
+}: {
+  m: ChatMessage;
+  open: boolean;
+  onReply: ((m: ChatMessage) => void) | null;
+  onThread: ((m: ChatMessage) => void) | null;
+}) {
+  const t = useTranslations("chat");
+  if (!onReply && !onThread) return null;
+  const btn = (label: string, icon: ReactNode, onClick: () => void, testId: string) => (
+    <button
+      type="button"
+      aria-label={label}
+      title={label}
+      data-testid={testId}
+      onClick={onClick}
+      className="flex size-7 items-center justify-center rounded text-muted-foreground hover:bg-accent hover:text-foreground"
+    >
+      {icon}
+    </button>
+  );
+  return (
+    <div
+      role="toolbar"
+      aria-label={t("messageActions")}
+      className={cn(
+        "absolute -top-3 z-10 flex gap-0.5 rounded-md border border-border bg-popover p-0.5 shadow-sm",
+        m.own ? "left-2" : "right-2",
+        open ? "flex" : "hidden group-focus-within:flex group-hover:flex",
+      )}
+    >
+      {onReply && btn(t("reply"), <CornerUpLeft className="size-4" />, () => onReply(m), "chat-action-reply")}
+      {onThread && btn(t("replyInThread"), <MessageSquareText className="size-4" />, () => onThread(m), "chat-action-thread")}
+    </div>
+  );
+}
+
+/** One message with its actions and, on a thread's first message, the answers' count. */
+function MessageRow({
+  m,
+  prev,
+  room,
+  layout,
+  replies,
+  actionsOpen,
+  onActions,
+  onReply,
+  onThread,
+}: {
+  m: ChatMessage;
+  prev: ChatMessage | undefined;
+  room: ChatRoom;
+  layout: ChatLayout;
+  replies: number;
+  actionsOpen: boolean;
+  onActions: (id: string | null) => void;
+  onReply: ((m: ChatMessage) => void) | null;
+  onThread: ((m: ChatMessage) => void) | null;
+}) {
+  const t = useTranslations("chat");
+  const newDay = !prev || dayKey(prev.ts) !== dayKey(m.ts);
+  const newRun = newDay || prev.sender !== m.sender || m.ts - prev.ts > RUN_GAP;
+  const canAct = !!m.event_id && m.kind !== "redacted" && !m.kind.startsWith("utd");
+  return (
+    <div
+      className="group relative rounded-md"
+      data-event-id={m.event_id}
+      onContextMenu={(e) => {
+        if (!canAct || (!onReply && !onThread)) return;
+        // A long press on a phone (or a right click): the actions, not the browser's menu.
+        if ((e.target as HTMLElement).closest("a, img, video, audio")) return;
+        e.preventDefault();
+        onActions(m.event_id);
+      }}
+    >
+      {layout === "bubbles" ? (
+        <Bubble m={m} room={room.id} group={room.is_group} showSender={newDay || prev.sender !== m.sender} />
+      ) : (
+        <CompactRow m={m} room={room.id} header={newRun} />
+      )}
+      {replies > 0 && onThread && (
+        <div className={cn("mt-0.5 flex", layout === "bubbles" ? (m.own ? "justify-end" : "justify-start") : "pl-10")}>
+          <button
+            type="button"
+            onClick={() => onThread(m)}
+            data-testid="chat-thread-summary"
+            className="flex items-center gap-1 rounded px-1.5 py-0.5 text-xs font-medium text-primary hover:bg-accent"
+          >
+            <MessageSquareText className="size-3.5" aria-hidden />
+            {t("replies", { count: replies })}
+          </button>
+        </div>
+      )}
+      {canAct && <MessageActions m={m} open={actionsOpen} onReply={onReply} onThread={onThread} />}
+    </div>
+  );
+}
+
+/** Messages on their way (text and files), until the timeline has them. */
+function PendingRows({ pending, files, layout, onDismiss }: { pending: Pending[]; files: PendingFile[]; layout: ChatLayout; onDismiss: (key: number) => void }) {
+  const t = useTranslations("chat");
+  return (
+    <>
+      {pending.map((p) =>
+        layout === "bubbles" ? (
+          <div key={`p${p.key}`} className="flex flex-col items-end" data-testid="chat-pending">
+            <div
+              className={cn(
+                "max-w-[85%] rounded-2xl rounded-br-sm px-3 py-1.5 text-sm md:max-w-[70%]",
+                p.failed ? "bg-destructive/15 text-destructive" : "bg-primary/10 text-foreground/80",
+              )}
+            >
+              <div className="whitespace-pre-wrap break-words">{p.body}</div>
+              <div className="mt-0.5 text-right text-[10px] opacity-80">{p.failed ? t("notSent") : t("sending")}</div>
+            </div>
+          </div>
+        ) : (
+          <div key={`p${p.key}`} className="flex gap-2.5 text-sm" data-testid="chat-pending">
+            <span className="w-8 shrink-0" aria-hidden />
+            <div className={cn("min-w-0 flex-1", p.failed ? "text-destructive" : "text-foreground/70")}>
+              <div className="whitespace-pre-wrap break-words">{p.body}</div>
+              <div className="text-[10px] opacity-80">{p.failed ? t("notSent") : t("sending")}</div>
+            </div>
+          </div>
+        ),
+      )}
+      {files.map((p) => (
+        <div key={`f${p.key}`} className={cn("flex", layout === "bubbles" ? "justify-end" : "pl-10")} data-testid="chat-pending-file">
+          <div
+            className={cn(
+              "flex max-w-[85%] items-center gap-2 rounded-lg px-3 py-1.5 text-sm md:max-w-[70%]",
+              p.failed ? "bg-destructive/15 text-destructive" : "bg-primary/10 text-foreground/80",
+            )}
+          >
+            {p.failed ? <File className="size-4 shrink-0" aria-hidden /> : <Loader2 className="size-4 shrink-0 animate-spin" aria-hidden />}
+            <span className="min-w-0 truncate">{p.name}</span>
+            <span className="shrink-0 text-[10px] opacity-80">{p.failed ? t("notSent") : t("sending")}</span>
+            {p.failed && (
+              <button type="button" className="shrink-0 text-xs underline" onClick={() => onDismiss(p.key)}>
+                {t("dismiss")}
+              </button>
+            )}
+          </div>
+        </div>
+      ))}
+    </>
+  );
+}
+
+/** Where the composer's message goes: an answer to a message, or into a thread. */
+interface SendTarget {
+  replyTo: string | null;
+  thread: string | null;
+  alsoInRoom: boolean;
+}
+
+/**
+ * A thread: its first message, the answers loaded with the room, and a
+ * composer that answers in it ("Also send to the room" sends a copy to the
+ * room as an answer to the first message). Beside the room on a computer,
+ * over it on a phone.
+ */
+function ThreadPanel({
+  room,
+  root,
+  replies,
+  layout,
+  pending,
+  files,
+  onClose,
+  onSend,
+  onVoice,
+  onDismissFile,
+  accept,
+}: {
+  room: ChatRoom;
+  root: ChatMessage;
+  replies: ChatMessage[];
+  layout: ChatLayout;
+  pending: Pending[];
+  files: PendingFile[];
+  onClose: () => void;
+  onSend: (send: ComposerSend, target: SendTarget) => void;
+  onVoice: (clip: VoiceClip, target: SendTarget) => void;
+  onDismissFile: (key: number) => void;
+  accept: (files: File[]) => File[];
+}) {
+  const t = useTranslations("chat");
+  const mobile = useIsMobile();
+  const [alsoInRoom, setAlsoInRoom] = useState(false);
+  const [staged, setStaged] = useState<File[]>([]);
+  const scroller = useRef<HTMLDivElement>(null);
+  const latest = replies.length > 0 ? replies[replies.length - 1].event_id : null;
+  const target = (): SendTarget => ({ replyTo: latest, thread: root.event_id, alsoInRoom });
+
+  useLayoutEffect(() => {
+    const el = scroller.current;
+    if (el) el.scrollTop = el.scrollHeight;
+  }, [replies.length, pending.length, files.length]);
+
+  const list = [root, ...replies];
+  return (
+    <aside
+      aria-label={t("thread")}
+      data-testid="chat-thread"
+      className={cn(
+        "flex min-h-0 flex-col bg-background",
+        mobile ? "absolute inset-0 z-20" : "w-[380px] shrink-0 border-l border-border",
+      )}
+    >
+      <div className="flex items-center gap-2 border-b border-border px-3 py-2">
+        <h3 className="min-w-0 flex-1 truncate text-sm font-semibold">
+          {t("thread")} <span className="font-normal text-muted-foreground">· {roomTitle(room)}</span>
+        </h3>
+        <Button variant="ghost" size="icon" aria-label={t("closeThread")} title={t("closeThread")} onClick={onClose}>
+          <X className="size-4" />
+        </Button>
+      </div>
+      <div ref={scroller} className="min-h-0 flex-1 overflow-y-auto px-3 py-3">
+        <div className="flex flex-col gap-1.5">
+          {list.map((m, i) => (
+            <Fragment key={m.event_id}>
+              <div data-event-id={m.event_id} className="rounded-md">
+                {layout === "bubbles" ? (
+                  <Bubble m={m} room={room.id} group={room.is_group} showSender={i === 0 || list[i - 1].sender !== m.sender} />
+                ) : (
+                  <CompactRow m={m} room={room.id} header={i === 0 || list[i - 1].sender !== m.sender || m.ts - list[i - 1].ts > RUN_GAP} />
+                )}
+              </div>
+              {i === 0 && (
+                <div className="my-1 flex items-center gap-2 text-xs text-muted-foreground" aria-hidden>
+                  <span className="h-px flex-1 bg-border" />
+                  {t("replies", { count: replies.length })}
+                  <span className="h-px flex-1 bg-border" />
+                </div>
+              )}
+            </Fragment>
+          ))}
+          <PendingRows pending={pending} files={files} layout={layout} onDismiss={onDismissFile} />
+        </div>
+      </div>
+      <Composer
+        room={room}
+        placeholder={t("threadPlaceholder")}
+        testId="chat-thread-composer"
+        autoFocus={!mobile}
+        thread={{ alsoInRoom, setAlsoInRoom }}
+        staged={staged}
+        onStage={(f) => setStaged((s) => [...s, ...accept(f)])}
+        onUnstage={(i) => setStaged((s) => s.filter((_, j) => j !== i))}
+        onSend={(send) => {
+          onSend(send, target());
+          setStaged([]);
+        }}
+        onVoice={(clip) => onVoice(clip, target())}
+      />
+    </aside>
+  );
+}
+
 /**
  * One chat: the timeline (bubbles, or compact runs per sender: Settings →
  * Chat → Message layout, by default per network; older messages load when
- * scrolled to the top) and the composer (Enter sends, Shift+Enter is a new
- * line). What is shown is marked read.
+ * scrolled to the top), answers and threads, and the composer (see
+ * Composer). What is shown is marked read.
  */
 export function RoomView({ room, onBack }: { room: ChatRoom; onBack?: () => void }) {
   const t = useTranslations("chat");
@@ -138,12 +448,16 @@ export function RoomView({ room, onBack }: { room: ChatRoom; onBack?: () => void
   const layout: ChatLayout = chatLayoutFor(prefs?.chat_layout, room.network);
   const [back, setBack] = useState(TIMELINE_PAGE);
   const timeline = useChatTimeline(room.id, back);
-  const messages = timeline.data?.messages ?? [];
+  const all = useMemo(() => timeline.data?.messages ?? [], [timeline.data]);
   const send = useSendChatMessage(room.id);
   const markRead = useMarkChatRead();
   useChatViewing(room.id);
-  const [text, setText] = useState("");
   const [pending, setPending] = useState<Pending[]>([]);
+  const [staged, setStaged] = useState<File[]>([]);
+  const [replyTo, setReplyTo] = useState<ChatMessage | null>(null);
+  const [threadRoot, setThreadRoot] = useState<string | null>(null);
+  const [actionsFor, setActionsFor] = useState<string | null>(null);
+  const [shareText, setShareText] = useState<string | null>(null);
   const nextKey = useRef(0);
   const scroller = useRef<HTMLDivElement>(null);
   const edges = useRef<{ first: string | null; last: string | null; height: number; top: number } | null>(null);
@@ -151,9 +465,41 @@ export function RoomView({ room, onBack }: { room: ChatRoom; onBack?: () => void
   const files = useChatFiles(room, () => {
     atBottom.current = true;
   });
+  const canReply = roomSupports(room.features, "reply");
+  const canThread = roomSupports(room.features, "thread");
+
+  // Messages in a thread show in its panel; the room shows each thread's first message with a count.
+  const messages = useMemo(() => all.filter((m) => !m.thread_root), [all]);
+  const threadReplies = useMemo(() => {
+    const map = new Map<string, ChatMessage[]>();
+    for (const m of all) {
+      if (!m.thread_root) continue;
+      const list = map.get(m.thread_root) ?? [];
+      list.push(m);
+      map.set(m.thread_root, list);
+    }
+    return map;
+  }, [all]);
+  const root = threadRoot ? (all.find((m) => m.event_id === threadRoot) ?? null) : null;
+
+  // Something shared to this chat: its text and files wait in the composer.
+  const share = useChatShareStore((s) => (s.pending?.roomId === room.id ? s.pending : null));
+  const shareTaken = useChatShareStore((s) => s.taken);
+  const [adopted, setAdopted] = useState<object | null>(null);
+  if (share && adopted !== share) {
+    setAdopted(share);
+    setShareText(share.text);
+    // Checked against this room's network when the chat was picked.
+    setStaged((s) => [...s, ...share.files]);
+  }
+  useEffect(() => {
+    if (share) shareTaken();
+  }, [share, shareTaken]);
 
   const firstId = messages[0]?.event_id ?? null;
   const lastId = messages[messages.length - 1]?.event_id ?? null;
+  const newestId = all[all.length - 1]?.event_id ?? null;
+  const mainPending = pending.filter((p) => !p.thread);
 
   // Keep the view still when older messages come in above; follow new ones at the bottom.
   useLayoutEffect(() => {
@@ -166,17 +512,27 @@ export function RoomView({ room, onBack }: { room: ChatRoom; onBack?: () => void
       el.scrollTop = el.scrollHeight;
     }
     edges.current = { first: firstId, last: lastId, height: el.scrollHeight, top: el.scrollTop };
-  }, [firstId, lastId, pending.length, files.pending.length]);
+  }, [firstId, lastId, mainPending.length, files.pending.length]);
 
-  // Read up to the newest message shown.
+  // Read up to the newest message shown (in the room or a thread).
   const marked = useRef<string | null>(null);
   const markReadMutate = markRead.mutate;
   useEffect(() => {
-    if (!lastId || marked.current === lastId) return;
+    if (!newestId || marked.current === newestId) return;
     if (typeof document !== "undefined" && document.visibilityState === "hidden") return;
-    marked.current = lastId;
-    markReadMutate({ room: room.id, eventId: lastId });
-  }, [lastId, room.id, markReadMutate]);
+    marked.current = newestId;
+    markReadMutate({ room: room.id, eventId: newestId });
+  }, [newestId, room.id, markReadMutate]);
+
+  // A long-pressed message's actions close with the next tap elsewhere.
+  useEffect(() => {
+    if (!actionsFor) return;
+    const close = (e: PointerEvent) => {
+      if (!(e.target as HTMLElement).closest?.(`[role="toolbar"]`)) setActionsFor(null);
+    };
+    document.addEventListener("pointerdown", close);
+    return () => document.removeEventListener("pointerdown", close);
+  }, [actionsFor]);
 
   const canLoadOlder = !!timeline.data?.prev_available;
   const loadingOlder = timeline.isFetching && timeline.isPlaceholderData;
@@ -193,18 +549,14 @@ export function RoomView({ room, onBack }: { room: ChatRoom; onBack?: () => void
   };
 
   // A sent message shows as pending until the timeline has it.
-  const ownBodies = messages.filter((m) => m.own).map((m) => m.body);
+  const ownBodies = all.filter((m) => m.own).map((m) => m.body);
   const shownPending = pending.filter((p) => p.failed || !ownBodies.includes(p.body));
 
-  const submit = (e?: FormEvent) => {
-    e?.preventDefault();
-    const body = text.trim();
-    if (!body) return;
+  const sendText = (msg: ChatSendText, thread: string | null) => {
     const key = nextKey.current++;
-    setPending((p) => [...p, { key, body, failed: false }]);
-    setText("");
-    atBottom.current = true;
-    send.mutate(body, {
+    setPending((p) => [...p, { key, body: msg.body, failed: false, thread }]);
+    if (!thread) atBottom.current = true;
+    send.mutate(msg, {
       onError: (err) => {
         setPending((p) => p.map((x) => (x.key === key ? { ...x, failed: true } : x)));
         toast.error(t("sendFailed", { error: err.message }));
@@ -212,152 +564,159 @@ export function RoomView({ room, onBack }: { room: ChatRoom; onBack?: () => void
     });
   };
 
-  const onKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
-    if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
-      e.preventDefault();
-      submit();
+  /** The composer's message: the files first, then the text (which carries the answer, else the first file does). */
+  const submit = (out: ComposerSend, target: SendTarget) => {
+    const textReply = out.text ? target.replyTo : null;
+    out.files.forEach((f, i) => {
+      files.addFiles([f], { replyTo: !out.text && i === 0 ? target.replyTo : null, thread: target.thread });
+    });
+    if (out.text) {
+      sendText({ ...out.text, reply_to: textReply, thread: target.thread, also_in_room: target.thread ? target.alsoInRoom : undefined }, target.thread);
     }
   };
 
-  return (
-    <section
-      className="relative flex min-h-0 min-w-0 flex-1 flex-col"
-      aria-label={roomTitle(room)}
-      data-testid="chat-room-view"
-      {...files.dropProps}
-    >
-      {files.dragging && (
-        <div
-          className="pointer-events-none absolute inset-2 z-10 flex items-center justify-center rounded-xl border-2 border-dashed border-primary bg-background/80 text-sm font-medium"
-          data-testid="chat-drop-hint"
-        >
-          {t("dropFiles")}
-        </div>
-      )}
-      <div className="flex items-center gap-2 border-b border-border px-3 py-2">
-        {onBack && (
-          <Button variant="ghost" size="icon" aria-label={t("back")} onClick={onBack}>
-            <ChevronLeft className="size-5" />
-          </Button>
-        )}
-        <RoomAvatar room={room} className="size-8" />
-        <h2 className="min-w-0 truncate text-sm font-semibold">{roomTitle(room)}</h2>
-        <NetworkBadge network={room.network} server={room.homeserver} />
-      </div>
-      {room.account === "external" && (timeline.data?.utd ?? 0) > 0 && (
-        <p className="border-b border-border bg-muted/40 px-3 py-1.5 text-xs text-muted-foreground" data-testid="chat-utd-hint">
-          {t("utdHint")}
-        </p>
-      )}
+  const sendVoice = (clip: VoiceClip, target: SendTarget) => {
+    files.addFiles([clip.file], { replyTo: target.replyTo, thread: target.thread, voice: { waveform: clip.waveform, duration: clip.duration } });
+  };
 
-      <div
-        ref={scroller}
-        onScroll={onScroll}
-        className="min-h-0 flex-1 overflow-y-auto px-3 py-3"
-        data-testid="chat-timeline"
-        data-layout={layout}
+  const openThread = (m: ChatMessage) => {
+    setActionsFor(null);
+    setReplyTo(null);
+    setThreadRoot(m.event_id);
+  };
+  const startReply = (m: ChatMessage) => {
+    setActionsFor(null);
+    setReplyTo(m);
+  };
+
+  const dropProps = dropHandlers(files.setDragging, (f) => setStaged((s) => [...s, ...files.accept(f)]));
+
+  return (
+    <div className="relative flex min-h-0 min-w-0 flex-1">
+      <section
+        className="relative flex min-h-0 min-w-0 flex-1 flex-col"
+        aria-label={roomTitle(room)}
+        data-testid="chat-room-view"
+        {...dropProps}
       >
-        {timeline.isLoading ? (
-          <div className="flex justify-center p-6">
-            <Loader2 className="size-5 animate-spin text-muted-foreground" />
+        {files.dragging && (
+          <div
+            className="pointer-events-none absolute inset-2 z-10 flex items-center justify-center rounded-xl border-2 border-dashed border-primary bg-background/80 text-sm font-medium"
+            data-testid="chat-drop-hint"
+          >
+            {t("dropFiles")}
           </div>
-        ) : timeline.isError && !timeline.data ? (
-          <p className="p-6 text-center text-sm text-destructive">{t("loadFailed")}</p>
-        ) : (
-          <div className="flex flex-col gap-1.5">
-            {canLoadOlder ? (
-              <div className="flex justify-center pb-2">
-                <Button variant="ghost" size="sm" onClick={loadOlder} disabled={timeline.isFetching}>
-                  {loadingOlder && <Loader2 className="size-3.5 animate-spin" />}
-                  {loadingOlder ? t("loadingOlder") : t("loadOlder")}
-                </Button>
-              </div>
-            ) : (
-              messages.length > 0 && <p className="pb-2 text-center text-xs text-muted-foreground">{t("beginning")}</p>
-            )}
-            {messages.map((m, i) => {
-              const prev = messages[i - 1];
-              const newDay = !prev || dayKey(prev.ts) !== dayKey(m.ts);
-              const newRun = newDay || prev.sender !== m.sender || m.ts - prev.ts > RUN_GAP;
-              return (
-                <Fragment key={m.event_id}>
-                  {newDay && (
-                    <div className="py-1 text-center text-xs font-medium text-muted-foreground">{formatDayLabel(new Date(m.ts))}</div>
-                  )}
-                  {layout === "bubbles" ? (
-                    <Bubble m={m} room={room.id} group={room.is_group} showSender={newDay || prev.sender !== m.sender} />
-                  ) : (
-                    <CompactRow m={m} room={room.id} header={newRun} />
-                  )}
-                </Fragment>
-              );
-            })}
-            {shownPending.map((p) =>
-              layout === "bubbles" ? (
-                <div key={`p${p.key}`} className="flex flex-col items-end" data-testid="chat-pending">
-                  <div
-                    className={cn(
-                      "max-w-[85%] rounded-2xl rounded-br-sm px-3 py-1.5 text-sm md:max-w-[70%]",
-                      p.failed ? "bg-destructive/15 text-destructive" : "bg-primary/10 text-foreground/80",
-                    )}
-                  >
-                    <div className="whitespace-pre-wrap break-words">{p.body}</div>
-                    <div className="mt-0.5 text-right text-[10px] opacity-80">{p.failed ? t("notSent") : t("sending")}</div>
-                  </div>
+        )}
+        <div className="flex items-center gap-2 border-b border-border px-3 py-2">
+          {onBack && (
+            <Button variant="ghost" size="icon" aria-label={t("back")} onClick={onBack}>
+              <ChevronLeft className="size-5" />
+            </Button>
+          )}
+          <RoomAvatar room={room} className="size-8" />
+          <h2 className="min-w-0 truncate text-sm font-semibold">{roomTitle(room)}</h2>
+          <NetworkBadge network={room.network} server={room.homeserver} />
+        </div>
+        {room.account === "external" && (timeline.data?.utd ?? 0) > 0 && (
+          <p className="border-b border-border bg-muted/40 px-3 py-1.5 text-xs text-muted-foreground" data-testid="chat-utd-hint">
+            {t("utdHint")}
+          </p>
+        )}
+
+        <div
+          ref={scroller}
+          onScroll={onScroll}
+          className="min-h-0 flex-1 overflow-y-auto px-3 py-3"
+          data-testid="chat-timeline"
+          data-layout={layout}
+        >
+          {timeline.isLoading ? (
+            <div className="flex justify-center p-6">
+              <Loader2 className="size-5 animate-spin text-muted-foreground" />
+            </div>
+          ) : timeline.isError && !timeline.data ? (
+            <p className="p-6 text-center text-sm text-destructive">{t("loadFailed")}</p>
+          ) : (
+            <div className="flex flex-col gap-1.5">
+              {canLoadOlder ? (
+                <div className="flex justify-center pb-2">
+                  <Button variant="ghost" size="sm" onClick={loadOlder} disabled={timeline.isFetching}>
+                    {loadingOlder && <Loader2 className="size-3.5 animate-spin" />}
+                    {loadingOlder ? t("loadingOlder") : t("loadOlder")}
+                  </Button>
                 </div>
               ) : (
-                <div key={`p${p.key}`} className="flex gap-2.5 text-sm" data-testid="chat-pending">
-                  <span className="w-8 shrink-0" aria-hidden />
-                  <div className={cn("min-w-0 flex-1", p.failed ? "text-destructive" : "text-foreground/70")}>
-                    <div className="whitespace-pre-wrap break-words">{p.body}</div>
-                    <div className="text-[10px] opacity-80">{p.failed ? t("notSent") : t("sending")}</div>
-                  </div>
-                </div>
-              ),
-            )}
-            {files.pending.map((p) => (
-              <div
-                key={`f${p.key}`}
-                className={cn("flex", layout === "bubbles" ? "justify-end" : "pl-10")}
-                data-testid="chat-pending-file"
-              >
-                <div
-                  className={cn(
-                    "flex max-w-[85%] items-center gap-2 rounded-lg px-3 py-1.5 text-sm md:max-w-[70%]",
-                    p.failed ? "bg-destructive/15 text-destructive" : "bg-primary/10 text-foreground/80",
-                  )}
-                >
-                  {p.failed ? <File className="size-4 shrink-0" aria-hidden /> : <Loader2 className="size-4 shrink-0 animate-spin" aria-hidden />}
-                  <span className="min-w-0 truncate">{p.name}</span>
-                  <span className="shrink-0 text-[10px] opacity-80">{p.failed ? t("notSent") : t("sending")}</span>
-                  {p.failed && (
-                    <button type="button" className="shrink-0 text-xs underline" onClick={() => files.dismiss(p.key)}>
-                      {t("dismiss")}
-                    </button>
-                  )}
-                </div>
-              </div>
-            ))}
-          </div>
-        )}
-      </div>
+                messages.length > 0 && <p className="pb-2 text-center text-xs text-muted-foreground">{t("beginning")}</p>
+              )}
+              {messages.map((m, i) => {
+                const prev = messages[i - 1];
+                const newDay = !prev || dayKey(prev.ts) !== dayKey(m.ts);
+                return (
+                  <Fragment key={m.event_id}>
+                    {newDay && (
+                      <div className="py-1 text-center text-xs font-medium text-muted-foreground">{formatDayLabel(new Date(m.ts))}</div>
+                    )}
+                    <MessageRow
+                      m={m}
+                      prev={prev}
+                      room={room}
+                      layout={layout}
+                      replies={Math.max(m.thread_replies ?? 0, threadReplies.get(m.event_id)?.length ?? 0)}
+                      actionsOpen={actionsFor === m.event_id}
+                      onActions={setActionsFor}
+                      onReply={canReply ? startReply : null}
+                      onThread={canThread ? openThread : null}
+                    />
+                  </Fragment>
+                );
+              })}
+              <PendingRows
+                pending={shownPending.filter((p) => !p.thread)}
+                files={files.pending.filter((p) => !p.thread)}
+                layout={layout}
+                onDismiss={files.dismiss}
+              />
+            </div>
+          )}
+        </div>
 
-      <form onSubmit={submit} className="flex items-end gap-2 border-t border-border p-2">
-        <AttachButton onFiles={files.addFiles} />
-        <textarea
-          value={text}
-          onChange={(e) => setText(e.target.value)}
-          onKeyDown={onKeyDown}
-          onPaste={files.onPaste}
-          rows={1}
+        <Composer
+          room={room}
           placeholder={t("composerPlaceholder")}
-          aria-label={t("composerPlaceholder")}
-          className="max-h-40 min-h-9 flex-1 resize-none rounded-md border border-border bg-background px-3 py-2 text-sm [field-sizing:content] focus:outline-none focus:ring-2 focus:ring-primary/50"
+          staged={staged}
+          onStage={(f) => setStaged((s) => [...s, ...files.accept(f)])}
+          onUnstage={(i) => setStaged((s) => s.filter((_, j) => j !== i))}
+          replyTo={replyTo}
+          onCancelReply={() => setReplyTo(null)}
+          initialText={shareText}
+          onSend={(out) => {
+            submit(out, { replyTo: replyTo?.event_id ?? null, thread: null, alsoInRoom: false });
+            setStaged([]);
+            setReplyTo(null);
+            setShareText(null);
+          }}
+          onVoice={(clip) => {
+            sendVoice(clip, { replyTo: replyTo?.event_id ?? null, thread: null, alsoInRoom: false });
+            setReplyTo(null);
+          }}
         />
-        <Button type="submit" size="icon" aria-label={t("send")} disabled={!text.trim()}>
-          <SendHorizontal className="size-4" />
-        </Button>
-      </form>
-    </section>
+      </section>
+      {root && (
+        <ThreadPanel
+          key={root.event_id}
+          room={room}
+          root={root}
+          replies={threadReplies.get(root.event_id) ?? []}
+          layout={layout}
+          pending={shownPending.filter((p) => p.thread === root.event_id)}
+          files={files.pending.filter((p) => p.thread === root.event_id)}
+          onClose={() => setThreadRoot(null)}
+          onSend={submit}
+          onVoice={sendVoice}
+          onDismissFile={files.dismiss}
+          accept={files.accept}
+        />
+      )}
+    </div>
   );
 }

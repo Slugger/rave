@@ -104,6 +104,7 @@ object BridgeProtocol {
                 }
             },
         )
+        .apply { if (req.share) put("share", true) }
         .toString()
 
     fun pushRegistration(deviceId: String, pushRef: String, p256dh: String, auth: String, name: String): String =

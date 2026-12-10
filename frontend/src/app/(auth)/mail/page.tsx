@@ -6,6 +6,8 @@ import { useShareLaunch } from "@/hooks/useShareLaunch";
 import { useWebcalLaunch } from "@/hooks/useWebcalLaunch";
 import { SubscriptionDialog } from "@/components/calendar/SubscriptionDialog";
 import { MakeTaskDialog } from "@/components/tasks/MakeTaskDialog";
+import dynamic from "next/dynamic";
+import { useChatShareStore } from "@/stores/useChatShareStore";
 import { useNativeCompose } from "@/hooks/useNativeBridge";
 import { useMemo } from "react";
 import { AnimatePresence, motion } from "framer-motion";
@@ -40,8 +42,12 @@ import { ErrorBoundary } from "@/components/shared/ErrorBoundary";
 import { useDocumentTitle } from "@/hooks/useDocumentTitle";
 import { useUrlSync } from "@/hooks/useUrlSync";
 
+/** "New mail" or "Send in chat…" for a share: loaded only when there is one. */
+const ShareToChat = dynamic(() => import("@/components/chat/ShareToChat").then((m) => m.ShareToChat), { ssr: false });
+
 export default function MailPage() {
   const viewMode = useUiStore((s: UiState) => s.viewMode);
+  const shareChoice = useChatShareStore((s) => s.choice !== null);
   const effectiveAnimationMode = useUiStore((s: UiState) => s.effectiveAnimationMode);
   const bottomTabs = useBottomTabs();
   useKeyboardShortcuts();
@@ -147,6 +153,7 @@ export default function MailPage() {
       <CommandPalette />
       <SubscriptionDialog />
       <MakeTaskDialog />
+      {shareChoice && <ShareToChat />}
     </WsContext.Provider>
   );
 }

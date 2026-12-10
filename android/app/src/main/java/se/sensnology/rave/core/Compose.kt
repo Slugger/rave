@@ -15,6 +15,8 @@ data class ComposeRequest(
     val subject: String? = null,
     val body: String? = null,
     val attachments: List<Attachment> = emptyList(),
+    /** From the share sheet (not a mailto: link): the web app may offer a chat instead. */
+    val share: Boolean = false,
 ) {
     fun isEmpty(): Boolean =
         to.isEmpty() && cc.isEmpty() && bcc.isEmpty() && subject.isNullOrEmpty() && body.isNullOrEmpty() &&

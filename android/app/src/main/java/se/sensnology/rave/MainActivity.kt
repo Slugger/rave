@@ -4,6 +4,7 @@ import android.Manifest
 import android.annotation.SuppressLint
 import android.app.AlertDialog
 import android.content.ActivityNotFoundException
+import android.content.ClipData
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
@@ -17,6 +18,7 @@ import android.os.Handler
 import android.os.Looper
 import android.os.Message
 import android.os.SystemClock
+import android.provider.MediaStore
 import android.provider.OpenableColumns
 import android.util.Log
 import android.view.KeyEvent
@@ -50,6 +52,7 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.browser.customtabs.CustomTabsIntent
 import androidx.core.content.ContextCompat
+import androidx.core.content.FileProvider
 import androidx.core.content.IntentCompat
 import androidx.core.text.HtmlCompat
 import androidx.core.view.ViewCompat
@@ -60,6 +63,7 @@ import androidx.webkit.WebViewFeature
 import se.sensnology.rave.core.Attachment
 import se.sensnology.rave.core.AttachmentGuard
 import se.sensnology.rave.core.BridgeProtocol
+import se.sensnology.rave.core.Capture
 import se.sensnology.rave.core.ComposeMerge
 import se.sensnology.rave.core.ComposeRequest
 import se.sensnology.rave.core.Health
@@ -121,6 +125,8 @@ class MainActivity : ComponentActivity() {
     private var lastInsidePath: String? = null
     private var mainFrameTarget: String? = null
     private var fileCallback: ValueCallback<Array<Uri>>? = null
+    /** The files (and their content URIs) a camera may write to for the open file chooser. */
+    private val captureTargets = ArrayList<Pair<File, Uri>>()
     private var permissionResult: ((Boolean) -> Unit)? = null
     private var pushInFlight = false
     private var lastAttemptNewToken = false
@@ -165,17 +171,26 @@ class MainActivity : ComponentActivity() {
     private val fileChooser = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
         val cb = fileCallback
         fileCallback = null
+        val captured = captureTargets.toList()
+        captureTargets.clear()
+        val ours = captured.map { it.second }.toSet()
         val data = result.data
-        val uris: Array<Uri>? = if (result.resultCode != RESULT_OK || data == null) {
+        val picked: Array<Uri>? = if (result.resultCode != RESULT_OK || data == null) {
             null
         } else {
             val clip = data.clipData
             when {
-                clip != null && clip.itemCount > 0 -> Array(clip.itemCount) { clip.getItemAt(it).uri }
-                data.data != null -> arrayOf(data.data!!)
+                // Our own capture URI comes back in the clip data from some cameras: not a pick.
+                clip != null && clip.itemCount > 0 && clip.getItemAt(0).uri !in ours ->
+                    Array(clip.itemCount) { clip.getItemAt(it).uri }
+                data.data != null && data.data !in ours -> arrayOf(data.data!!)
                 else -> null
             }
         }
+        // The camera wrote its picture or video to one of our files (and usually returns no data).
+        val shot = if (result.resultCode == RESULT_OK) captured.firstOrNull { it.first.length() > 0 } else null
+        val uris = picked ?: shot?.let { arrayOf(it.second) }
+        captured.filter { it !== shot || picked != null }.forEach { it.first.delete() }
         cb?.onReceiveValue(uris)
     }
 
@@ -579,11 +594,36 @@ class MainActivity : ComponentActivity() {
         ): Boolean {
             fileCallback?.onReceiveValue(null)
             fileCallback = callback
-            val intent = params.createIntent()
-            if (params.mode == FileChooserParams.MODE_OPEN_MULTIPLE) intent.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
+            captureTargets.forEach { it.first.delete() }
+            captureTargets.clear()
+            val pick = params.createIntent()
+            if (params.mode == FileChooserParams.MODE_OPEN_MULTIPLE) pick.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
+            // The camera next to the picker for pictures and videos; `capture` opens it at once.
+            val kinds = Capture.kinds(params.acceptTypes)
+            val direct = Capture.direct(params.isCaptureEnabled, kinds)
+            val intent = when {
+                direct != null -> captureIntent(direct) ?: pick
+                kinds.isEmpty() -> pick
+                else -> {
+                    val cameras = kinds.mapNotNull { captureIntent(it) }
+                    Intent.createChooser(pick, null).apply {
+                        if (cameras.isNotEmpty()) putExtra(Intent.EXTRA_INITIAL_INTENTS, cameras.toTypedArray())
+                    }
+                }
+            }
             try {
                 fileChooser.launch(intent)
             } catch (_: ActivityNotFoundException) {
+                if (intent !== pick) {
+                    // No camera app: the picker alone.
+                    captureTargets.forEach { it.first.delete() }
+                    captureTargets.clear()
+                    try {
+                        fileChooser.launch(pick)
+                        return true
+                    } catch (_: ActivityNotFoundException) {
+                    }
+                }
                 fileCallback = null
                 callback.onReceiveValue(null)
                 toast(R.string.file_chooser_none)
@@ -1172,7 +1212,7 @@ class MainActivity : ComponentActivity() {
             intent.clipData?.let { clip -> for (i in 0 until clip.itemCount) clip.getItemAt(i).uri?.let { uris += it } }
         }
         if (uris.isEmpty()) {
-            sendCompose(ComposeMerge.merge(parts))
+            sendCompose(ComposeMerge.merge(parts).copy(share = true))
             return
         }
         // Read at once: the grant to these URIs lasts only while this activity does.
@@ -1180,7 +1220,7 @@ class MainActivity : ComponentActivity() {
             val (files, rejected) = readAttachments(uris.toList())
             main.post {
                 if (isDestroyed) return@post
-                sendCompose(ComposeMerge.merge(parts, files))
+                sendCompose(ComposeMerge.merge(parts, files).copy(share = true))
                 if (rejected > 0) {
                     toast(resources.getQuantityString(R.plurals.attachments_rejected, rejected, rejected))
                 }
@@ -1228,6 +1268,39 @@ class MainActivity : ComponentActivity() {
             }
         }
         return files to rejected
+    }
+
+    // ---------------------------------------------------------------- camera for file inputs
+
+    /**
+     * A camera intent that writes to a new file in cache/capture/ (shared through the
+     * FileProvider); the file is remembered until the chooser returns.
+     */
+    private fun captureIntent(kind: Capture.Kind): Intent? {
+        if (kind == Capture.Kind.AUDIO) return Intent(MediaStore.Audio.Media.RECORD_SOUND_ACTION)
+        val file = try {
+            val dir = File(cacheDir, "capture").apply { mkdirs() }
+            val cutoff = System.currentTimeMillis() - 24L * 60 * 60 * 1000
+            dir.listFiles()?.forEach { if (it.lastModified() < cutoff) it.delete() }
+            val stamp = java.text.SimpleDateFormat("yyyyMMdd_HHmmss", java.util.Locale.ROOT).format(java.util.Date())
+            File(dir, Capture.fileName(kind, stamp))
+        } catch (e: Exception) {
+            Log.w(TAG, "No capture file: ${e.javaClass.simpleName}")
+            return null
+        }
+        val uri = try {
+            FileProvider.getUriForFile(this, "$packageName.files", file)
+        } catch (e: IllegalArgumentException) {
+            Log.w(TAG, "No capture URI: ${e.message}")
+            return null
+        }
+        captureTargets += file to uri
+        val action = if (kind == Capture.Kind.IMAGE) MediaStore.ACTION_IMAGE_CAPTURE else MediaStore.ACTION_VIDEO_CAPTURE
+        return Intent(action).apply {
+            putExtra(MediaStore.EXTRA_OUTPUT, uri)
+            clipData = ClipData.newRawUri("", uri)
+            addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION or Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
     }
 
     // ---------------------------------------------------------------- PDF preview

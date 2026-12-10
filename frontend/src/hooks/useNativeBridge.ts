@@ -22,6 +22,7 @@ import {
   type PushRegistration,
 } from "@/lib/nativeBridge";
 import { attachSharedFiles } from "@/hooks/useShareLaunch";
+import { chatShareText, offerShare } from "@/lib/chatShare";
 import { refreshOpenedView, signalResume } from "@/lib/mailResume";
 import { useComposeStore } from "@/stores/useComposeStore";
 import { useUiStore } from "@/stores/useUiStore";
@@ -138,15 +139,20 @@ export function openPendingCompose(isCancelled: () => boolean = () => false): vo
       const req = pendingCompose();
       if (req === null) return;
       clearPendingCompose();
-      openCompose(req);
       const files = req.attachments.map(attachmentToFile).filter((f): f is File => f !== null);
-      if (files.length > 0) {
-        try {
-          await attachSharedFiles(files);
-        } catch (e) {
-          toast.error(translate("compose.toast")("uploadFailed", { error: e instanceof Error ? e.message : String(e) }));
+      const toMail = async () => {
+        openCompose(req);
+        if (files.length > 0) {
+          try {
+            await attachSharedFiles(files);
+          } catch (e) {
+            toast.error(translate("compose.toast")("uploadFailed", { error: e instanceof Error ? e.message : String(e) }));
+          }
         }
-      }
+      };
+      // A share (not a mailto: link) may go to a chat instead.
+      if (req.share) await offerShare({ text: chatShareText(req.subject, req.body), files }, () => void toMail());
+      else await toMail();
     })
     .catch(() => {
       // Not signed in: the layout goes to the login page; the message waits.
@@ -188,7 +194,7 @@ export function useNativeBridge(): void {
           void register(m).then(() => qc.invalidateQueries({ queryKey: ["push-devices"] }));
           break;
         case "compose": {
-          savePendingCompose({ to: m.to, cc: m.cc, bcc: m.bcc, subject: m.subject, body: m.body, attachments: m.attachments });
+          savePendingCompose({ to: m.to, cc: m.cc, bcc: m.bcc, subject: m.subject, body: m.body, attachments: m.attachments, ...(m.share ? { share: true } : {}) });
           openPendingCompose();
           break;
         }

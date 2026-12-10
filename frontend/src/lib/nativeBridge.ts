@@ -49,6 +49,8 @@ export type ComposeRequest = {
   subject: string;
   body: string;
   attachments: ComposeAttachment[];
+  /** From Android's share sheet (not a mailto: link): may go to a chat instead. */
+  share?: boolean;
 };
 
 export type PushRegistration = {
@@ -142,6 +144,7 @@ export function parseAppMessage(raw: unknown): AppMessage | null {
         subject: str(m.subject, 1000),
         body: str(m.body),
         attachments,
+        ...(m.share === true ? { share: true } : {}),
       };
     }
     case "open":

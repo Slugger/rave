@@ -48,7 +48,7 @@ use matrix_sdk::ruma::api::client::account::register;
 use matrix_sdk::ruma::api::client::uiaa::{AuthData, RegistrationToken};
 use matrix_sdk::ruma::api::error::ErrorKind;
 use matrix_sdk::ruma::events::room::member::{MembershipState, StrippedRoomMemberEvent};
-use matrix_sdk::ruma::events::room::message::{OriginalSyncRoomMessageEvent, RoomMessageEventContent};
+use matrix_sdk::ruma::events::room::message::OriginalSyncRoomMessageEvent;
 use matrix_sdk::ruma::events::{AnySyncMessageLikeEvent, AnySyncTimelineEvent};
 use matrix_sdk::ruma::{MilliSecondsSinceUnixEpoch, OwnedRoomId, RoomId};
 use matrix_sdk::sync::Notification;
@@ -1096,12 +1096,6 @@ impl UserClient {
         let t = Arc::new(room.timeline().await.map_err(|e| e.to_string())?);
         self.timelines.lock().await.insert(room_id.to_owned(), t.clone());
         Ok(t)
-    }
-
-    pub async fn send_text(&self, room_id: &RoomId, body: &str) -> Result<(), String> {
-        let t = self.timeline(room_id).await?;
-        t.send(RoomMessageEventContent::text_markdown(body).into()).await.map_err(|e| e.to_string())?;
-        Ok(())
     }
 }
 

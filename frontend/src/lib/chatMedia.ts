@@ -9,6 +9,8 @@ import type { RoomFeatures } from "@/types/chat";
 
 /** The server's limit per file (backend matrix/media.rs MAX_UPLOAD). */
 export const MAX_CHAT_UPLOAD = 50 * 1024 * 1024;
+/** The room features' file entry for voice messages (MSC3245). */
+export const VOICE_TYPE = "org.matrix.msc3245.voice";
 /** Longest side of a thumbnail made here. */
 const THUMB_SIDE = 800;
 
@@ -50,12 +52,18 @@ function mimeLevel(types: Record<string, number>, mime: string): number | undefi
  * and types (support level above 0) and size limit, and this server's own
  * limit. Same rules as the server's check_file.
  */
-export function checkChatFile(features: RoomFeatures | null | undefined, file: { type: string; size: number }): FileRefusal | null {
+export function checkChatFile(
+  features: RoomFeatures | null | undefined,
+  file: { type: string; size: number },
+  voice = false,
+): FileRefusal | null {
   if (file.size > MAX_CHAT_UPLOAD) return { reason: "tooLarge", max: MAX_CHAT_UPLOAD };
   const files = features?.file;
   if (!files || typeof files !== "object") return null;
   const mime = file.type || "application/octet-stream";
-  const f = files[msgtypeFor(mime)];
+  // A voice message goes by the network's voice entry when it has one.
+  const kind = voice && msgtypeFor(mime) === "m.audio" && files[VOICE_TYPE] ? VOICE_TYPE : msgtypeFor(mime);
+  const f = files[kind];
   if (!f || typeof f !== "object") return { reason: "notAllowed" };
   if (f.mime_types && Object.keys(f.mime_types).length > 0) {
     const level = mimeLevel(f.mime_types, mime);
@@ -143,9 +151,21 @@ export async function fileExtras(file: File): Promise<FileExtras> {
 }
 
 /** The form a file is sent with (POST /chat/rooms/{room}/attachments). */
-export function chatFileForm(file: File, extras: FileExtras): FormData {
+export function chatFileForm(
+  file: File,
+  extras: FileExtras,
+  options: { replyTo?: string | null; thread?: string | null; voice?: { waveform: number[]; duration?: number } | null } = {},
+): FormData {
   const form = new FormData();
+  // A recording's length as measured (a recorded WebM file does not say it).
+  if (!extras.duration && options.voice?.duration) extras = { ...extras, duration: options.voice.duration };
   form.append("file", file, file.name || "file");
+  if (options.replyTo) form.append("reply_to", options.replyTo);
+  if (options.thread) form.append("thread", options.thread);
+  if (options.voice) {
+    form.append("voice", "1");
+    if (options.voice.waveform.length > 0) form.append("waveform", options.voice.waveform.map((v) => v.toFixed(3)).join(","));
+  }
   for (const k of ["width", "height", "duration"] as const) {
     const v = extras[k];
     if (typeof v === "number" && v > 0) form.append(k, String(v));

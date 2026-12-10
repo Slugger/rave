@@ -57,16 +57,25 @@
 //!   m.file/m.sticker), mimetype, size, width, height, duration (ms), mxc,
 //!   encrypted, thumbnail: {mimetype, width, height} | null}`; the bytes come
 //!   from `GET /rooms/{id}/media/{event_id}` (`?thumbnail=1`, `?download=1`),
-//!   never the file's key.
+//!   never the file's key. `in_reply_to`: the answered message `{event_id,
+//!   sender, sender_name, own, kind, body (300 bytes), msgtype, filename}`
+//!   (sender null while it could not be loaded) or null; `thread_root`: the
+//!   thread's root event ID for a message in a thread; `thread_replies`: on
+//!   a root, how many answers the server counts (else null).
 //! - `POST /rooms/{id}/attachments` (multipart: `file`, optional `caption`,
 //!   `width`, `height`, `duration` (ms), `thumbnail` + `thumbnail_width` +
-//!   `thumbnail_height`) → `{status: "sent"}` once uploaded and sent; 413
+//!   `thumbnail_height`, `voice=1` + `waveform`, `reply_to`, `thread`) →
+//!   `{status: "sent"}` once uploaded and sent; 413
 //!   `CHAT_FILE_TOO_LARGE` / 415 `CHAT_FILE_NOT_ALLOWED` when the room's
 //!   network (`features.file`) or the homeserver does not take it.
 //!   `sender_name` falls back to the Matrix ID. `own`: sent by the user, here
 //!   or from their phone through a bridge (double puppeting, else the ghost
 //!   of their own network account).
-//! - `POST /rooms/{id}/messages` `{body}` (Markdown) → `{status: "queued"}`.
+//! - `POST /rooms/{id}/messages` `{body, formatted?, plain?, mentions?,
+//!   room_mention?, reply_to?, thread?, also_in_room?}` → `{status:
+//!   "queued"}`; see [`super::chat_compose`].
+//! - `GET /rooms/{id}/members` → `{members: [{user_id, name}]}` (for
+//!   mentions).
 //! - `POST /rooms/{id}/read` `{event_id}` → `{status: "ok"}`: read receipt
 //!   and read marker up to that event.
 //! - `POST /viewing` `{room, open}` → `{status: "ok"}`: a window shows the
@@ -594,6 +603,12 @@ pub async fn timeline(
         // The last page, too.
         tokio::time::sleep(std::time::Duration::from_millis(50)).await;
     }
+    // Answered messages not loaded yet: fetch a few (briefly) for the quotes.
+    let missing = super::chat_compose::missing_replies(&t.items().await);
+    if !missing.is_empty() {
+        let fetch = missing.iter().take(10).map(|e| t.fetch_details_for_event(e));
+        let _ = tokio::time::timeout(std::time::Duration::from_secs(2), futures::future::join_all(fetch)).await;
+    }
     let (mut messages, mut utd) = (Vec::new(), 0);
     let other = |kind: &'static str| Shown { kind, ..Default::default() };
     let mut names: std::collections::HashMap<String, String> = std::collections::HashMap::new();
@@ -636,6 +651,7 @@ pub async fn timeline(
             (None, _) => c.meta.sender_name(&room, sender).await,
         };
         names.insert(sender.to_string(), sender_name.clone());
+        let (in_reply_to, thread_root, thread_replies) = super::chat_compose::relations_json(&c, &room, ev).await;
         messages.push(json!({
             "event_id": ev.event_id().map(|e| e.to_string()),
             "sender": sender,
@@ -648,25 +664,24 @@ pub async fn timeline(
             "filename": shown.filename,
             "kind": kind,
             "media": media,
+            "in_reply_to": in_reply_to,
+            "thread_root": thread_root,
+            "thread_replies": thread_replies,
         }));
     }
     Ok(Json(json!({ "messages": messages, "utd": utd, "prev_available": !hit_start })).into_response())
 }
 
-#[derive(Deserialize)]
-pub struct SendBody {
-    pub body: String,
-}
-
-/// `POST /api/chat/rooms/{id}/messages`: send text (Markdown) through the
-/// SDK's send queue.
+/// `POST /api/chat/rooms/{id}/messages`: send text (the composer's HTML,
+/// or Markdown), a reply or a thread message through the SDK's send queue
+/// (see [`super::chat_compose`]).
 pub async fn send(
     Extension(session): Extension<SessionState>,
     Path(id): Path<String>,
-    Json(b): Json<SendBody>,
+    Json(b): Json<super::chat_compose::SendBody>,
 ) -> Result<Response, AppError> {
     let (c, room) = joined(&session.user_hash, &id).await?;
-    c.send_text(room.room_id(), &b.body).await.map_err(AppError::InternalError)?;
+    super::chat_compose::send_message(&c, &room, b).await?;
     Ok(Json(json!({ "status": "queued" })).into_response())
 }
 
