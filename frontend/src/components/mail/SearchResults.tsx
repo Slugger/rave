@@ -1,7 +1,7 @@
 "use client";
 
 import { formatListDate } from "@/lib/i18n/format";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { AnimatePresence } from "framer-motion";
 import { AnimatedDiv } from "@/lib/motion/AnimatedDiv";
 import { ArrowDown, ArrowUp, Loader2, Paperclip, SearchX, Star } from "lucide-react";
@@ -95,6 +95,8 @@ function SearchResultRow({
 }) {
   const tm = useTranslations("mailList");
   const ts = useTranslations("search");
+  const tagDescriptionId = useId();
+  const tagNames = result.tags?.map((tag) => tag.name).join(", ");
   const sender = result.from_name || result.from_address;
   // Older cached responses have no highlights.
   const hl = result.highlights;
@@ -128,6 +130,7 @@ function SearchResultRow({
   return (
     <div
       role="button"
+      aria-describedby={tagNames ? tagDescriptionId : undefined}
       tabIndex={0}
       onClick={onClick}
       onKeyDown={(e) => {
@@ -217,7 +220,8 @@ function SearchResultRow({
           )}
         </div>
 
-        <TagChips tags={result.tags} className="ml-3.5" />
+        <TagChips tags={result.tags} className="ml-3.5" describedByRow />
+        {tagNames && <span hidden id={tagDescriptionId}>{tagNames}</span>}
 
         {/* Snippet */}
         {result.snippet && !result.attachment_match?.snippet && (

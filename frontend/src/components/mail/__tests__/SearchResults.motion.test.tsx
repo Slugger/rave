@@ -139,7 +139,7 @@ describe("SearchResults motion transitions", () => {
     expect(items.length).toBe(2);
   });
 
-  it("shows named tags below the subject and indicates overflow", () => {
+  it("shows named tags below the subject and indicates overflow", async () => {
     mockUiState.effectiveAnimationMode = "off";
     mockUiState.searchQuery = "from:alice";
     mockUseSearch.mockReturnValue(mockSearchResult([
@@ -162,14 +162,17 @@ describe("SearchResults motion transitions", () => {
     render(<SearchResults />);
 
     const names = "Work, Travel, Receipts, Projects, Invoices, Archive, Personal";
-    const tags = screen.getByRole("group", { name: names });
-    expect(tags.textContent).toBe("WorkTravelReceiptsProjectsInvoicesArchive…");
+    const tags = screen.getByText("+1").parentElement!;
+    expect(tags.textContent).toBe("WorkTravelReceiptsProjectsInvoicesArchive+1");
     expect(tags.previousElementSibling?.textContent).toBe("Hello");
-    expect(tags.closest("[data-search-result-uid]")?.getAttribute("data-search-result-uid")).toBe("10");
+    const row = screen.getByRole("button", { name: /Hello/, description: names });
+    expect(row).toBe(tags.closest("[data-search-result-uid]"));
+    expect(screen.queryByRole("button", { name: /Work/ })).toBeNull();
+    expect(tags.hasAttribute("tabindex")).toBe(false);
     expect(screen.queryByText("Personal")).toBeNull();
 
-    fireEvent.focus(tags);
-    expect(screen.getByRole("tooltip").textContent).toBe(names);
+    fireEvent.pointerMove(tags, { pointerType: "mouse" });
+    expect((await screen.findByRole("tooltip")).textContent).toBe(names);
   });
 
   it("bypasses motion wrappers in off mode", () => {

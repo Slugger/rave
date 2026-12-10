@@ -48,7 +48,8 @@ interface MessageListItemProps {
 }
 
 export function messageRowHeight(density: MessageListItemProps["density"], mobile = false, tags?: MessageHeader["tags"]) {
-  const baseHeight = density === "compact" ? 36 : mobile ? 84 : 64;
+  if (density === "compact") return 36;
+  const baseHeight = mobile ? 84 : 64;
   return baseHeight + (tags?.length ? 18 : 0);
 }
 
@@ -367,9 +368,11 @@ export const MessageListItem = memo(function MessageListItem({
         <span className="shrink-0 text-muted-foreground/50">&middot;</span>
 
         {/* Subject */}
-        <div className="min-w-0 flex-1">
-          <div className="truncate">{subject}</div>
-          <TagChips tags={message.tags} className="mt-0.5" />
+        <div className="@container/compact-tags min-w-0 flex-1">
+          <div className="flex items-center gap-1">
+            <span className="min-w-[min(50%,6rem)] truncate">{subject}</span>
+            <TagChips tags={message.tags} compact className="max-w-[40%] shrink-0 @min-[16rem]/compact-tags:max-w-none" />
+          </div>
         </div>
 
         {/* Thread count badge (expands the conversation) */}

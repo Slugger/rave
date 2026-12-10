@@ -568,6 +568,7 @@ export function MessageList() {
   }, []);
 
   // Refresh the virtualizer's estimates when the rows or their layout change.
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- Changing sizeOf invalidates the virtualizer's size estimates.
   const rowKeyAt = useCallback((i: number) => String(rows[i]?.key ?? i), [rows, sizeOf]);
   const lastScrollRef = useRef<{ offset: number; at: number } | null>(null);
   // eslint-disable-next-line react-hooks/incompatible-library -- useVirtualizer is designed for this usage

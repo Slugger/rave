@@ -6,8 +6,11 @@ version may change configuration or behaviour. Details of each change are in
 
 ## [Unreleased]
 
-- Message lists and search results show up to six named labels below the subject, with an
-  ellipsis when there are more.
+### Changed
+
+- Tagged messages show up to six tag names below the subject in comfortable lists and in search
+  results, with a count for additional tags. Compact lists keep tags beside
+  the subject and use coloured dots when space is tight.
 
 ## [0.11.0] – 2026-12-09
 
