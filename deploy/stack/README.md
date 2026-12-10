@@ -804,7 +804,7 @@ message does not convert again. Up to `OFFICE_PREVIEW_CACHE_MB` (500 MB) per use
 recently viewed removed first, and any not viewed for 30 days; `0` keeps none. The cache is not part of an export and goes with
 the user's data when they are deleted.
 
-## Chat (experimental)
+## Chat (beta)
 
 An optional compose profile `chat` runs an internal Matrix homeserver
 ([Continuwuity](https://continuwuity.org)) with the

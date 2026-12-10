@@ -76,7 +76,7 @@ More in [attachment search](attachment-search.md).
 - `from:`, `to:`, `subject:`, `has:attachment`, `filename:`, `has:invite`, `is:starred`,
   `is:unread`, `is:read`, `after:`/`before:`, `-word` to exclude, `"a phrase"`, `word*`. Saved
   searches sit in the folder list.
-- Chat (experimental, `matrix` builds): messages in all your chats and chat accounts, encrypted
+- Chat (beta, `matrix` builds): messages in all your chats and chat accounts, encrypted
   chats and the text of files posted in them included, from a search field over the chat list
   and in their own block in mail search; a hit opens the chat at that message. Rave reads older
   history into the index in the background (Settings → Chat shows how far). The index is kept on
@@ -233,7 +233,7 @@ More in [browser, PWA and app](apps.md).
   <img src="screenshots/phone-message.webp" alt="Reading a message on a phone" width="25%">
 </p>
 
-### Chat (experimental, `matrix` builds)
+### Chat (beta, `matrix` builds)
 
 Your chats next to your mail, in the same app. The full guide: [Chat](chat.md).
 
@@ -265,7 +265,7 @@ Your chats next to your mail, in the same app. The full guide: [Chat](chat.md).
   bridge); WhatsApp sends about three months from the phone, Signal none.
 - Search and notifications: below and under [Search](#search).
 
-### Chat notifications (experimental, `matrix` builds)
+### Chat notifications (beta, `matrix` builds)
 
 - Each chat notifies for **all messages**, **mentions and replies only** (for busy groups) or
   **not at all**: from its menu in the chat list (right-click, long press or the ⋮ button) or the
@@ -304,7 +304,7 @@ Your chats next to your mail, in the same app. The full guide: [Chat](chat.md).
   proxy when it is on); in *Only from contacts and allowed senders* the banner also offers *Always
   show images from this sender*. Mail whose images wait is not prefetched, so no server hears of
   it before you let it.
-- Chat search (experimental, `matrix` builds): Rave holds the keys of your chat accounts on the
+- Chat search (beta, `matrix` builds): Rave holds the keys of your chat accounts on the
   server and decrypts messages there, so its chat search index (`DATA_DIR/<user>/tantivy-chat/`,
   next to the mail index) holds the plain text of encrypted chats and of files posted in them,
   as the mail index holds your mail. Whoever can read the data directory can read it. It is

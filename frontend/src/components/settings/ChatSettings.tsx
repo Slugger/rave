@@ -329,6 +329,24 @@ function MutedChats() {
  * how messages are laid out, and connect accounts on other networks
  * (WhatsApp, Signal, ...) through the server's bridges.
  */
+/** Chat is new: says so plainly, and where to report what goes wrong. */
+function BetaNotice() {
+  const t = useTranslations("settings.chat");
+  return (
+    <div className="flex items-start gap-3 rounded-lg border border-amber-500/40 bg-amber-500/10 p-3 text-sm" data-testid="chat-beta-notice">
+      <span className="shrink-0 rounded-full bg-amber-500 px-2 py-0.5 text-xs font-semibold uppercase tracking-wide text-black">
+        {t("betaBadge")}
+      </span>
+      <p className="min-w-0 text-foreground/90">
+        {t("betaText")}{" "}
+        <a href="https://github.com/henrikekblad/rave/issues" target="_blank" rel="noopener noreferrer" className="text-primary underline underline-offset-2">
+          {t("betaReport")}
+        </a>
+      </p>
+    </div>
+  );
+}
+
 export function ChatSettings() {
   const t = useTranslations("settings.chat");
   const { data: state } = useChatState();
@@ -357,6 +375,7 @@ export function ChatSettings() {
 
   return (
     <SettingsPage title={t("title")} description={t("description")}>
+      <BetaNotice />
       {state.mode === "internal" && (
         <SettingsSection id="setting-chat">
           <SettingsRow

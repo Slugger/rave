@@ -2,7 +2,7 @@
 
 Rave can show your chats next to your mail: WhatsApp, Signal, Slack, Telegram and other networks,
 and your own Matrix account, in one list with one search, one unread count and one set of
-notifications. It is experimental: the server side and the web app work and are used daily, but
+notifications. It is in beta: the server side and the web app work and are used daily, but
 expect changes before it is part of a release.
 
 <p align="center">
@@ -189,7 +189,7 @@ Without them the Telegram bridge is left out.
 other bridges keep their tokens and their users' sign-ins. Users see the networks this server has
 not set up under Settings → Chat → *More networks*, with what the administrator has to do.
 
-The [stack guide](../deploy/stack/README.md#chat-experimental) has the details: the services, the
+The [stack guide](../deploy/stack/README.md#chat-beta) has the details: the services, the
 volumes, memory use, media limits and how to turn chat off again.
 
 ### Each user
@@ -314,7 +314,7 @@ Pictures and files go through Rave: it fetches them from the homeserver with you
 decrypts those of encrypted chats, and keeps the ones you open in a cache on the server so they
 open faster next time. Settings → Chat → **Keep media** (30 days, 90 days, 1 year or always)
 says how long a file nobody opened stays in that cache; the chat itself keeps it. Limits for
-administrators are in the [stack guide](../deploy/stack/README.md#chat-experimental).
+administrators are in the [stack guide](../deploy/stack/README.md#chat-beta).
 
 ## Privacy and security
 

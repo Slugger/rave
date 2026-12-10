@@ -20,7 +20,7 @@ version may change configuration or behaviour. Details of each change are in
   `connect-src` allows `blob:` for them); HTML and XML files only as downloads, as they would run
   in Rave's origin, and an SVG from a `data:` URL.
 
-- **Chat (experimental, `matrix` builds): WhatsApp, Signal, Slack, Telegram and more next to your
+- **Chat (beta, `matrix` builds): WhatsApp, Signal, Slack, Telegram and more next to your
   mail.** Rave becomes a Matrix client on the server: Settings → Chat → *Turn on chat* gives each
   user an account on the stack's internal homeserver (the optional `chat` compose profile:
   [Continuwuity](https://continuwuity.org), not federated, with [mautrix](https://docs.mau.fi/bridges/)
