@@ -34,5 +34,8 @@ describe("shownLabel", () => {
     expect(shownLabel({ kind: "sticker", body: "thumbs up" })).toEqual({ key: "sticker" });
     expect(shownLabel({ kind: "poll", body: "Lunch?" })).toEqual({ key: "pollNamed", question: "Lunch?" });
     expect(shownLabel({ kind: "call", body: null })).toEqual({ key: "call" });
+    // A bridge's call notice (WhatsApp): voice or video.
+    expect(shownLabel({ kind: "call", body: "Incoming call.", call_type: "voice" })).toEqual({ key: "callVoice" });
+    expect(shownLabel({ kind: "call", body: "Incoming video call.", call_type: "video" })).toEqual({ key: "callVideo" });
   });
 });

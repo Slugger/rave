@@ -84,7 +84,7 @@ export function chatLayoutFor(pref: string | null | undefined, network: string |
 
 /** What a message shows instead of (or before) its text, as a translation key in "chat". */
 export type ShownLabel =
-  | { key: "unreadable" | "unsupported" | "photo" | "video" | "audio" | "file" | "sticker" | "poll" | "call" | "deleted" }
+  | { key: "unreadable" | "unsupported" | "photo" | "video" | "audio" | "file" | "sticker" | "poll" | "call" | "callVoice" | "callVideo" | "deleted" }
   | { key: "fileNamed"; name: string }
   | { key: "pollNamed"; question: string };
 
@@ -115,7 +115,7 @@ export function shownLabel(m: ChatShown): ShownLabel | null {
     case "poll":
       return m.body ? { key: "pollNamed", question: m.body } : { key: "poll" };
     case "call":
-      return { key: "call" };
+      return m.call_type === "voice" ? { key: "callVoice" } : m.call_type === "video" ? { key: "callVideo" } : { key: "call" };
     case "redacted":
       return { key: "deleted" };
     default:

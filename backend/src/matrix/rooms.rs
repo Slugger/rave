@@ -156,8 +156,9 @@ const MAX_FILENAME: usize = 1024;
 /// What an event shows as in the chat list and the timeline. `kind`:
 /// `message` (text, notice, emote, location: `body`), `media` (`msgtype`
 /// m.image/m.file/m.video/m.audio, `filename`, `body` the caption or null),
-/// `sticker`, `poll`, `call` or `utd` (an `m.room.encrypted` event that
-/// could not be decrypted).
+/// `sticker`, `poll`, `call` (a Matrix call, or a bridge's notice of a call
+/// on the network: `call_type` `voice`/`video` when known) or `utd` (an
+/// `m.room.encrypted` event that could not be decrypted).
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Shown {
     pub kind: &'static str,
@@ -165,6 +166,7 @@ pub struct Shown {
     pub formatted: Option<String>,
     pub msgtype: Option<String>,
     pub filename: Option<String>,
+    pub call_type: Option<String>,
 }
 
 impl Shown {
@@ -172,7 +174,7 @@ impl Shown {
         Self { kind, body, ..Default::default() }
     }
 
-    /// `{kind, body, formatted, msgtype, filename}`.
+    /// `{kind, body, formatted, msgtype, filename, call_type}`.
     pub fn to_json(&self) -> Value {
         json!({
             "kind": self.kind,
@@ -180,6 +182,7 @@ impl Shown {
             "formatted": self.formatted,
             "msgtype": self.msgtype,
             "filename": self.filename,
+            "call_type": self.call_type,
         })
     }
 }
@@ -192,6 +195,13 @@ pub fn message_shown(content: &Value) -> Option<Shown> {
         return None;
     }
     let (body, _, formatted) = content_fields(content);
+    // A call on the network (WhatsApp): the bridge's text says to answer in
+    // the app; `com.beeper.action_message` marks it, with voice or video.
+    let action = &content["com.beeper.action_message"];
+    if action["type"] == "call" {
+        let call_type = action["call_type"].as_str().filter(|t| matches!(*t, "voice" | "video")).map(str::to_string);
+        return Some(Shown { kind: "call", body, call_type, ..Default::default() });
+    }
     if MEDIA_TYPES.contains(&msgtype) {
         // With a separate `filename`, a different `body` is a caption;
         // without one, `body` is the file name.
@@ -201,9 +211,9 @@ pub fn message_shown(content: &Value) -> Option<Shown> {
             Some(f) => (Some(f), None, None),
             None => (body.filter(|b| !b.is_empty()).map(|b| cap(&b, MAX_FILENAME)), None, None),
         };
-        return Some(Shown { kind: "media", body: caption, formatted, msgtype: Some(msgtype.to_string()), filename });
+        return Some(Shown { kind: "media", body: caption, formatted, msgtype: Some(msgtype.to_string()), filename, call_type: None });
     }
-    Some(Shown { kind: "message", body: Some(body.unwrap_or_default()), formatted, msgtype: Some(msgtype.to_string()), filename: None })
+    Some(Shown { kind: "message", body: Some(body.unwrap_or_default()), formatted, msgtype: Some(msgtype.to_string()), filename: None, call_type: None })
 }
 
 /// A timeline event (`{type, content, ...}`) as shown, or `None` for one
@@ -982,7 +992,12 @@ mod tests {
         assert_eq!((text.kind, text.body.as_deref()), ("message", Some("hi")));
         // Media: the file name, and a caption only when it differs from it.
         let photo = event_shown(&ev("m.room.message", json!({"msgtype": "m.image", "body": "IMG_1.jpg", "url": "mxc://x/y"})), false).unwrap();
-        assert_eq!(photo, Shown { kind: "media", body: None, formatted: None, msgtype: Some("m.image".into()), filename: Some("IMG_1.jpg".into()) });
+        assert_eq!(photo, Shown { kind: "media", body: None, formatted: None, msgtype: Some("m.image".into()), filename: Some("IMG_1.jpg".into()), call_type: None });
+        // A bridge's notice of a call on the network (WhatsApp), voice or video.
+        let call = event_shown(&ev("m.room.message", json!({"msgtype": "m.text", "body": "Incoming video call. Use the WhatsApp app to answer.", "com.beeper.action_message": {"type": "call", "call_type": "video"}})), false).unwrap();
+        assert_eq!((call.kind, call.call_type.as_deref()), ("call", Some("video")));
+        let plain = event_shown(&ev("m.room.message", json!({"msgtype": "m.text", "body": "x", "com.beeper.action_message": {"type": "call"}})), false).unwrap();
+        assert_eq!((plain.kind, plain.call_type), ("call", None));
         let captioned = event_shown(&ev("m.room.message", json!({"msgtype": "m.file", "body": "the report", "filename": "report.pdf"})), false).unwrap();
         assert_eq!((captioned.body.as_deref(), captioned.filename.as_deref()), (Some("the report"), Some("report.pdf")));
         let same = message_shown(&json!({"msgtype": "m.video", "body": "v.mp4", "filename": "v.mp4"})).unwrap();

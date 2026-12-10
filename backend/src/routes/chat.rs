@@ -644,7 +644,17 @@ pub async fn timeline(
         let shown = match ev.content() {
             TimelineItemContent::MsgLike(m) => match &m.kind {
                 MsgLikeKind::Message(msg) => {
-                    let content = serde_json::to_value(msg.msgtype()).unwrap_or_default();
+                    let mut content = serde_json::to_value(msg.msgtype()).unwrap_or_default();
+                    // A bridge's call notice is marked outside the message
+                    // type, which the SDK's content does not keep.
+                    let action = ev
+                        .original_json()
+                        .and_then(|r| r.get_field::<serde_json::Value>("content").ok().flatten())
+                        .map(|c| c["com.beeper.action_message"].clone())
+                        .filter(|a| !a.is_null());
+                    if let Some(a) = action {
+                        content["com.beeper.action_message"] = a;
+                    }
                     if let Some(t) = content["msgtype"].as_str().filter(|t| MEDIA_TYPES.contains(t)) {
                         media = media_info(t, &content).unwrap_or_default();
                     }
@@ -670,12 +680,15 @@ pub async fn timeline(
         let sender = ev.sender().as_str();
         let sender_name = match (names.get(sender), ev.sender_profile()) {
             (Some(n), _) => n.clone(),
+            // The user: their name on the room's network (RoomMeta::sender_name).
+            (None, _) if ev.is_own() => c.meta.sender_name(&room, sender).await,
             (None, TimelineDetails::Ready(p)) if p.display_name.is_some() => c.meta.contact_name(p.display_name.clone().unwrap_or_default()).await,
             (None, _) => c.meta.sender_name(&room, sender).await,
         };
         names.insert(sender.to_string(), sender_name.clone());
         let sender_avatar = match (avatars.get(sender), ev.sender_profile()) {
             (Some(a), _) => a.clone(),
+            (None, _) if ev.is_own() => c.meta.sender_avatar(&room, sender).await,
             (None, TimelineDetails::Ready(p)) if p.avatar_url.is_some() => p.avatar_url.as_ref().and_then(|u| c.meta.avatar_url(u.as_str())),
             (None, _) => c.meta.sender_avatar(&room, sender).await,
         };

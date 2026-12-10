@@ -94,6 +94,8 @@ export interface ChatShown {
   body: string | null;
   msgtype?: string | null;
   filename?: string | null;
+  /** A "call": "voice" or "video" when the bridge says (a call on the network). */
+  call_type?: string | null;
 }
 
 /** A room's newest message with something to show. */

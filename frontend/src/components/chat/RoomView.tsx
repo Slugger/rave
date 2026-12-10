@@ -1,7 +1,7 @@
 "use client";
 
 import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { ChevronLeft, File, Film, Image as ImageIcon, Loader2, MessageSquareText, Music, X } from "lucide-react";
+import { ChevronLeft, File, Film, Image as ImageIcon, Loader2, MessageSquareText, Music, Phone, Video, X } from "lucide-react";
 import { ChatAvatar } from "./ChatAvatar";
 import { ChatMediaView, LinkPreviewCard } from "./ChatMedia";
 import { withoutUnfurlFallback } from "@/lib/chatMedia";
@@ -148,7 +148,30 @@ function MessageInner({ m, room }: { m: ChatMessage; room: string }) {
       </div>
     );
   }
+  if (m.kind === "call") return <CallLine m={m} label={label} />;
   return <span className="italic opacity-80">{label}</span>;
+}
+
+/**
+ * A call: a Matrix call, or a bridge's notice of a call on the network
+ * (WhatsApp), which is answered on the phone: the bridge carries no calls.
+ */
+function CallLine({ m, label }: { m: ChatMessage; label: string }) {
+  const t = useTranslations("chat");
+  const Icon = m.call_type === "video" ? Video : Phone;
+  // A bridge's notice has text (its own "answer in the app"); a Matrix call has none.
+  const bridged = !!m.body;
+  return (
+    <div className="flex min-w-0 items-center gap-2.5 rounded-md bg-black/5 px-2.5 py-2 dark:bg-white/10" data-testid="chat-call" data-call-type={m.call_type ?? ""}>
+      <span className="flex size-7 shrink-0 items-center justify-center rounded-full bg-green-600/15 text-green-700 dark:text-green-400">
+        <Icon className="size-4" aria-hidden />
+      </span>
+      <span className="min-w-0">
+        <span className="block font-medium">{label}</span>
+        {bridged && <span className="block text-xs text-muted-foreground">{t("callAnswerOnPhone")}</span>}
+      </span>
+    </div>
+  );
 }
 
 /**
