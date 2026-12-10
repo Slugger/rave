@@ -29,6 +29,15 @@ version may change configuration or behaviour. Details of each change are in
   device out and deletes its keys here. `MATRIX_EXTERNAL=off` turns it off;
   `MATRIX_PUBLIC_URL` and `MATRIX_ALLOWED_PRIVATE_HOSTS` in
   [configuration](docs/configuration.md).
+- **Chat (experimental): pictures.** People and chats show their picture from WhatsApp, Signal,
+  Slack and Matrix (in the chat list, the chat's header, next to messages, in the @-mention list
+  and when sharing to a chat), the coloured letter where there is none. A chat with one person
+  shows theirs. The pictures come through Rave (`/api/chat/avatar`) as small square thumbnails,
+  only PNG, JPEG, WebP or GIF, cached in the browser.
+- **Chat (experimental): unnamed group chats** (Slack group messages, for one) are named after
+  the people in them ("Anna, Bo, Carl +2") instead of Matrix IDs.
+- **Chat (experimental): the divider between the chat list and the open chat can be dragged** (or
+  moved with the arrow keys), as in mail; the width is remembered.
 - **Chat (experimental): a new composer.** On a phone a "+" and one line until you type; then a
   toolbar: **+** (camera, choose photo or video, record an audio or video clip, upload a file),
   **Aa** (bold, italic, strikethrough, code, code block, link, lists, quote; `*bold*`, `_italic_`,
@@ -49,6 +58,14 @@ version may change configuration or behaviour. Details of each change are in
   databases open as they are: no migrations, and the migration history is read unchanged.
 
 ### Fixed
+
+- **Chat (experimental): @-mentions find everyone in the room**, also people a bridge added
+  without a name in the room (named from their profile now) and in large channels (the server
+  searches them); matching ignores case, accents and look-alike letters, and also checks the
+  Matrix ID.
+- **Chat (experimental): the formatting bar** is always shown on a computer (Slack-style); phones
+  keep the "Aa" button. **The emoji picker** shows every emoji in one scrolling list by group
+  (recently used first, a tab jumps to a group) and stays inside the window.
 
 - **Cleanup at the source works off a large archive in hours:** it moves at most 2,000 messages a
   run and ran once a day, so a big Gmail archive took weeks. After a run that stopped at 2,000,
