@@ -10,6 +10,8 @@ pub mod chat_actions;
 pub mod chat_compose;
 #[cfg(feature = "matrix")]
 pub mod chat_media;
+#[cfg(feature = "matrix")]
+pub mod chat_source;
 pub mod auth;
 pub mod avatars;
 pub mod mfa;
@@ -1147,6 +1149,7 @@ pub fn create_router(svc: AppServices) -> Router {
             .route("/chat/rooms/{id}/events/{event_id}/reactions", post(chat_actions::react).delete(chat_actions::unreact))
             .route("/chat/rooms/{id}/events/{event_id}/forward", post(chat_actions::forward))
             .route("/chat/rooms/{id}/events/{event_id}/follow", post(chat_actions::follow))
+            .route("/chat/rooms/{id}/events/{event_id}/source", get(chat_source::source))
             .route("/chat/rooms/{id}/unread", post(chat_actions::unread))
             .route("/chat/saved", get(chat_actions::saved).put(chat_actions::save).delete(chat_actions::unsave))
             .route("/chat/rooms/{id}/join", post(chat::join))

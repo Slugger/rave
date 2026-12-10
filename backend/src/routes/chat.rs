@@ -76,6 +76,15 @@
 //!   image: {width, height, mimetype} | null}]`; the picture from `GET
 //!   /rooms/{id}/media/{previews_event}?preview=<index>` (`previews_event`:
 //!   the message or its edit that carries them; null without previews).
+//!   Bridge special messages ([`crate::matrix::special`]): more kinds
+//!   `system` (`system` the icon: timer, history, calendar, pin, payment,
+//!   security, info), `waiting`, `unsupported`, `view_once`; `call_type`,
+//!   `call_missed`; `poll` `{question, options: [{id, text}],
+//!   max_selections, disclosed}` or null; `contact` (a vCard file);
+//!   `forwarded`; `disappearing`; `profile_id` (a bot's own profile, whose
+//!   name and picture are `sender_name` / `sender_avatar`) or null.
+//! - `GET /rooms/{id}/events/{event}/source` → the event's JSON, see
+//!   [`super::chat_source`].
 //! - `POST /rooms/{id}/attachments` (multipart: `file`, optional `caption`,
 //!   `width`, `height`, `duration` (ms), `thumbnail` + `thumbnail_width` +
 //!   `thumbnail_height`, `voice=1` + `waveform`, `reply_to`, `thread`) →
@@ -133,6 +142,7 @@ use crate::matrix::bridges::{BridgeLogins, LoginError};
 use crate::matrix::media::media_info;
 use crate::matrix::external::{self, DeviceLogin, OAuthOutcome};
 use crate::matrix::rooms::{cap, message_shown, Shown, MAX_BODY, MEDIA_TYPES};
+use crate::matrix::special;
 use crate::matrix::{self, Account, MatrixManager, UserClient};
 
 /// A bridge refused a login step or could not be reached.
@@ -635,8 +645,12 @@ pub async fn timeline(
     let other = |kind: &'static str| Shown { kind, ..Default::default() };
     let mut names: std::collections::HashMap<String, String> = std::collections::HashMap::new();
     let mut avatars: std::collections::HashMap<String, Option<String>> = std::collections::HashMap::new();
+    // A room bridged to a network: its notices may say what they are only in their text.
+    let bridged = c.meta.network(&room).await.is_some_and(|n| n != "matrix");
     for item in t.items().await {
         let Some(ev) = item.as_event() else { continue };
+        let original: serde_json::Value = ev.original_json().and_then(|r| r.deserialize_as().ok()).unwrap_or_default();
+        let latest: serde_json::Value = ev.latest_json().and_then(|r| r.deserialize_as().ok()).unwrap_or_default();
         // The UTD reason goes into `kind` (`utd:…`).
         let mut utd_kind = None;
         // A file's details (crate::matrix::media::media_info), else null.
@@ -645,16 +659,10 @@ pub async fn timeline(
             TimelineItemContent::MsgLike(m) => match &m.kind {
                 MsgLikeKind::Message(msg) => {
                     let mut content = serde_json::to_value(msg.msgtype()).unwrap_or_default();
-                    // A bridge's call notice is marked outside the message
-                    // type, which the SDK's content does not keep.
-                    let action = ev
-                        .original_json()
-                        .and_then(|r| r.get_field::<serde_json::Value>("content").ok().flatten())
-                        .map(|c| c["com.beeper.action_message"].clone())
-                        .filter(|a| !a.is_null());
-                    if let Some(a) = action {
-                        content["com.beeper.action_message"] = a;
-                    }
+                    // Bridges mark calls, profiles and the like outside the
+                    // message type, which the SDK's content does not keep:
+                    // from the event (its latest edit's, once edited).
+                    special::add_raw_fields(&mut content, &special::marker_content(&original, &latest));
                     if let Some(t) = content["msgtype"].as_str().filter(|t| MEDIA_TYPES.contains(t)) {
                         media = media_info(t, &content).unwrap_or_default();
                     }
@@ -664,7 +672,9 @@ pub async fn timeline(
                     media = serde_json::to_value(st.content()).ok().and_then(|c| media_info("m.sticker", &c)).unwrap_or_default();
                     Shown { kind: "sticker", body: Some(cap(&st.content().body, MAX_BODY)), ..Default::default() }
                 }
-                MsgLikeKind::Poll(p) => Shown { kind: "poll", body: p.fallback_text().map(|t| cap(&t, MAX_BODY)), ..Default::default() },
+                MsgLikeKind::Poll(p) => {
+                    Shown { kind: "poll", body: p.fallback_text().map(|t| cap(&t, MAX_BODY)), poll: special::poll(&original["content"]), ..Default::default() }
+                }
                 MsgLikeKind::Redacted => other("redacted"),
                 MsgLikeKind::UnableToDecrypt(e) => {
                     utd += 1;
@@ -676,6 +686,7 @@ pub async fn timeline(
             TimelineItemContent::CallInvite | TimelineItemContent::RtcNotification { .. } => other("call"),
             _ => continue,
         };
+        let shown = if bridged { special::bridged_notice(shown) } else { shown };
         let kind = utd_kind.unwrap_or_else(|| shown.kind.to_string());
         let sender = ev.sender().as_str();
         let sender_name = match (names.get(sender), ev.sender_profile()) {
@@ -693,11 +704,15 @@ pub async fn timeline(
             (None, _) => c.meta.sender_avatar(&room, sender).await,
         };
         avatars.insert(sender.to_string(), sender_avatar.clone());
+        // A bot's or webhook's own name and picture for this message (Slack).
+        let (sender_name, sender_avatar) = match &shown.profile {
+            Some(p) => (p.name.clone().unwrap_or(sender_name), p.avatar.as_deref().and_then(|u| c.meta.avatar_url(u)).or(sender_avatar)),
+            None => (sender_name, sender_avatar),
+        };
         let (in_reply_to, thread_root, thread_replies) = super::chat_compose::relations_json(&c, &room, ev).await;
         // The bridge's link previews, from the event as sent or its latest
         // edit (Slack adds unfurls by editing); their pictures are asked
         // for by that event's ID.
-        let latest: serde_json::Value = ev.latest_json().and_then(|r| r.deserialize_as().ok()).unwrap_or_default();
         let link_previews = crate::matrix::media::link_previews(crate::matrix::media::previews_content(&latest["content"]));
         let previews_event = latest["event_id"].as_str().filter(|_| !link_previews.is_empty()).map(str::to_string);
         let reactions = super::chat_actions::reactions_json(&c, &room, ev, &mut names).await;
@@ -713,6 +728,14 @@ pub async fn timeline(
             "msgtype": shown.msgtype,
             "filename": shown.filename,
             "kind": kind,
+            "call_type": shown.call_type,
+            "call_missed": shown.call_missed,
+            "system": shown.system,
+            "profile_id": shown.profile.as_ref().map(|p| p.id.as_str()),
+            "forwarded": shown.forwarded,
+            "disappearing": shown.disappearing,
+            "poll": shown.poll,
+            "contact": shown.contact,
             "media": media,
             "in_reply_to": in_reply_to,
             "thread_root": thread_root,
@@ -720,7 +743,7 @@ pub async fn timeline(
             "link_previews": link_previews,
             "previews_event": previews_event,
             "reactions": reactions,
-            "edited": super::chat_actions::edited(ev),
+            "edited": super::chat_actions::edited(ev) && !shown.hide_edited && !special::hide_edited(&latest),
             "editable": ev.is_editable(),
             "redactable": super::chat_actions::redactable(ev),
         }));
