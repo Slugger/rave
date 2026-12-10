@@ -785,8 +785,15 @@ pub async fn read(
     let (_, room) = joined(&session.user_hash, &id).await?;
     let event_id = OwnedEventId::try_from(b.event_id.as_str()).map_err(|_| AppError::BadRequest("bad event id".to_string()))?;
     let receipts = Receipts::new().fully_read_marker(event_id.clone()).public_read_receipt(event_id);
-    room.send_multiple_receipts(receipts).await.map_err(|e| AppError::InternalError(format!("read receipt: {e}")))?;
-    Ok(Json(json!({ "status": "ok" })).into_response())
+    match room.send_multiple_receipts(receipts).await {
+        Ok(()) => Ok(Json(json!({ "status": "ok" })).into_response()),
+        // Removed from the room meanwhile (a bridge deleting its portal
+        // right after a command): nothing to mark, the room leaves the list.
+        Err(e) if matches!(e.client_api_error_kind(), Some(matrix_sdk::ruma::api::error::ErrorKind::Forbidden)) => {
+            Ok(Json(json!({ "status": "gone" })).into_response())
+        }
+        Err(e) => Err(AppError::InternalError(format!("read receipt: {e}"))),
+    }
 }
 
 /// The newest event of a room that a read receipt can point at: the newest

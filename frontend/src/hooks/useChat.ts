@@ -442,7 +442,7 @@ function upsertRoom(qc: QueryClient, room: ChatRoom) {
 
 /** Whether a realtime event is a chat one (handled by applyChatEvent). */
 export function isChatEvent(e: { type: string }): e is ChatWsEvent {
-  return e.type === "ChatMessage" || e.type === "ChatRoomUpdate" || e.type === "ChatBridgeLogin" || e.type === "ChatTimelineChange";
+  return e.type === "ChatMessage" || e.type === "ChatRoomUpdate" || e.type === "ChatRoomGone" || e.type === "ChatBridgeLogin" || e.type === "ChatTimelineChange";
 }
 
 /** Apply a chat event from the WebSocket to the caches. */
@@ -450,6 +450,11 @@ export function applyChatEvent(qc: QueryClient, e: ChatWsEvent): void {
   switch (e.type) {
     case "ChatRoomUpdate":
       if (e.data?.room?.id) upsertRoom(qc, e.data.room);
+      break;
+    case "ChatRoomGone":
+      qc.setQueryData<ChatRoomsResponse>(CHAT_ROOMS_KEY, (old) =>
+        old ? { ...old, rooms: old.rooms.filter((r) => r.id !== e.data?.room) } : old,
+      );
       break;
     case "ChatMessage": {
       const d = e.data;

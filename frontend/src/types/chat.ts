@@ -453,6 +453,8 @@ export type ChatWsEvent =
       };
     }
   | { type: "ChatRoomUpdate"; data: { room: ChatRoom } }
+  /** The user is no longer in the room (e.g. a bridge deleted its portal): it leaves the list. */
+  | { type: "ChatRoomGone"; data: { room: string } }
   /** A reaction came or went, or a message was deleted: the room's timeline loads again. */
   | { type: "ChatTimelineChange"; data: { room: string; kind: "reaction" | "redaction" | string } }
   | { type: "ChatBridgeLogin"; data: { bridge: string; login_id: string; step: BridgeStep } };

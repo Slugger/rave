@@ -29,6 +29,7 @@
 
 pub mod bridges;
 pub mod external;
+pub mod gone;
 pub mod index;
 pub mod internal;
 pub mod media;
@@ -611,6 +612,8 @@ impl MatrixManager {
         let meta = Arc::new(meta);
         let refresh_own = Arc::new(Notify::new());
         // Snoozed rooms: back to their level when the time is up.
+        // Rooms the user was removed from without sync telling.
+        tasks.push(gone::spawn(client.clone(), self.event_bus.clone(), user.to_string()));
         tasks.push(mute::spawn_task(meta.clone(), client.clone(), self.event_bus.clone(), self.db.clone(), user.to_string(), account));
 
         // Another of the user's devices asks to verify this one.

@@ -41,3 +41,13 @@ describe("applyChatEvent ChatMessage", () => {
     expect(lastOf(qc)).toEqual(ROOM.last);
   });
 });
+
+describe("applyChatEvent ChatRoomGone", () => {
+  it("takes the room off the list", () => {
+    const qc = client();
+    applyChatEvent(qc, { type: "ChatRoomGone", data: { room: "!other:chat.example.com" } });
+    expect(qc.getQueryData<ChatRoomsResponse>(CHAT_ROOMS_KEY)!.rooms).toHaveLength(1);
+    applyChatEvent(qc, { type: "ChatRoomGone", data: { room: ROOM.id } });
+    expect(qc.getQueryData<ChatRoomsResponse>(CHAT_ROOMS_KEY)!.rooms).toHaveLength(0);
+  });
+});

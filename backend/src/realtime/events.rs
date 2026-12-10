@@ -92,6 +92,12 @@ pub enum MailEvent {
         room: String,
         kind: String,
     },
+    /// The user is no longer in a room the chat list had (feature
+    /// `matrix`): removed by someone, e.g. a bridge that deleted its portal.
+    #[cfg(feature = "matrix")]
+    ChatRoomGone {
+        room: String,
+    },
     /// A bridge login moved on (feature `matrix`, internal mode): a new QR or
     /// pairing code to show, a step that wants input, `complete`, or
     /// `error` (`{type: "error", errcode, error}`). `step` is the bridge's
