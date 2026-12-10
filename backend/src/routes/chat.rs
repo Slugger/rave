@@ -35,7 +35,10 @@
 //!   `{id, name, encrypted, direct, is_group, network (null for the internal
 //!   account's plain Matrix rooms, `matrix` for an external account's),
 //!   account ("main"|"external"), homeserver (the external account's server
-//!   name, else null), unread, notifications, ts, last, avatar (null for now),
+//!   name, else null), unread, notifications, ts, last, avatar (the room's
+//!   picture, else in a chat with one person theirs: a path under `/api`,
+//!   `/chat/avatar?account=…&mxc=…`, to which the web app adds `&size=48|96`;
+//!   or null),
 //!   features (the bridge's `com.beeper.room_features` content or null)}`;
 //!   `last` = `{sender, sender_name, own, kind, body, formatted, msgtype,
 //!   filename, type}` for the newest event with something to show (kinds as
@@ -45,8 +48,9 @@
 //!   members besides bridge bots.
 //! - `GET /rooms/{id}/timeline?back=N` (older events loaded until there
 //!   are at least N messages or the room's start; a total, not a step) →
-//!   `{messages: [{event_id, sender, sender_name, own, ts, body, formatted,
-//!   msgtype, filename, kind}], utd, prev_available}`, oldest first. `kind`:
+//!   `{messages: [{event_id, sender, sender_name, sender_avatar, own, ts,
+//!   body, formatted, msgtype, filename, kind}], utd, prev_available}`,
+//!   oldest first. `sender_avatar` as `avatar` below, or null. `kind`:
 //!   `message` (`body` the text), `media` (`msgtype` m.image/m.file/m.video/
 //!   m.audio, `filename`, `body` the caption or null), `sticker`, `poll`
 //!   (`body` the question or null), `call`, `redacted`, `other` (not shown
@@ -74,8 +78,11 @@
 //! - `POST /rooms/{id}/messages` `{body, formatted?, plain?, mentions?,
 //!   room_mention?, reply_to?, thread?, also_in_room?}` → `{status:
 //!   "queued"}`; see [`super::chat_compose`].
-//! - `GET /rooms/{id}/members` → `{members: [{user_id, name}]}` (for
-//!   mentions).
+//! - `GET /rooms/{id}/members` → `{members: [{user_id, name, avatar}]}`
+//!   (for mentions; `avatar` as in `Room`).
+//! - `GET /avatar?account=main|external&mxc=mxc://…&size=48|96` → a square
+//!   thumbnail (PNG/JPEG/WebP/GIF only) of an avatar, fetched by that
+//!   account's client; see [`super::chat_media::avatar`].
 //! - `POST /rooms/{id}/read` `{event_id}` → `{status: "ok"}`: read receipt
 //!   and read marker up to that event.
 //! - `POST /viewing` `{room, open}` → `{status: "ok"}`: a window shows the
@@ -128,7 +135,7 @@ pub(crate) async fn client(user: &str) -> Result<std::sync::Arc<UserClient>, App
     manager()?.get(user).await.ok_or_else(|| AppError::NotFound("Matrix is not connected".to_string()))
 }
 
-async fn account_client(user: &str, account: Account) -> Result<std::sync::Arc<UserClient>, AppError> {
+pub(crate) async fn account_client(user: &str, account: Account) -> Result<std::sync::Arc<UserClient>, AppError> {
     manager()?
         .get_account(user, account)
         .await
@@ -612,6 +619,7 @@ pub async fn timeline(
     let (mut messages, mut utd) = (Vec::new(), 0);
     let other = |kind: &'static str| Shown { kind, ..Default::default() };
     let mut names: std::collections::HashMap<String, String> = std::collections::HashMap::new();
+    let mut avatars: std::collections::HashMap<String, Option<String>> = std::collections::HashMap::new();
     for item in t.items().await {
         let Some(ev) = item.as_event() else { continue };
         // The UTD reason goes into `kind` (`utd:…`).
@@ -651,11 +659,18 @@ pub async fn timeline(
             (None, _) => c.meta.sender_name(&room, sender).await,
         };
         names.insert(sender.to_string(), sender_name.clone());
+        let sender_avatar = match (avatars.get(sender), ev.sender_profile()) {
+            (Some(a), _) => a.clone(),
+            (None, TimelineDetails::Ready(p)) if p.avatar_url.is_some() => p.avatar_url.as_ref().and_then(|u| c.meta.avatar_url(u.as_str())),
+            (None, _) => c.meta.sender_avatar(&room, sender).await,
+        };
+        avatars.insert(sender.to_string(), sender_avatar.clone());
         let (in_reply_to, thread_root, thread_replies) = super::chat_compose::relations_json(&c, &room, ev).await;
         messages.push(json!({
             "event_id": ev.event_id().map(|e| e.to_string()),
             "sender": sender,
             "sender_name": sender_name,
+            "sender_avatar": sender_avatar,
             "own": ev.is_own() || c.meta.is_own(sender),
             "ts": u64::from(ev.timestamp().0),
             "body": shown.body,

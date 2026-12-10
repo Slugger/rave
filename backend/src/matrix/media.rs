@@ -233,6 +233,32 @@ pub async fn fetch(client: &Client, msgtype: &str, content: &Value, thumbnail: b
     Ok((data, declared))
 }
 
+/// An avatar (`mxc://` URI, plain media) as a `size`×`size` thumbnail,
+/// cropped, through the media cache; when the homeserver makes none, the
+/// picture itself if it is at most `max_file` bytes. The bytes are not
+/// checked here: the caller serves only raster images ([`sniff_image`]).
+pub async fn fetch_avatar(client: &Client, mxc: &str, size: u32, max_file: usize) -> Result<Vec<u8>, FetchError> {
+    use matrix_sdk::ruma::api::client::media::get_content_thumbnail::v3::Method;
+    let uri = matrix_sdk::ruma::OwnedMxcUri::from(mxc);
+    if !uri.is_valid() {
+        return Err(FetchError::NotFound);
+    }
+    let media = client.media();
+    let settings = MediaThumbnailSettings::with_method(Method::Crop, UInt::from(size), UInt::from(size));
+    let req = MediaRequestParameters { source: MediaSource::Plain(uri.clone()), format: MediaFormat::Thumbnail(settings) };
+    match media.get_media_content(&req, true).await {
+        Ok(data) if sniff_image(&data).is_some() => return Ok(data),
+        Ok(_) => tracing::debug!("Matrix: avatar thumbnail is not a raster image"),
+        Err(e) => tracing::debug!(error = %e, "Matrix: avatar thumbnail"),
+    }
+    let req = MediaRequestParameters { source: MediaSource::Plain(uri), format: MediaFormat::File };
+    let data = media.get_media_content(&req, true).await.map_err(|e| FetchError::Failed(e.to_string()))?;
+    if data.len() > max_file {
+        return Err(FetchError::TooLarge);
+    }
+    Ok(data)
+}
+
 /// A raster image's type from its first bytes.
 pub fn sniff_image(data: &[u8]) -> Option<&'static str> {
     if data.starts_with(b"\x89PNG\r\n\x1a\n") {

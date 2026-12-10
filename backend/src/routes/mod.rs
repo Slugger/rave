@@ -1122,6 +1122,7 @@ pub fn create_router(svc: AppServices) -> Router {
             .route("/chat/rooms/{id}/read", post(chat::read))
             .route("/chat/rooms/{id}/members", get(chat_compose::members))
             .route("/chat/rooms/{id}/media/{event_id}", get(chat_media::media))
+            .route("/chat/avatar", get(chat_media::avatar))
             .route(
                 "/chat/rooms/{id}/attachments",
                 post(chat_media::send_attachment)
