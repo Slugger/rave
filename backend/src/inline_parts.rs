@@ -224,6 +224,11 @@ pub fn resolve_for_send(
                 lookup(&key, part).map(|mut p| {
                     let cid = format!("{part}.{key}@rav");
                     p.content_id = cid.clone();
+                    // The type the bytes are, not the label they came with
+                    // (Outlook labels a JPEG signature image/png).
+                    if let Some(ct) = sniff_image_type(&p.data) {
+                        p.content_type = ct.to_string();
+                    }
                     parts.push(p);
                     cid
                 })
@@ -237,6 +242,18 @@ pub fn resolve_for_send(
     (out.into_owned(), parts)
 }
 
+/// An image's media type from its first bytes (JPEG, PNG, GIF, WebP), when
+/// it is one of those.
+fn sniff_image_type(data: &[u8]) -> Option<&'static str> {
+    match data {
+        [0xFF, 0xD8, 0xFF, ..] => Some("image/jpeg"),
+        [0x89, b'P', b'N', b'G', ..] => Some("image/png"),
+        [b'G', b'I', b'F', b'8', ..] => Some("image/gif"),
+        [b'R', b'I', b'F', b'F', _, _, _, _, b'W', b'E', b'B', b'P', ..] => Some("image/webp"),
+        _ => None,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -247,6 +264,24 @@ mod tests {
 
     fn part(n: u32, data: &[u8]) -> InlinePart {
         InlinePart { part: n, content_id: format!("c{n}"), content_type: "image/png".into(), filename: None, data: data.to_vec() }
+    }
+
+    #[test]
+    fn sent_inline_images_carry_the_type_of_their_bytes() {
+        let key = key_for(&[part(0, b"x")]);
+        let html = format!(r#"<img src="/api/inline/{key}/1/sig.png"><img src="/api/inline/{key}/2/a.png"><img src="/api/inline/{key}/3/b.bin">"#);
+        let (_, parts) = resolve_for_send(&html, |_, n| {
+            let data: &[u8] = match n {
+                1 => &[0xFF, 0xD8, 0xFF, 0xE0, 0, 0],
+                2 => b"\x89PNG\r\n",
+                _ => b"not an image",
+            };
+            Some(InlinePart { part: n, content_id: String::new(), content_type: "image/png".into(), filename: None, data: data.to_vec() })
+        });
+        let types: Vec<&str> = parts.iter().map(|p| p.content_type.as_str()).collect();
+        assert_eq!(types, ["image/jpeg", "image/png", "image/png"]);
+        assert_eq!(sniff_image_type(b"GIF89a"), Some("image/gif"));
+        assert_eq!(sniff_image_type(b"RIFF\0\0\0\0WEBPVP8 "), Some("image/webp"));
     }
 
     #[test]
