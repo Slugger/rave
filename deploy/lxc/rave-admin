@@ -1959,7 +1959,7 @@ chat_source() {
 # SHA-256 of the stack's chat scripts at this rave-admin's release (the
 # ones fetched from GitHub for it): deploy/lxc/test.sh fails when they no
 # longer match deploy/stack/chat, so a change there updates them here.
-CHAT_SCRIPT_PINS='init.sh|696510540e8d5019056f385ee3349c7f72ca820742c891611f54f74c22b698c4
+CHAT_SCRIPT_PINS='init.sh|7942122cd6e9ade66c62387b12a55b8739c053a51459800333ae8d08cd2456f0
 bridge-start.sh|b947a1af9b895470bc81ced1b215c3093d410f4de14b354f5adc51f1f88367c1'
 
 chat_script_pin() { # chat_script_pin <file>: its pinned SHA-256
