@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Make the running demo feel alive: one new chat message (now and then a
 short exchange, a reaction or a thread reply) or one new mail per run.
+Before each text message its sender is shown typing for a few seconds.
 
     python3 drip.py --mode chat|mail [options] < state.json > state.json
 
@@ -301,6 +302,26 @@ class Chat:
         return self.m.call("PUT", f"/_matrix/client/v3/rooms/{q(rid)}/send/{etype}/{txn}", content,
                            query={"user_id": who_id})["event_id"]
 
+    def typing(self, rid, who_id, on, seconds=0.0):
+        """Show (or stop) "… is typing" for a person; only a hint, so a
+        homeserver that refuses it changes nothing."""
+        body = {"typing": True, "timeout": int(seconds * 1000) + 3000} if on else {"typing": False}
+        try:
+            self.m.call("PUT", f"/_matrix/client/v3/rooms/{q(rid)}/typing/{q(who_id)}", body, query={"user_id": who_id})
+        except RuntimeError as e:
+            log(f"typing not shown ({str(e)[:80]})")
+
+    def type_and_send(self, rng, rid, who_id, content):
+        """A text message as people send them: typing first, for a few seconds."""
+        seconds = rng.uniform(*self.args.typing)
+        if seconds > 0:
+            self.typing(rid, who_id, True, seconds)
+            time.sleep(seconds)
+        event_id = self.send(rid, who_id, content)
+        if seconds > 0:
+            self.typing(rid, who_id, False)
+        return event_id
+
     def run(self, budget, rng, posted):
         self.ensure_appservice()
         rooms = self.rooms()
@@ -349,7 +370,7 @@ class Chat:
                 root = roots[0]
                 lid, snippet = pick_snippet(rng, LINES["dev-thread"], recent, "dev-thread")
                 who, text = snippet[0]
-                self.send(rid, self.mxid(who), {"msgtype": "m.text", "body": text, "m.relates_to": {
+                self.type_and_send(rng, rid, self.mxid(who), {"msgtype": "m.text", "body": text, "m.relates_to": {
                     "rel_type": "m.thread", "event_id": root, "is_falling_back": True,
                     "m.in_reply_to": {"event_id": newest[root]}}})
                 recent.append(lid)
@@ -368,7 +389,7 @@ class Chat:
         for n, (who, text) in enumerate(snippet):
             if n:
                 time.sleep(rng.uniform(*self.args.pause))
-            self.send(rid, self.mxid(who), {"msgtype": "m.text", "body": text})
+            self.type_and_send(rng, rid, self.mxid(who), {"msgtype": "m.text", "body": text})
             done("message")
             names.append(self.P[who].name.split()[0])
         log(f"{len(snippet)} message{'s' if len(snippet) > 1 else ''} in {key} ({', '.join(names)})")
@@ -424,6 +445,8 @@ def main(argv=None):
     ap.add_argument("--admin-password-file", help="chat-config's secrets/admin_password")
     ap.add_argument("--max-per-hour", type=int, default=20, help="posts (messages, reactions, mail) per hour")
     ap.add_argument("--pause", type=float, nargs=2, default=(4.0, 12.0), help="seconds between a burst's messages")
+    ap.add_argument("--typing", type=float, nargs=2, default=(2.0, 5.0),
+                    help="seconds someone is shown typing before a message (0 0: never)")
     args = ap.parse_args(argv)
 
     raw = sys.stdin.read().strip()
