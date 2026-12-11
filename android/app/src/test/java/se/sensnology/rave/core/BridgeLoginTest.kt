@@ -187,4 +187,14 @@ class BridgeLoginTest {
         org.junit.Assert.assertFalse(ua.contains("Mobile"))
         org.junit.Assert.assertFalse(ua.contains("wv"))
     }
+
+    @Test
+    fun theTopBarShowsTheHostOfTheHttpsPage() {
+        assertEquals("app.slack.com", BridgeLogin.shownHost("https://App.Slack.com/signin?x=1"))
+        assertNull(BridgeLogin.shownHost("http://app.slack.com/"))
+        assertNull(BridgeLogin.shownHost("javascript:alert(1)"))
+        assertNull(BridgeLogin.shownHost(null))
+        assertEquals("accounts.example.com · Sign in", BridgeLogin.statusLine("accounts.example.com", "Sign in"))
+        assertEquals("Sign in", BridgeLogin.statusLine(null, "Sign in"))
+    }
 }

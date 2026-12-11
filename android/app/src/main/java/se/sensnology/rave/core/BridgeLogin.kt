@@ -104,6 +104,16 @@ object BridgeLogin {
         return if (HOST.matches(host)) url else null
     }
 
+    /**
+     * The host of the page being shown, for the top bar (the user must see
+     * which site they type into: the bridge chooses the page), or null when
+     * it is not an https page.
+     */
+    fun shownHost(url: String?): String? = httpsUrl(url)?.let { URI(it).host?.lowercase(Locale.ROOT) }
+
+    /** The status line: the page's host first, then what is happening (the hint, or fields found). */
+    fun statusLine(host: String?, text: String): String = if (host == null) text else "$host · $text"
+
     /** A cookie domain (`slack.com`, `.slack.com`) as a bare host, or null when not a plain host name. */
     fun domain(d: String?): String? {
         val h = d?.trim()?.trimStart('.')?.lowercase(Locale.ROOT) ?: return null
