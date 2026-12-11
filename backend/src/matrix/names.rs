@@ -4,7 +4,14 @@
 //! their phone stays on the phone (the bridge could use it, but ghosts are
 //! shared by every user of the server). So a name that is a phone number is
 //! looked up in the user's own Rave contacts, which no one else sees.
+//!
+//! A person the user linked to a contact (`db::chat_links`, a chat's or a
+//! sender's menu → Link to contact…) shows as that contact whatever the
+//! network calls them: the user's own statement, so no display name can
+//! fake it, and it works for people a network shows without a number
+//! (WhatsApp's hidden numbers, Signal, Telegram, Slack, Matrix).
 
+use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -66,41 +73,71 @@ fn lookup(contacts: &[(Number, String)], name: &str) -> Option<String> {
     contacts.iter().find(|(c, _)| same(c, &n)).map(|(_, name)| name.clone())
 }
 
-/// Contact numbers with the contact's name.
-type Numbers = Arc<Vec<(Number, String)>>;
+/// The user's contacts as names are looked up: numbers with the contact's
+/// name, and the people linked to a contact (Matrix ID → name to show).
+#[derive(Default)]
+struct Book {
+    numbers: Vec<(Number, String)>,
+    links: HashMap<String, String>,
+}
 
-/// One user's contacts by number, read lazily and kept for [`REFRESH`].
+/// One user's contacts by number and their links, read lazily and kept for
+/// [`REFRESH`] (or until [`ContactNames::forget`]).
 pub struct ContactNames {
     user: String,
     db: Arc<db::pool::DbPoolManager>,
-    cache: Mutex<Option<(Instant, Numbers)>>,
+    /// Phone-number names are looked up (the main account, where the
+    /// bridges are); links count for every account.
+    numbers: bool,
+    cache: Mutex<Option<(Instant, Arc<Book>)>>,
 }
 
 impl ContactNames {
-    pub fn new(user: &str, db: Arc<db::pool::DbPoolManager>) -> Self {
-        Self { user: user.to_string(), db, cache: Mutex::new(None) }
+    pub fn new(user: &str, db: Arc<db::pool::DbPoolManager>, numbers: bool) -> Self {
+        Self { user: user.to_string(), db, numbers, cache: Mutex::new(None) }
     }
 
-    async fn contacts(&self) -> Numbers {
+    /// Read the contacts again at the next name (a link was made or removed).
+    pub async fn forget(&self) {
+        *self.cache.lock().await = None;
+    }
+
+    async fn book(&self) -> Arc<Book> {
         let mut cache = self.cache.lock().await;
         if let Some((at, c)) = cache.as_ref()
             && at.elapsed() < REFRESH
         {
             return c.clone();
         }
-        let list = match db::pool::with_user_db(&self.db, &self.user, db::contacts::names_with_phones).await {
-            Ok(rows) => rows
-                .into_iter()
-                .flat_map(|(name, phones)| phones.into_iter().filter_map(|p| number(&p)).map(move |n| (n, name.clone())))
-                .collect(),
+        let numbers = if self.numbers {
+            match db::pool::with_user_db(&self.db, &self.user, db::contacts::names_with_phones).await {
+                Ok(rows) => rows
+                    .into_iter()
+                    .flat_map(|(name, phones)| phones.into_iter().filter_map(|p| number(&p)).map(move |n| (n, name.clone())))
+                    .collect(),
+                Err(e) => {
+                    tracing::debug!(error = %e, "Matrix: contacts for names");
+                    Vec::new()
+                }
+            }
+        } else {
+            Vec::new()
+        };
+        let links = match db::pool::with_user_db(&self.db, &self.user, db::chat_links::list).await {
+            Ok(rows) => rows.into_iter().map(|l| (l.user_id, l.name)).collect(),
             Err(e) => {
-                tracing::debug!(error = %e, "Matrix: contacts for names");
-                Vec::new()
+                tracing::debug!(error = %e, "Matrix: contact links for names");
+                HashMap::new()
             }
         };
-        let list = Arc::new(list);
-        *cache = Some((Instant::now(), list.clone()));
-        list
+        let book = Arc::new(Book { numbers, links });
+        *cache = Some((Instant::now(), book.clone()));
+        book
+    }
+
+    /// The name of the contact `who` is linked to, if any.
+    pub async fn linked(&self, who: &str) -> Option<String> {
+        self.book().await.links.get(who).cloned()
     }
 
     /// `name`, or the user's contact name for it when it is a phone number.
@@ -109,14 +146,26 @@ impl ContactNames {
     /// "+46 70 123 45 67") gets a contact name: a display name is the
     /// sender's own choice, so a stranger (or a WhatsApp LID, Signal UUID,
     /// Telegram or Slack ghost) naming themselves after a contact's number
-    /// must not show as that contact. Without `who` the name is kept.
+    /// must not show as that contact. Without `who` the name is kept. A
+    /// person linked to a contact gets that contact's name, always.
     pub async fn resolve(&self, name: String, who: Option<&str>) -> String {
-        let Some(n) = number(&name) else { return name };
-        if !carries(who, &n) {
-            return name;
-        }
-        lookup(&self.contacts().await, &name).unwrap_or(name)
+        pick(&*self.book().await, self.numbers, name, who)
     }
+}
+
+/// [`ContactNames::resolve`] over a read [`Book`].
+fn pick(book: &Book, numbers: bool, name: String, who: Option<&str>) -> String {
+    if let Some(linked) = who.and_then(|w| book.links.get(w)) {
+        return linked.clone();
+    }
+    if !numbers {
+        return name;
+    }
+    let Some(n) = number(&name) else { return name };
+    if !carries(who, &n) {
+        return name;
+    }
+    lookup(&book.numbers, &name).unwrap_or(name)
 }
 
 /// Whether `who` is a ghost whose ID carries the number `n`.
@@ -177,5 +226,26 @@ mod tests {
         assert!(!carries(Some("@slack_t0000-u0000:chat.example.com"), &n));
         // Unknown owner (a room name): never resolved.
         assert!(!carries(None, &n));
+    }
+
+    #[test]
+    fn a_link_wins_over_the_network_name() {
+        let anna = Number { digits: "46700000001".into(), intl: true };
+        let book = Book {
+            numbers: vec![(anna, "Anna".to_string())],
+            links: HashMap::from([("@whatsapp_lid-77:chat.example.com".to_string(), "Anna Lind".to_string())]),
+        };
+        let lid = Some("@whatsapp_lid-77:chat.example.com");
+        // A hidden-number ghost: the user's link names them, whatever they call themselves.
+        assert_eq!(pick(&book, true, "+46 70 000 00 01".into(), lid), "Anna Lind");
+        assert_eq!(pick(&book, true, "Someone".into(), lid), "Anna Lind");
+        // Also where numbers are not looked up (an external account).
+        assert_eq!(pick(&book, false, "Someone".into(), lid), "Anna Lind");
+        // Not linked: a number names only the ghost that carries it.
+        assert_eq!(pick(&book, true, "+46 70 000 00 01".into(), Some("@whatsapp_lid-78:chat.example.com")), "+46 70 000 00 01");
+        assert_eq!(pick(&book, true, "+46 70 000 00 01".into(), Some("@whatsapp_46700000001:chat.example.com")), "Anna");
+        assert_eq!(pick(&book, false, "+46 70 000 00 01".into(), Some("@whatsapp_46700000001:chat.example.com")), "+46 70 000 00 01");
+        // Without who: kept.
+        assert_eq!(pick(&book, true, "+46 70 000 00 01".into(), None), "+46 70 000 00 01");
     }
 }

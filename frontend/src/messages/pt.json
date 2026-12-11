@@ -2990,7 +2990,8 @@
       "source": "{source, select, manual {Adicionado por você} imported {Importado} auto {De e-mails} carddav {De um catálogo de endereços} google {Do Google} other {{source}}}",
       "call": "Ligar para {phone}",
       "fromBook": "Do catálogo de endereços {book} ({account})",
-      "callKind": "Ligar para {phone} ({kind})"
+      "callKind": "Ligar para {phone} ({kind})",
+      "openChat": "Abrir chat"
     },
     "dialog": {
       "namePlaceholder": "João da Silva",
@@ -3822,6 +3823,18 @@
     "notifyMentionsLabel": "Apenas menções e respostas",
     "notifySnoozedLabel": "Silenciado por algum tempo",
     "savedMessages": "Mensagens guardadas",
-    "chatSettings": "Definições do chat"
+    "chatSettings": "Definições do chat",
+    "linkToContact": "Associar a um contacto…",
+    "linkedTo": "Associado a {name}…",
+    "unlinkContact": "Desassociar contacto",
+    "sendMailTo": "Enviar e-mail para {name}",
+    "linkTitle": "Associar {name} a um contacto",
+    "linkDescription": "O chat mostra o nome do contacto para esta pessoa em todo o lado. Só você vê isto.",
+    "linkSearch": "Pesquisar contactos",
+    "linkNoContacts": "Nenhum contacto encontrado",
+    "linkCreate": "Novo contacto «{name}»",
+    "linkCancel": "Cancelar",
+    "linkFailed": "Não foi possível associar o contacto: {error}",
+    "linkNoChat": "Ainda não há chat com este contacto"
   }
 }

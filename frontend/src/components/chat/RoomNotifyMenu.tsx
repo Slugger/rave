@@ -1,6 +1,8 @@
 "use client";
 
 import { useMemo } from "react";
+import { roomTitle } from "@/lib/chat";
+import { usePersonLinkItems } from "./ContactLink";
 import { AtSign, BellOff, Check } from "lucide-react";
 import { toast } from "sonner";
 import { useNavItemMenu, type NavMenuItem } from "@/components/shared/NavBadge";
@@ -32,7 +34,8 @@ export function useSnoozedUntilLabel(): (until: number) => string {
 /**
  * A chat's notification menu (its row's right-click or long press, the ⋮ /
  * bell in its header): every message, mentions and replies only, or off; mute
- * for a while; while muted for a while, until when and "Unmute now".
+ * for a while; while muted for a while, until when and "Unmute now". In a
+ * chat with one person, then Link to contact… (see ContactLink).
  */
 export function useRoomNotifyMenu(room: ChatRoom) {
   const t = useTranslations("chat");
@@ -81,7 +84,18 @@ export function useRoomNotifyMenu(room: ChatRoom) {
     }
     return out;
   }, [room.id, room.snoozed_until, snoozed, level, set, t, untilLabel]);
-  return useNavItemMenu(items);
+  const person = usePersonLinkItems(room.is_group ? null : room.partner, roomTitle(room));
+  const all = useMemo(() => (person.items.length ? [...items, ...person.items] : items), [items, person.items]);
+  const menu = useNavItemMenu(all);
+  return {
+    ...menu,
+    menu: (
+      <>
+        {menu.menu}
+        {person.dialog}
+      </>
+    ),
+  };
 }
 
 /** The small mark by a chat's name: off (or muted for a while) or mentions only; nothing for every message. */

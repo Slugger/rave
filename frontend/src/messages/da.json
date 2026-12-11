@@ -2990,7 +2990,8 @@
       "source": "{source, select, manual {Tilføjet af dig} imported {Importeret} auto {Fra mail} carddav {Fra en adressebog} google {Fra Google} other {{source}}}",
       "call": "Ring til {phone}",
       "fromBook": "Fra adressebogen {book} ({account})",
-      "callKind": "Ring til {phone} ({kind})"
+      "callKind": "Ring til {phone} ({kind})",
+      "openChat": "Åbn chat"
     },
     "dialog": {
       "namePlaceholder": "Jens Hansen",
@@ -3822,6 +3823,18 @@
     "notifyMentionsLabel": "Kun omtaler og svar",
     "notifySnoozedLabel": "Lyden er slået fra et stykke tid",
     "savedMessages": "Gemte beskeder",
-    "chatSettings": "Chatindstillinger"
+    "chatSettings": "Chatindstillinger",
+    "linkToContact": "Knyt til kontakt…",
+    "linkedTo": "Knyttet til {name}…",
+    "unlinkContact": "Fjern tilknytning",
+    "sendMailTo": "Send mail til {name}",
+    "linkTitle": "Knyt {name} til en kontakt",
+    "linkDescription": "Chatten viser kontaktens navn for denne person overalt. Kun du ser det.",
+    "linkSearch": "Søg i kontakter",
+    "linkNoContacts": "Ingen kontakter fundet",
+    "linkCreate": "Ny kontakt “{name}”",
+    "linkCancel": "Annuller",
+    "linkFailed": "Kunne ikke knytte kontakten: {error}",
+    "linkNoChat": "Ingen chat med denne kontakt endnu"
   }
 }

@@ -6,6 +6,14 @@ version may change configuration or behaviour. Details of each change are in
 
 ## [Unreleased]
 
+### Added
+
+- **Link to contact** in chat. Right-click (or press and hold) a chat with one person, or a sender
+  in a group, and pick one of your contacts or make a new one: chat then shows that contact's name
+  for them everywhere (list, messages, notifications, mentions, search). It works for people a
+  network shows without a number, such as WhatsApp contacts with a hidden number. The menu also
+  offers Send mail when the contact has an address, and the contact's card gets Open chat.
+
 ### Security
 
 These come from a security review of chat (beta).

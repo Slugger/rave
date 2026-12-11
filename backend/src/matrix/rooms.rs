@@ -357,7 +357,8 @@ pub struct RoomMeta {
     /// or avatar (a bridge ghost that joined before the bridge named it):
     /// when asked, and what came back (`None`: the lookup failed).
     profiles: Mutex<HashMap<String, (Instant, Option<Profile>)>>,
-    /// The user's contacts, for names that are phone numbers.
+    /// The user's contacts, for names that are phone numbers and people
+    /// linked to a contact.
     names: Option<std::sync::Arc<super::names::ContactNames>>,
     /// An external account: its homeserver's name (shown with its rooms).
     external: Option<String>,
@@ -455,6 +456,41 @@ impl RoomMeta {
     /// its sender's count.
     pub fn vet_event(&self, event: &mut Value) {
         vet_event(event, &|s| self.trusts_markers(s));
+    }
+
+    /// Read the user's contacts and links again at the next name (a link
+    /// was made or removed).
+    pub async fn forget_names(&self) {
+        if let Some(n) = &self.names {
+            n.forget().await;
+        }
+    }
+
+    /// The name of the contact the one other person of a chat with one is
+    /// linked to, if they are (search hits keep the name a room had when
+    /// indexed).
+    pub async fn linked_room_name(&self, room: &Room) -> Option<String> {
+        let names = self.names.as_ref()?;
+        let who = self.chat_partner(room).await?;
+        names.linked(who.as_str()).await
+    }
+
+    /// The name of the contact `who` is linked to, if any.
+    pub async fn linked_name(&self, who: &str) -> Option<String> {
+        self.names.as_ref()?.linked(who).await
+    }
+
+    /// The name a message shows for its sender: the contact they are linked
+    /// to, else the message's own name (a Slack bot's, `profile`), else
+    /// [`Self::sender_name`].
+    pub async fn message_sender_name(&self, room: &Room, sender: &str, profile: Option<String>) -> String {
+        if let Some(n) = self.linked_name(sender).await {
+            return n;
+        }
+        match profile {
+            Some(n) => n,
+            None => self.sender_name(room, sender).await,
+        }
     }
 
     /// A person's or room's name, or the user's contact name for it when it
@@ -1050,6 +1086,9 @@ impl RoomMeta {
             "encrypted": room.latest_encryption_state().await.map(|s| s.is_encrypted()).unwrap_or(false),
             "direct": direct,
             "is_group": group,
+            // The one other person of a chat with one (their Matrix ID), for
+            // its menu's Link to contact; null in groups.
+            "partner": if group { None } else { self.chat_partner(room).await.map(|u| u.to_string()) },
             // The bridged network (`whatsapp`, `signal`, ...); `matrix` for an
             // external account's own rooms, null for the internal account's.
             "network": bridge.info.as_ref().map(|i| i.network.as_str()).or(self.external.as_ref().map(|_| "matrix")),

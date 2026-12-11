@@ -2990,7 +2990,8 @@
       "source": "{source, select, manual {Lagt til av deg} imported {Importert} auto {Fra e-post} carddav {Fra en adressebok} google {Fra Google} other {{source}}}",
       "call": "Ring {phone}",
       "fromBook": "Fra adresseboken {book} ({account})",
-      "callKind": "Ring {phone} ({kind})"
+      "callKind": "Ring {phone} ({kind})",
+      "openChat": "Åpne chat"
     },
     "dialog": {
       "namePlaceholder": "Ola Nordmann",
@@ -3822,6 +3823,18 @@
     "notifyMentionsLabel": "Bare omtaler og svar",
     "notifySnoozedLabel": "Dempet en stund",
     "savedMessages": "Lagrede meldinger",
-    "chatSettings": "Chatinnstillinger"
+    "chatSettings": "Chatinnstillinger",
+    "linkToContact": "Koble til kontakt…",
+    "linkedTo": "Koblet til {name}…",
+    "unlinkContact": "Fjern koblingen",
+    "sendMailTo": "Send e-post til {name}",
+    "linkTitle": "Koble {name} til en kontakt",
+    "linkDescription": "Chatten viser kontaktens navn for denne personen overalt. Bare du ser det.",
+    "linkSearch": "Søk i kontakter",
+    "linkNoContacts": "Fant ingen kontakter",
+    "linkCreate": "Ny kontakt «{name}»",
+    "linkCancel": "Avbryt",
+    "linkFailed": "Kunne ikke koble kontakten: {error}",
+    "linkNoChat": "Ingen chat med denne kontakten ennå"
   }
 }

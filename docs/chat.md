@@ -261,6 +261,15 @@ history (see [History](#history)).
   allow third-party clients: bans are rare but possible. Calls are not bridged (a call shows as a
   line; answer it on the phone). People who set no name show as their number, or as your own
   Rave contact with that number.
+- **Link to contact…**: right-click a chat with one person (or press and hold it), or a sender's
+  name or picture in a group, and pick one of your contacts, or type a name to make a new one.
+  Rave then shows that contact's name for the person everywhere in chat: the list, the messages,
+  notifications, mentions and search. It is your own link, so it works for anyone (a WhatsApp
+  contact with a hidden number, Signal, Telegram, Slack, Matrix) and nobody's own name can take
+  its place. The link is kept in Rave, not in the contact (Google and CardDAV have no field for a
+  chat person). The same menu then has **Send mail** when the contact has an address and
+  **Unlink contact**; the contact's card gets **Open chat**. Messages indexed before the link keep
+  their old name for search matching, though hits show the contact's name.
 - **Signal** asks on the phone, when you link, whether to transfer your message history to the
   new device. Whether that history reaches Rave depends on the bridge version and is untested;
   without it a chat starts at the sign-in. Calls are not bridged.
@@ -365,7 +374,8 @@ administrators are in the [stack guide](../deploy/stack/README.md#chat-beta).
   names saved in the phone's contacts instead: only for a server where each contact belongs to
   one user. A Rave contact's name stands in only for a ghost whose ID is that phone number
   (`@whatsapp_46701234567:…`): someone who merely calls themselves "+46 70 123 45 67" keeps that
-  name, as do WhatsApp's hidden-number (LID), Signal, Telegram and Slack ghosts.
+  name, as do WhatsApp's hidden-number (LID), Signal, Telegram and Slack ghosts. For those, use
+  **Link to contact…** (below).
 - **Removing an account** in Settings → Chat signs the bridge out of that network. Unlink the
   device on the phone too if you want to be sure (WhatsApp, Signal: Linked devices).
 - **The bridges' double-puppeting token** (what lets your phone's messages show as yours) can act

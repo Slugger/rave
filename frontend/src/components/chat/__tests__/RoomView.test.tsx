@@ -61,6 +61,16 @@ function setup(messages: ChatMessage[], older: ChatMessage[] = [], room: ChatRoo
 afterEach(() => vi.unstubAllGlobals());
 
 describe("RoomView", () => {
+  it("a sender's menu (right-click on their name) offers Link to contact…", async () => {
+    const { fetchMock } = setup([msg(1, {})]);
+    await screen.findByText("message 1");
+    const sender = screen.getAllByTestId("chat-sender").find((b) => b.textContent === "Bob") as HTMLElement;
+    fireEvent.contextMenu(sender, { clientX: 10, clientY: 10 });
+    const menu = await screen.findByRole("menu");
+    await within(menu).findByRole("menuitem", { name: "Link to contact…" });
+    expect(callsTo(fetchMock, "GET", "/chat/links")).toHaveLength(1);
+  });
+
   it("shows own messages right, others left with the sender's name, and marks read", async () => {
     const { fetchMock } = setup([
       msg(1, { sender_avatar: "/chat/avatar?account=main&mxc=mxc%3A%2F%2Fexample.com%2Fbob" }),

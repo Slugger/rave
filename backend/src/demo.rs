@@ -173,6 +173,8 @@ const WRITES: &[(Method, &str, Class)] = &[
     (Method::POST, "chat/viewing", Class::Write),
     (Method::PUT, "chat/saved", Class::Write),
     (Method::DELETE, "chat/saved", Class::Write),
+    // Naming a chat person after a contact (the contacts are the demo's own).
+    (Method::PUT, "chat/links", Class::Write),
 ];
 
 /// Reads the demo refuses (path prefixes below `/api`): the shared account's
@@ -232,6 +234,7 @@ const ROW_CAPS: &[(Method, &str, &str, i64)] = &[
     (Method::POST, "calendar/meeting-templates", "meeting_templates", 20),
     (Method::PUT, "calendar/stickers/*", "calendar_stickers", 100),
     (Method::POST, "folders", "folders", 60),
+    (Method::PUT, "chat/links", "chat_contact_links", 100),
 ];
 
 /// Shared state of [`guard`]: the settings and the rate counters.
