@@ -101,8 +101,11 @@ export function useConnectMatrixPassword() {
 }
 
 /** Browser sign-in: the homeserver's page to open (it sends the browser back to Rave). */
-export function startMatrixOAuth(server: string) {
-  return apiPost<{ url: string }>("/chat/connect/oauth/start", { server });
+/** The homeserver's sign-in page to send the browser to: only an http(s) address (never `javascript:` or the like). */
+export async function startMatrixOAuth(server: string) {
+  const r = await apiPost<{ url: string }>("/chat/connect/oauth/start", { server });
+  if (!/^https?:\/\//i.test(r.url ?? "")) throw new Error("The homeserver gave an unusable sign-in address");
+  return r;
 }
 
 export function useStartDeviceCode() {
