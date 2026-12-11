@@ -803,6 +803,7 @@ check "chat prepare: Rave provisions it there" grep -q '"provisioning_url":"http
 check "chat prepare: the homeserver on localhost" grep -qx 'address = \["127.0.0.1"\]' "$CFG/continuwuity.toml"
 check "chat prepare: its database in its state directory" grep -qx 'database_path = "/var/lib/continuwuity"' "$CFG/continuwuity.toml"
 check "chat prepare: the admin account on a new database" grep -q 'users create-user _rave_admin' "$CFG/continuwuity.toml"
+check "chat prepare: a start with the first-start config survives the admin being there" grep -qx 'admin_execute_errors_ignore = true' "$CFG/continuwuity.toml"
 check "chat prepare: bridges reach it on localhost" grep -qx "HOMESERVER_URL='http://127.0.0.1:8008'" "$CFG/slack/bridge.env"
 check "chat prepare: bridges listen on localhost" grep -qx "LISTEN='127.0.0.1'" "$CFG/slack/bridge.env"
 check "chat prepare: telegram left out without its keys" test ! -e "$CFG/telegram/bridge.env"
@@ -818,6 +819,7 @@ check "chat prepare again: runs" prep
 check "chat prepare again: the same token" test "$token" = "$(cat "$ROOT/var/lib/rave-chat/secrets/registration_token")"
 check "chat prepare again: the same bridge tokens" test "$as" = "$(grep '^as_token' "$CFG/whatsapp/registration.yaml")"
 check "chat prepare again: no admin account on an existing database" bash -c "! grep -q 'create-user' '$CFG/continuwuity.toml'"
+check "chat prepare again: failing startup commands stop the homeserver again" grep -qx 'admin_execute_errors_ignore = false' "$CFG/continuwuity.toml"
 sed -i 's/^CHAT_BRIDGES=.*/CHAT_BRIDGES=whatsapp/' "$ROOT/etc/rave/rave.env"
 check "chat prepare, a bridge taken out: runs" prep
 check "chat prepare, a bridge taken out: not offered" bash -c "! grep -q slack '$ROOT/var/lib/rave-chat/secrets/bridges.json'"

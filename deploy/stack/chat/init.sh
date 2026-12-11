@@ -199,11 +199,20 @@ EOF
 
 # A new database: create the admin account first. Until a first account
 # exists Continuwuity accepts only a one-time token from its log, not
-# registration_token. Only on the first start: creating it again would fail,
-# and a failing startup command stops the server.
+# registration_token. Only on the first start: creating it again fails
+# ("Username is not available"), and a failing startup command stops the
+# server. This config is only written again by the next run of this script,
+# and in the stack a plain restart (a reboot, `docker compose restart`,
+# Docker's restart policy) starts the homeserver without it. So while the
+# config still carries this first-start command, a failing startup command
+# is only logged: a restart with this config then finds the admin there and
+# starts. The next run of this script leaves the command out and turns the
+# check on again.
+errors_ignore=false
 if [ -z "$(ls -A "$HS_DATA" 2>/dev/null)" ]; then
   admin_cmds="$admin_cmds\"users create-user $ADMIN_LOCALPART $admin_password\",
 "
+  errors_ignore=true
 fi
 
 put "$CFG/continuwuity.toml" <<EOF
@@ -222,6 +231,7 @@ registration_token = "$registration_token"
 new_user_displayname_suffix = ""
 admin_execute = [
 $admin_cmds]
+admin_execute_errors_ignore = $errors_ignore
 EOF
 
 put "$OUT/registration_token" <<EOF
