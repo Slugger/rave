@@ -762,6 +762,9 @@ check "chat: Continuwuity is the stack's version" same_version continuwuity MATR
 for b in $(sed -n 's/^mautrix-\([a-z]*\)|.*/\1/p' "$ADMIN"); do
   check "chat: $b is the stack's version" same_version "mautrix-$b" "MAUTRIX_${b^^}_IMAGE"
 done
+pin_of() { sed -n "s/^$1|//p" <<<"$(sed -n "/^CHAT_SCRIPT_PINS='/,/'\$/p" "$ADMIN" | tr -d "'" | sed 's/^CHAT_SCRIPT_PINS=//')"; }
+check "chat: rave-admin pins the stack's init.sh as it is" test "$(pin_of init.sh)" = "$(sha256sum "$STACK_CHAT/init.sh" | cut -d' ' -f1)"
+check "chat: rave-admin pins the stack's bridge-start.sh as it is" test "$(pin_of bridge-start.sh)" = "$(sha256sum "$STACK_CHAT/bridge-start.sh" | cut -d' ' -f1)"
 check "chat: every bridge of init.sh can be installed" test \
   "$(sed -n 's/^\([a-z]*\)|[^|]*|[0-9]*|mautrix-.*/\1/p;s/^KNOWN_BRIDGES=.\([a-z]*\)|.*/\1/p' "$STACK_CHAT/init.sh" | sort | tr '\n' ' ')" = \
   "$(sed -n 's/^mautrix-\([a-z]*\)|.*/\1/p' "$ADMIN" | sort | tr '\n' ' ')"

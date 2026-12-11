@@ -101,8 +101,11 @@ export function useConnectMatrixPassword() {
 }
 
 /** Browser sign-in: the homeserver's page to open (it sends the browser back to Rave). */
-export function startMatrixOAuth(server: string) {
-  return apiPost<{ url: string }>("/chat/connect/oauth/start", { server });
+/** The homeserver's sign-in page to send the browser to: only an http(s) address (never `javascript:` or the like). */
+export async function startMatrixOAuth(server: string) {
+  const r = await apiPost<{ url: string }>("/chat/connect/oauth/start", { server });
+  if (!/^https?:\/\//i.test(r.url ?? "")) throw new Error("The homeserver gave an unusable sign-in address");
+  return r;
 }
 
 export function useStartDeviceCode() {
@@ -249,8 +252,10 @@ export function useOpenDirectChat() {
   const qc = useQueryClient();
   const setRoom = useUiStore((s) => s.setChatRoom);
   return useMutation({
-    mutationFn: async ({ userId, room }: { userId: string; room: string }) => {
-      const r = await apiPost<{ room: string; created: boolean; joined: boolean }>("/chat/direct", { user_id: userId, room });
+    /** `create: false`: only an existing chat; `null` when there is none (ask before starting one). */
+    mutationFn: async ({ userId, room, create = true }: { userId: string; room: string; create?: boolean }) => {
+      const r = await apiPost<{ room: string | null; created: boolean; joined: boolean }>("/chat/direct", { user_id: userId, room, create });
+      if (r.room === null) return null;
       const listed = () => !!qc.getQueryData<ChatRoomsResponse>(CHAT_ROOMS_KEY)?.rooms.some((x) => x.id === r.room);
       for (let i = 0; i < DIRECT_WAIT_TRIES && !listed(); i++) {
         if (i > 0) await new Promise((done) => setTimeout(done, DIRECT_WAIT_MS));
@@ -258,7 +263,9 @@ export function useOpenDirectChat() {
       }
       return r.room;
     },
-    onSuccess: (room) => setRoom(room),
+    onSuccess: (room) => {
+      if (room) setRoom(room);
+    },
   });
 }
 

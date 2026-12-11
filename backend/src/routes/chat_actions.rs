@@ -370,6 +370,9 @@ pub fn forward_content(event: &Value) -> Option<(String, Value, bool)> {
     for k in ["m.relates_to", "m.new_content", "m.mentions"] {
         obj.remove(k);
     }
+    // Bridge markers (someone's name and picture, a call or system line)
+    // are the bridge's to set, not part of what the user forwards.
+    obj.retain(|k, _| !crate::matrix::special::is_marker(k));
     if etype == "m.room.message" && obj.get("msgtype").and_then(Value::as_str).is_none_or(|t| t.is_empty() || t == "m.key.verification.request") {
         return None;
     }
@@ -523,7 +526,8 @@ async fn saved_json(user: &str, s: Saved) -> Value {
     v["network"] = json!(c.meta.network(&room).await);
     let Ok(eid) = <&EventId>::try_from(s.event_id.as_str()) else { return v };
     let Ok(Ok(ev)) = tokio::time::timeout(SAVED_FETCH, room.load_or_fetch_event(eid, None)).await else { return v };
-    let Ok(raw) = ev.raw().deserialize_as::<Value>() else { return v };
+    let Ok(mut raw) = ev.raw().deserialize_as::<Value>() else { return v };
+    c.meta.vet_event(&mut raw);
     let shown = event_shown(&raw, ev.kind.is_utd()).map(|s| s.to_json()).unwrap_or_else(|| json!({ "kind": if raw["content"].as_object().is_some_and(|c| c.is_empty()) { "redacted" } else { "other" } }));
     let sender = raw["sender"].as_str().unwrap_or_default().to_string();
     for k in ["kind", "body", "formatted", "msgtype", "filename"] {
@@ -620,6 +624,8 @@ mod tests {
         let sticker = json!({"type": "m.sticker", "content": {"body": "s", "url": "mxc://example.com/s"}});
         assert!(forward_content(&sticker).is_some_and(|f| f.2));
         assert_eq!(forward_content(&json!({"type": "m.room.message", "content": {}})), None);
+        let profiled = json!({"type": "m.room.message", "content": {"msgtype": "m.text", "body": "hi", "com.beeper.per_message_profile": {"id": "p", "displayname": "Bank"}, "fi.mau.whatsapp.undecryptable": true}});
+        assert_eq!(forward_content(&profiled).map(|f| f.1), Some(json!({"msgtype": "m.text", "body": "hi"})), "bridge markers stay behind");
         assert_eq!(forward_content(&json!({"type": "m.reaction", "content": {}})), None);
     }
 

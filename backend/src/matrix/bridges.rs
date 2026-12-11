@@ -56,8 +56,18 @@ impl std::fmt::Debug for BridgeConfig {
 
 impl BridgeConfig {
     /// Whether a Matrix user is this bridge's bot or one of its ghosts.
+    /// Ghosts are on the bot's server, with nothing but their id between
+    /// the prefix and the server name (`@whatsapp_x:other.example` or
+    /// `@whatsapp_x:evil:chat.example.com` is no ghost).
     pub fn is_bridge_user(&self, mxid: &str) -> bool {
-        mxid == self.bot_mxid || mxid.starts_with(&self.ghost_prefix)
+        if mxid == self.bot_mxid {
+            return true;
+        }
+        let Some((_, server)) = self.bot_mxid.split_once(':') else { return false };
+        mxid.strip_prefix(&self.ghost_prefix)
+            .and_then(|rest| rest.strip_suffix(server))
+            .and_then(|id| id.strip_suffix(':'))
+            .is_some_and(|id| !id.is_empty() && !id.contains(':'))
     }
 
     /// Whether a local part of ours would fall in this bridge's namespace.
@@ -718,6 +728,9 @@ pub(crate) mod tests {
         assert!(b[0].is_bridge_user("@whatsappbot:chat.example.com"));
         assert!(b[0].is_bridge_user("@whatsapp_46700000000:chat.example.com"));
         assert!(!b[0].is_bridge_user("@alice:chat.example.com"));
+        assert!(!b[0].is_bridge_user("@whatsapp_46700000000:other.example.com"), "another server's user");
+        assert!(!b[0].is_bridge_user("@whatsapp_x:other.example:chat.example.com"));
+        assert!(!b[0].is_bridge_user("@whatsapp_:chat.example.com"));
         assert!(b[0].reserves_localpart("whatsappbot"));
         assert!(b[0].reserves_localpart("whatsapp_1"));
         assert!(!b[0].reserves_localpart("alice"));

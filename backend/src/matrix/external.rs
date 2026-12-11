@@ -222,12 +222,18 @@ pub struct OAuthInfo {
 /// (store-less) client it used.
 pub async fn discover(net: &Net, input: &str) -> Result<(Client, Discovery), String> {
     let server = server_of(input)?;
-    if server.contains("://") {
+    // The homeserver's address: typed, or from the server's well-known,
+    // checked before the SDK sends anything there (an IP literal does not
+    // go through the guarded resolver).
+    let (base, named) = if server.contains("://") {
         let url = Url::parse(&server).map_err(|_| "Not a valid address".to_string())?;
         net.check(&url)?;
-    }
+        (url, None)
+    } else {
+        (well_known_base(net, &server).await?, Some(server.clone()))
+    };
     let client = Client::builder()
-        .server_name_or_homeserver_url(&server)
+        .homeserver_url(base.as_str())
         .http_client(net.http()?)
         .request_config(RequestConfig::new().timeout(Duration::from_secs(30)).disable_retry())
         .build()
@@ -238,8 +244,16 @@ pub async fn discover(net: &Net, input: &str) -> Result<(Client, Discovery), Str
         })?;
     let homeserver = client.homeserver();
     net.check(&homeserver)?;
-    let oauth = match client.oauth().server_metadata().await {
-        Ok(m) => Some(OAuthInfo {
+    let metadata = client.oauth().server_metadata().await.map(|m| match check_metadata(net, &m) {
+        Ok(()) => Some(m),
+        Err(e) => {
+            tracing::info!(error = %e, "Matrix: OAuth metadata names an address Rave may not reach");
+            None
+        }
+    });
+    let oauth = match metadata {
+        Ok(None) => None,
+        Ok(Some(m)) => Some(OAuthInfo {
             issuer: m.issuer.to_string(),
             device_code: m.device_authorization_endpoint.is_some(),
             registration: m.registration_endpoint.is_some(),
@@ -260,11 +274,56 @@ pub async fn discover(net: &Net, input: &str) -> Result<(Client, Discovery), Str
         .await
         .iter()
         .any(|v| !matches!(v, matrix_sdk::sliding_sync::Version::None));
-    let server_name = client.server().and_then(|u| u.host_str().map(str::to_string)).or_else(|| {
+    let server_name = named.or_else(|| client.server().and_then(|u| u.host_str().map(str::to_string))).or_else(|| {
         // A Matrix ID names its server even when the homeserver URL differs.
         input.trim().strip_prefix('@').and_then(|r| r.split_once(':')).map(|(_, s)| s.to_string())
     });
     Ok((client, Discovery { homeserver: homeserver.to_string(), server_name, oauth, password, sliding_sync }))
+}
+
+/// Longest well-known document read.
+const MAX_WELL_KNOWN: usize = 64 * 1024;
+
+/// The client-server API base of `server` (a server name, maybe with a
+/// port): its `/.well-known/matrix/client` `m.homeserver.base_url`, else
+/// `https://server`; checked by the network guard either way.
+async fn well_known_base(net: &Net, server: &str) -> Result<Url, String> {
+    let fallback = Url::parse(&format!("https://{server}")).map_err(|_| "Not a valid server name".to_string())?;
+    net.check(&fallback)?;
+    let mut url = fallback.clone();
+    url.set_path("/.well-known/matrix/client");
+    let found = async {
+        let resp = net.http().ok()?.get(url).timeout(Duration::from_secs(15)).send().await.ok()?;
+        if !resp.status().is_success() || resp.content_length().is_some_and(|n| n as usize > MAX_WELL_KNOWN) {
+            return None;
+        }
+        let body = resp.bytes().await.ok()?;
+        if body.len() > MAX_WELL_KNOWN {
+            return None;
+        }
+        base_url_of(&body)
+    }
+    .await;
+    match found {
+        Some(base) => {
+            net.check(&base)?;
+            Ok(base)
+        }
+        None => Ok(fallback),
+    }
+}
+
+/// `m.homeserver.base_url` of a well-known document.
+fn base_url_of(body: &[u8]) -> Option<Url> {
+    let v: serde_json::Value = serde_json::from_slice(body).ok()?;
+    Url::parse(v["m.homeserver"]["base_url"].as_str()?.trim()).ok()
+}
+
+/// Every address of an OAuth server's metadata that Rave itself sends
+/// requests to (or sends the browser to) must pass the network guard.
+fn check_metadata(net: &Net, m: &matrix_sdk::ruma::api::client::discovery::get_authorization_server_metadata::v1::AuthorizationServerMetadata) -> Result<(), String> {
+    let urls = [Some(&m.issuer), Some(&m.authorization_endpoint), Some(&m.token_endpoint), Some(&m.revocation_endpoint), m.registration_endpoint.as_ref(), m.device_authorization_endpoint.as_ref()];
+    urls.into_iter().flatten().try_for_each(|u| net.check(u))
 }
 
 /// The client metadata Rave registers with an OAuth server.
@@ -604,6 +663,9 @@ impl MatrixManager {
         self.ext.cancel_device_login(user);
         self.fresh_external_dir(user)?;
         let client = self.builder(user, Account::External, &d.homeserver).await?;
+        // The metadata the sign-in uses, checked again (it is fetched anew).
+        let meta = client.oauth().server_metadata().await.map_err(|e| format!("OAuth: {e}"))?;
+        check_metadata(&self.ext.net, &meta)?;
         let reg = client_metadata(ApplicationType::Web, vec![OAuthGrantType::AuthorizationCode { redirect_uris: vec![redirect.clone()] }], client_uri);
         let data = client
             .oauth()
@@ -667,6 +729,7 @@ impl MatrixManager {
             return Err("This homeserver does not offer sign-in with a code".into());
         }
         let meta = probe.oauth().server_metadata().await.map_err(|e| format!("OAuth: {e}"))?;
+        check_metadata(&self.ext.net, &meta)?;
         let endpoint = meta.device_authorization_endpoint.clone().ok_or("no device authorization endpoint")?;
         let token_endpoint = meta.token_endpoint.clone();
         let client_uri = Url::parse(PROJECT_URI).expect("project URI parses");

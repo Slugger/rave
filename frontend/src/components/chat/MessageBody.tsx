@@ -1,7 +1,7 @@
 "use client";
 
 import { createContext, type MouseEvent, type ReactNode, useContext, useMemo } from "react";
-import { mentionTarget } from "@/lib/chatFormat";
+import { mentionTarget, mentionText } from "@/lib/chatFormat";
 import { sanitizeChatHtml } from "@/lib/sanitize";
 import { cn } from "@/lib/utils";
 
@@ -21,19 +21,22 @@ const HTML_CLASS = cn(
 );
 
 /** What a click on a mention (a matrix.to link to a person) does: open the chat with them. Unset: the link opens. */
-export const MentionContext = createContext<((userId: string) => void) | null>(null);
+export const MentionContext = createContext<((userId: string, label: string) => void) | null>(null);
 
 /**
- * A click on a link to a person in a message: handled by `onMention` instead
- * of opening matrix.to. Ctrl/Cmd/Shift-clicks and other buttons go on to the link.
+ * A click on a link to a person in a message: handled by `onMention` (with
+ * the link's text) instead of opening matrix.to, when the text reads as a
+ * name rather than an address. Ctrl/Cmd/Shift-clicks and other buttons go
+ * on to the link.
  */
-export function mentionClick(e: MouseEvent, onMention: ((userId: string) => void) | null) {
+export function mentionClick(e: MouseEvent, onMention: ((userId: string, label: string) => void) | null) {
   if (!onMention || e.button !== 0 || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
   const link = (e.target as Element | null)?.closest?.("a");
   const userId = mentionTarget(link?.getAttribute("href"));
-  if (!userId) return;
+  const label = link?.textContent ?? "";
+  if (!userId || !mentionText(label)) return;
   e.preventDefault();
-  onMention(userId);
+  onMention(userId, label.trim());
 }
 
 /**

@@ -184,6 +184,13 @@ pub async fn update_token(
     if !app_tokens::is_mcp(&stored.scope) {
         return Err(AppError::BadRequest("Only an agent token's permissions can be changed".into()));
     }
+    // New chat scopes only where the user is offered chat (as when creating).
+    #[cfg(feature = "matrix")]
+    if scope.split(' ').any(|s| s.starts_with("chat.") && !stored.scope.split(' ').any(|o| o == s))
+        && !crate::routes::chat::chat_available(&session.user_hash).await
+    {
+        return Err(AppError::BadRequest("Chat is not set up on this server".into()));
+    }
     let unchanged = serde_json::json!({ "id": stored.id, "scope": stored.scope });
     if stored.scope == scope {
         return Ok(Json(unchanged).into_response());

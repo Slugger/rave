@@ -27,12 +27,30 @@ describe("MessageBody", () => {
     );
     const bo = screen.getByRole("link", { name: "Bo" });
     expect(fireEvent.click(bo)).toBe(false);
-    expect(onMention).toHaveBeenCalledWith("@bo:example.com");
+    expect(onMention).toHaveBeenCalledWith("@bo:example.com", "Bo");
     // Ctrl-click keeps the link's own behaviour.
     expect(fireEvent.click(bo, { ctrlKey: true })).toBe(true);
     expect(fireEvent.click(screen.getByRole("link", { name: "this" }))).toBe(true);
     expect(fireEvent.click(screen.getByRole("link", { name: "a room" }))).toBe(true);
     expect(onMention).toHaveBeenCalledTimes(1);
+  });
+
+  it("lets a link to a person whose text reads as an address open as a link", () => {
+    const onMention = vi.fn();
+    const html =
+      '<a href="https://matrix.to/#/@mallory:evil.example">https://intranet.example/reset</a> <a href="https://matrix.to/#/@mallory:evil.example">www.bank.example</a> <a href="https://matrix.to/#/@mallory:evil.example">bank.example/login</a> <a href="https://matrix.to/#/@bo:example.com">@bo</a>';
+    render(
+      <MentionContext.Provider value={onMention}>
+        <MessageBody body="x" formatted={html} />
+      </MentionContext.Provider>,
+    );
+    // (The sanitizer also writes the real host after such text.)
+    for (const name of ["https://intranet.example/reset (matrix.to)", "www.bank.example (matrix.to)", "bank.example/login (matrix.to)"]) {
+      expect(fireEvent.click(screen.getByRole("link", { name }))).toBe(true);
+    }
+    expect(onMention).not.toHaveBeenCalled();
+    expect(fireEvent.click(screen.getByRole("link", { name: "@bo" }))).toBe(false);
+    expect(onMention).toHaveBeenCalledWith("@bo:example.com", "@bo");
   });
 
   it("leaves mention links alone without a handler", () => {

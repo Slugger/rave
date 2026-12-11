@@ -34,6 +34,19 @@ HS_URL=${CHAT_HS_URL:-http://matrix:8008}
 BRIDGE_HOST=${CHAT_BRIDGE_HOST:-}
 BRIDGE_LISTEN=${CHAT_BRIDGE_LISTEN:-0.0.0.0}
 SERVER_NAME=${MATRIX_SERVER_NAME:-chat.internal}
+# It goes into shell, TOML, YAML and JSON below: a host name (letters,
+# digits, dots, hyphens) with an optional port, nothing else.
+case "$SERVER_NAME" in
+  *[!A-Za-z0-9.:-]* | '' | [.:-]* | *..*) server_name_ok=no ;;
+  *) server_name_ok=yes ;;
+esac
+if [ "$server_name_ok" = yes ] && ! printf '%s\n' "$SERVER_NAME" | grep -Eqx '[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?(:[0-9]{1,5})?'; then
+  server_name_ok=no
+fi
+if [ "$server_name_ok" != yes ]; then
+  echo "chat-init: MATRIX_SERVER_NAME must be a host name with an optional :port (letters, digits, dots and hyphens)" >&2
+  exit 1
+fi
 # The account that takes the homeserver's "first user" role (server admin),
 # so no Rave user gets it. Its password stays in /chat-config.
 ADMIN_LOCALPART=_rave_admin

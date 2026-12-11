@@ -363,12 +363,16 @@ administrators are in the [stack guide](../deploy/stack/README.md#chat-beta).
   same WhatsApp or Signal person. By default those are the names people set themselves; Rave
   then shows each user their own Rave contact for a number. `CHAT_CONTACT_NAMES=true` uses the
   names saved in the phone's contacts instead: only for a server where each contact belongs to
-  one user.
+  one user. A Rave contact's name stands in only for a ghost whose ID is that phone number
+  (`@whatsapp_46701234567:…`): someone who merely calls themselves "+46 70 123 45 67" keeps that
+  name, as do WhatsApp's hidden-number (LID), Signal, Telegram and Slack ghosts.
 - **Removing an account** in Settings → Chat signs the bridge out of that network. Unlink the
   device on the phone too if you want to be sure (WhatsApp, Signal: Linked devices).
 - **The bridges' double-puppeting token** (what lets your phone's messages show as yours) can act
   as any user of the internal homeserver. That is how mautrix bridges work, but it means a
-  compromised bridge could read and write as every user's internal chat account.
+  compromised bridge could read and write as every user's internal chat account: every bridge's
+  configuration holds the token, so each bridge is trusted with the whole homeserver. Keep the
+  bridges at the versions a Rave release pins and turn off the ones nobody uses.
 - **Bridge administrators** (`CHAT_BRIDGE_ADMINS`) can run the bridges' admin commands, which
   affect other users' chats and sign-ins on that bridge, not only `delete-portal`.
 - **Backups.** `./rave-stack backup` copies the chat volumes with the rest (see the

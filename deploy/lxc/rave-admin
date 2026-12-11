@@ -1956,6 +1956,16 @@ chat_source() {
   fi
 }
 
+# SHA-256 of the stack's chat scripts at this rave-admin's release (the
+# ones fetched from GitHub for it): deploy/lxc/test.sh fails when they no
+# longer match deploy/stack/chat, so a change there updates them here.
+CHAT_SCRIPT_PINS='init.sh|696510540e8d5019056f385ee3349c7f72ca820742c891611f54f74c22b698c4
+bridge-start.sh|b947a1af9b895470bc81ced1b215c3093d410f4de14b354f5adc51f1f88367c1'
+
+chat_script_pin() { # chat_script_pin <file>: its pinned SHA-256
+  sed -n "s/^$1|//p" <<<"$CHAT_SCRIPT_PINS"
+}
+
 # Fetch init.sh and bridge-start.sh of the installed release. Checked as
 # refresh_self checks rave-admin: a shell script that parses, and one that
 # knows the LXC install's settings. Prints "changed" when one is new.
@@ -1974,6 +1984,15 @@ chat_fetch_scripts() {
     if [[ $(head -n 1 "$tmp") != '#!/bin/sh' ]] || ! sh -n "$tmp" 2>/dev/null; then
       rm -f "$tmp"
       die "$src/$f is not the script"
+    fi
+    # From the release (not a source given in RAVE_CHAT_SOURCE or
+    # RAVE_SOURCE): it must be the script this rave-admin knows.
+    if [[ -z ${RAVE_CHAT_SOURCE:-}${RAVE_SOURCE:-} ]] && grep -q 'CHAT_CONFIG_DIR' "$tmp" \
+      && [[ $(sha256sum "$tmp" | cut -d' ' -f1) != "$(chat_script_pin "$f")" ]]; then
+      rm -f "$tmp"
+      [[ -f $CHAT_LIB/$f ]] || die "$src/$f does not match the checksum this rave-admin knows: update Rave (rave-admin update) and try again"
+      note "$src/$f does not match the checksum this rave-admin knows; keeping the one in $CHAT_LIB"
+      continue
     fi
     if ! grep -q 'CHAT_CONFIG_DIR' "$tmp"; then
       rm -f "$tmp"

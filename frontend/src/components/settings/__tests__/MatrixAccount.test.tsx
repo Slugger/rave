@@ -104,6 +104,26 @@ describe("Settings → Chat → Your Matrix account", () => {
     await waitFor(() => expect(toast.success).toHaveBeenCalledWith("Matrix account connected"));
   });
 
+  it("does not send the browser to a sign-in address that is not http(s)", async () => {
+    const assign = vi.fn();
+    vi.stubGlobal("location", { ...window.location, assign });
+    stubChatServer({
+      "GET /chat/state": () => json(200, EXTERNAL_MODE),
+      "POST /chat/connect/discover": () => json(200, DISCOVERY),
+      "POST /chat/connect/oauth/start": () => json(200, { url: "javascript:alert(1)" }),
+    });
+    renderSettings();
+    fireEvent.click(await screen.findByTestId("matrix-connect"));
+    const dialog = await screen.findByTestId("matrix-connect-dialog");
+    fireEvent.change(within(dialog).getByLabelText("Matrix ID or server"), { target: { value: "example.org" } });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Continue" }));
+    await within(dialog).findByTestId("matrix-methods");
+    fireEvent.click(within(dialog).getByRole("button", { name: "Sign in with example.org" }));
+    await waitFor(() => expect(toast.error).toHaveBeenCalled());
+    expect(assign).not.toHaveBeenCalled();
+    vi.unstubAllGlobals();
+  });
+
   it("says when the server lacks sliding sync, and hides browser sign-in without https", async () => {
     stubChatServer({
       "GET /chat/state": () => json(200, EXTERNAL_MODE),

@@ -309,6 +309,23 @@ pub fn without_keys(v: &mut Value) {
     }
 }
 
+/// Whether a content key is a bridge marker (`com.beeper.*`, `fi.mau.*`).
+pub fn is_marker(key: &str) -> bool {
+    key.starts_with("com.beeper.") || key.starts_with("fi.mau.")
+}
+
+/// Takes the bridge markers off `content` (and its edit's `m.new_content`):
+/// for messages whose sender is no bridge, which must not pass for a call,
+/// a system line or someone else's name and picture.
+pub fn strip_markers(content: &mut Value) {
+    if let Some(c) = content.as_object_mut() {
+        c.retain(|k, _| !is_marker(k));
+        if let Some(new) = c.get_mut("m.new_content").and_then(Value::as_object_mut) {
+            new.retain(|k, _| !is_marker(k));
+        }
+    }
+}
+
 /// Adds the raw content's fields the SDK's message type does not keep
 /// (bridge markers) to `content`; not the text (the SDK's is without the
 /// reply fallback), relations, edits or mentions.
@@ -353,6 +370,10 @@ mod tests {
     #[test]
     fn profile_and_its_fallback() {
         let c = json!({"com.beeper.per_message_profile": {"id": "B01", "displayname": "Deploy bot", "avatar_url": "mxc://example.com/abc", "has_fallback": true}});
+        let mut stripped = json!({"msgtype": "m.text", "body": "hi", "com.beeper.per_message_profile": {"id": "x"}, "fi.mau.whatsapp.undecryptable": true,
+            "com.beeper.action_message": {"type": "call"}, "m.new_content": {"body": "hi", "com.beeper.per_message_profile": {"id": "x"}}});
+        strip_markers(&mut stripped);
+        assert_eq!(stripped, json!({"msgtype": "m.text", "body": "hi", "m.new_content": {"body": "hi"}}));
         let p = profile(&c).unwrap();
         assert_eq!((p.id.as_str(), p.name.as_deref(), p.avatar.as_deref()), ("B01", Some("Deploy bot"), Some("mxc://example.com/abc")));
         let mut body = Some("Deploy bot: build 12 passed".to_string());

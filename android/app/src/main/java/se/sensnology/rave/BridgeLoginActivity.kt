@@ -65,6 +65,8 @@ class BridgeLoginActivity : ComponentActivity() {
     /** The `window` property the extract script's result lands in (per sign-in). */
     private val key = "__raveLogin" + UUID.randomUUID().toString().replace("-", "")
     @Volatile private var pageUrl: String? = null
+    /** What the status line says after the host (the hint, then the fields found). */
+    private var statusText = ""
     private var localStorage: Map<String, String> = emptyMap()
     private var extracted: Map<String, String> = emptyMap()
     private val headers = ArrayList<Pair<String, Map<String, String>>>()
@@ -100,7 +102,7 @@ class BridgeLoginActivity : ComponentActivity() {
         }
         findViewById<TextView>(R.id.login_title).text = getString(R.string.bridge_login_title, req.name)
         status = findViewById(R.id.login_status)
-        status.text = getString(R.string.bridge_login_hint)
+        setStatus(getString(R.string.bridge_login_hint))
         progress = findViewById(R.id.login_progress)
         findViewById<ImageButton>(R.id.login_cancel).setOnClickListener { finishWith(RESULT_CANCELED) }
         findViewById<Button>(R.id.login_done).setOnClickListener { pollOnce { finishWith(RESULT_OK) } }
@@ -188,6 +190,13 @@ class BridgeLoginActivity : ComponentActivity() {
         override fun onPageStarted(view: WebView, url: String?, favicon: Bitmap?) {
             pageUrl = url
             progress.visibility = View.VISIBLE
+            setStatus(statusText)
+        }
+
+        override fun doUpdateVisitedHistory(view: WebView, url: String?, isReload: Boolean) {
+            // Pages that change their address without loading (single-page sign-ins).
+            pageUrl = url
+            setStatus(statusText)
         }
 
         override fun onPageFinished(view: WebView, url: String?) {
@@ -244,9 +253,15 @@ class BridgeLoginActivity : ComponentActivity() {
             val found = current()
             val required = req.fields.count { it.required }
             val have = req.fields.count { it.required && found.containsKey(it.id) }
-            if (required > 0) status.text = getString(R.string.bridge_login_progress, have, required)
+            if (required > 0) setStatus(getString(R.string.bridge_login_progress, have, required))
             then(BridgeLogin.isComplete(req, found))
         }
+    }
+
+    /** The status line: the host of the page shown, then [text]. */
+    private fun setStatus(text: String) {
+        statusText = text
+        status.text = BridgeLogin.statusLine(BridgeLogin.shownHost(pageUrl), text)
     }
 
     private fun current(): Map<String, String> {

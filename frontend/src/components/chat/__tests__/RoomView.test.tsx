@@ -100,13 +100,17 @@ describe("RoomView", () => {
         ],
         previews_event: "$edit2",
       }),
+      msg(3, {
+        body: "https://evil.example/login",
+        link_previews: [{ index: 0, url: "https://evil.example/login", title: "Confirm your account", description: null, site: "bank.example", image: null }],
+      }),
     ]);
     await screen.findByText("A page");
     expect(screen.queryByText(/400x216px image/)).toBeNull();
     expect(screen.getAllByText("https://example.com/a").length).toBeGreaterThan(0);
     // Only http(s) links get a card (the server drops others too).
     const cards = screen.getAllByTestId("chat-link-preview");
-    expect(cards).toHaveLength(1);
+    expect(cards).toHaveLength(2);
     const card = cards[0] as HTMLAnchorElement;
     expect(card.href).toBe("https://example.com/b");
     expect(card.rel).toBe("noopener noreferrer");
@@ -114,7 +118,10 @@ describe("RoomView", () => {
     const img = within(card).getByTestId("chat-link-preview-image") as HTMLImageElement;
     expect(img.src).toContain(`/chat/rooms/${enc}/media/${encodeURIComponent("$edit2")}?preview=0`);
     expect(img.getAttribute("loading")).toBe("lazy");
-    expect(within(card).getByText("Example")).toBeTruthy();
+    expect(within(card).getByTestId("chat-link-preview-host").textContent).toBe("example.com");
+    expect(within(card).getByText("· Example")).toBeTruthy();
+    // The site name is the sender's word: the address the card opens is always shown.
+    expect(within(cards[1]).getByTestId("chat-link-preview-host").textContent).toBe("evil.example");
   });
 
   it("shows a message still being sent (no event id yet) as a message, not in the editor", async () => {
@@ -349,10 +356,10 @@ describe("RoomView", () => {
       "POST /chat/viewing": () => json(200, { status: "ok" }),
       "GET /chat/rooms": () => json(200, { rooms: [ROOM, { ...ROOM, id: dmRoom, name: "Bo", is_group: false }], invite_list: [] }),
       "POST /chat/direct": (body) => {
-        const b = body as { user_id: string };
-        return b.user_id === "@cy:example.com"
-          ? json(422, { error: { code: "CHAT_DIRECT_UNSUPPORTED", message: "no", status: 422 } })
-          : json(200, { room: dmRoom, created: true, joined: true });
+        const b = body as { user_id: string; create: boolean };
+        if (b.user_id === "@cy:example.com") return json(422, { error: { code: "CHAT_DIRECT_UNSUPPORTED", message: "no", status: 422 } });
+        // No chat yet: found only when asked to start one.
+        return b.create ? json(200, { room: dmRoom, created: true, joined: true }) : json(200, { room: null, created: false, joined: false });
       },
     });
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -368,8 +375,11 @@ describe("RoomView", () => {
       if (directCalls().length === 0) fireEvent.click(screen.getByRole("link", { name: "@whatsapp_bo:chat.example.com" }));
       expect(directCalls()).toHaveLength(1);
     });
+    expect(JSON.parse(String((directCalls()[0][1] as RequestInit).body))).toEqual({ user_id: "@whatsapp_bo:chat.example.com", room: ROOM.id, create: false });
+    // A new chat is started only after the user says so.
+    fireEvent.click(await screen.findByTestId("chat-direct-start"));
     await waitFor(() => expect(useUiStore.getState().chatRoomId).toBe(dmRoom));
-    expect(JSON.parse(String((directCalls()[0][1] as RequestInit).body))).toEqual({ user_id: "@whatsapp_bo:chat.example.com", room: ROOM.id });
+    expect(JSON.parse(String((directCalls()[1][1] as RequestInit).body))).toEqual({ user_id: "@whatsapp_bo:chat.example.com", room: ROOM.id, create: true });
 
     fireEvent.click(screen.getByRole("link", { name: "@cy:example.com" }));
     await waitFor(() => expect(toast.error).toHaveBeenCalledWith("Rave cannot start a chat with this person"));
@@ -404,7 +414,9 @@ describe("RoomView", () => {
       expect(directCalls()).toHaveLength(1);
     });
     await waitFor(() => expect(useUiStore.getState().chatRoomId).toBe(dmRoom));
-    expect(JSON.parse(String((directCalls()[0][1] as RequestInit).body))).toEqual({ user_id: "@whatsapp_bo:chat.example.com", room: ROOM.id });
+    // An existing chat opens without asking.
+    expect(JSON.parse(String((directCalls()[0][1] as RequestInit).body))).toEqual({ user_id: "@whatsapp_bo:chat.example.com", room: ROOM.id, create: false });
+    expect(screen.queryByTestId("chat-direct-confirm")).toBeNull();
   });
 });
 

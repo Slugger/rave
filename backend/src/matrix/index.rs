@@ -32,10 +32,7 @@ use futures::StreamExt;
 use matrix_sdk::event_handler::RawEvent;
 use matrix_sdk::media::{MediaFormat, MediaRequestParameters};
 use matrix_sdk::room::MessagesOptions;
-use matrix_sdk::ruma::api::client::authenticated_media;
 use matrix_sdk::ruma::api::error::ErrorKind;
-use matrix_sdk::ruma::api::Metadata;
-use matrix_sdk::ruma::events::room::MediaSource;
 use matrix_sdk::ruma::events::AnySyncTimelineEvent;
 use matrix_sdk::ruma::{EventId, RoomId};
 use matrix_sdk::{Client, Room, RoomState};
@@ -818,7 +815,7 @@ impl Indexer {
         let Some(source) = super::media::source(&v["content"]) else { return FileOutcome::Done };
         // `info.size` is the sender's word: ask the homeserver before
         // downloading a file larger than Tika takes.
-        match tokio::time::timeout(REQUEST_TIMEOUT, self.served_size(&source)).await {
+        match tokio::time::timeout(REQUEST_TIMEOUT, super::media::served_size(&self.client, &source)).await {
             Ok(Ok(Some(n))) if tika.allows(&ct, n) => {}
             Ok(Ok(_)) => return FileOutcome::Done,
             Ok(Err(e)) => {
@@ -857,36 +854,6 @@ impl Indexer {
                 FileOutcome::Retry
             }
         }
-    }
-
-    /// The size of a file as its homeserver serves it (`Content-Length`),
-    /// from the response headers only (the body is not read); `None` when
-    /// it does not say.
-    async fn served_size(&self, source: &MediaSource) -> Result<Option<u64>, String> {
-        let uri = match source {
-            MediaSource::Plain(uri) => uri,
-            MediaSource::Encrypted(file) => &file.url,
-        };
-        let (server, media_id) = uri.parts().map_err(|e| e.to_string())?;
-        let token = self.client.access_token().ok_or("not signed in")?;
-        let versions = self.client.supported_versions().await.map_err(|e| e.to_string())?;
-        let path = if authenticated_media::get_content::v1::Request::PATH_BUILDER.is_supported(&versions) {
-            "_matrix/client/v1/media/download"
-        } else {
-            "_matrix/media/v3/download"
-        };
-        let mut url = self.client.homeserver();
-        url.path_segments_mut()
-            .map_err(|_| "bad homeserver URL".to_string())?
-            .pop_if_empty()
-            .extend(path.split('/'))
-            .push(server.as_str())
-            .push(media_id);
-        let resp = self.client.http_client().raw().get(url).bearer_auth(token).send().await.map_err(|e| e.to_string())?;
-        if !resp.status().is_success() {
-            return Err(format!("status {}", resp.status()));
-        }
-        Ok(resp.content_length())
     }
 }
 

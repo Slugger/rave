@@ -38,11 +38,54 @@ fn synced_recently(state: &super::worker::SyncState, now: i64) -> bool {
     state.last_ok.is_some_and(|t| now - t <= super::sync::SYNC_INTERVAL_SECS as i64)
 }
 
+/// `host[:port]` of an origin or `Host` value, lower case, without the
+/// scheme's default port.
+fn authority(scheme: &str, host_port: &str) -> String {
+    let a = host_port.trim().to_ascii_lowercase();
+    match (scheme, a.rsplit_once(':')) {
+        ("https", Some((h, "443"))) | ("http", Some((h, "80"))) => h.to_string(),
+        _ => a,
+    }
+}
+
+/// Whether a WebSocket upgrade comes from this server's own pages: no
+/// `Origin` (not a browser), or one naming the host the request was sent to
+/// (`Host`, or `X-Forwarded-Host` behind a proxy) or the configured public
+/// origin (`WEBAUTHN_RP_ORIGIN`). Another site's page must not open a socket
+/// with the user's cookies (SameSite can be off in the demo).
+fn origin_allowed(headers: &axum::http::HeaderMap, public_origin: Option<&str>) -> bool {
+    let Some(origin) = headers.get(axum::http::header::ORIGIN) else { return true };
+    let Ok(origin) = origin.to_str() else { return false };
+    let Ok(url) = url::Url::parse(origin.trim()) else { return false };
+    let Some(host) = url.host_str() else { return false };
+    let scheme = url.scheme();
+    let mine = authority(scheme, &match url.port() {
+        Some(p) => format!("{host}:{p}"),
+        None => host.to_string(),
+    });
+    if public_origin.and_then(|o| url::Url::parse(o.trim()).ok()).is_some_and(|p| p.origin() == url.origin()) {
+        return true;
+    }
+    let header = |name: &str| headers.get(name).and_then(|v| v.to_str().ok()).map(|v| v.split(',').next().unwrap_or("").to_string());
+    [header("x-forwarded-host"), header("host")].into_iter().flatten().any(|h| !h.is_empty() && authority(scheme, &h) == mine)
+}
+
 pub async fn ws_handler(
     ws: WebSocketUpgrade,
     headers: axum::http::HeaderMap,
     services: crate::routes::AppServices,
 ) -> Response {
+    // Refused where session cookies go along cross-site (the demo with
+    // DEMO_COOKIE_SAMESITE=none); elsewhere SameSite keeps them home, and a
+    // proxy that rewrites Host without X-Forwarded-Host must not cut the
+    // app off its live updates.
+    if !origin_allowed(&headers, services.config.webauthn_rp_origin.as_deref()) {
+        let demo = &services.config.demo;
+        if demo.mode && demo.cookie_samesite.trim().eq_ignore_ascii_case("none") {
+            return (axum::http::StatusCode::FORBIDDEN, "Not from this site").into_response();
+        }
+        tracing::debug!("WebSocket from another origin than the Host header names (SameSite cookies keep it signed out)");
+    }
     let crate::routes::AppServices {
         store,
         transport,
@@ -275,7 +318,27 @@ async fn handle_socket_multi_account(
 #[cfg(test)]
 mod tests {
     use super::super::worker::SyncState;
-    use super::synced_recently;
+    use super::{origin_allowed, synced_recently};
+
+    #[test]
+    fn websocket_origins() {
+        let h = |pairs: &[(&'static str, &str)]| {
+            let mut m = axum::http::HeaderMap::new();
+            for (k, v) in pairs {
+                m.insert(*k, v.parse().unwrap());
+            }
+            m
+        };
+        assert!(origin_allowed(&h(&[("host", "mail.example.com")]), None), "no Origin: not a browser");
+        assert!(origin_allowed(&h(&[("origin", "https://mail.example.com"), ("host", "mail.example.com")]), None));
+        assert!(origin_allowed(&h(&[("origin", "https://mail.example.com"), ("host", "mail.example.com:443")]), None));
+        assert!(origin_allowed(&h(&[("origin", "http://192.168.1.5:8080"), ("host", "192.168.1.5:8080")]), None));
+        assert!(origin_allowed(&h(&[("origin", "https://mail.example.com"), ("host", "rave:3001"), ("x-forwarded-host", "mail.example.com")]), None), "behind a proxy");
+        assert!(origin_allowed(&h(&[("origin", "https://mail.example.com"), ("host", "rave:3001")]), Some("https://mail.example.com")), "the configured origin");
+        assert!(!origin_allowed(&h(&[("origin", "https://evil.example"), ("host", "mail.example.com")]), None));
+        assert!(!origin_allowed(&h(&[("origin", "http://mail.example.com"), ("host", "mail.example.com:443")]), None), "another scheme's port");
+        assert!(!origin_allowed(&h(&[("origin", "null"), ("host", "mail.example.com")]), None));
+    }
 
     /// A client connecting right after a sync (the one sign-in starts) is told
     /// to reload; after a quiet round it is not.

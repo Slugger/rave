@@ -56,7 +56,11 @@ export function LinkPreviewCard({ room, eventId, preview }: { room: string; even
       <span className="block px-2.5 py-1.5">
         <span className="flex items-center gap-1 text-[11px] text-muted-foreground">
           <ExternalLink className="size-3 shrink-0" aria-hidden />
-          <span className="truncate">{preview.site || host}</span>
+          {/* The address it opens, always: the site name is the sender's word. */}
+          <span className="shrink-0 font-medium" data-testid="chat-link-preview-host">
+            {host}
+          </span>
+          {preview.site && preview.site.toLowerCase() !== host.toLowerCase() && <span className="truncate">· {preview.site}</span>}
         </span>
         {preview.title && <span className="line-clamp-2 block text-sm font-medium text-foreground">{preview.title}</span>}
         {preview.description && <span className="line-clamp-3 block text-xs text-muted-foreground">{preview.description}</span>}

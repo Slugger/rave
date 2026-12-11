@@ -36,6 +36,30 @@ const CHAT_TAGS = [
 /** Links only to the web and mail. */
 const CHAT_LINK = /^(?:https?|mailto):/i;
 
+/** Link text that reads as an address: with a scheme, `www.`, or a domain (and maybe a path). */
+const ADDRESS_TEXT = /^(?:[a-z][a-z0-9+.-]*:\/\/\S+|www\.\S+|[^\s@/]+\.[a-z]{2,}(?:[:/?#]\S*)?)$/i;
+
+const bareHost = (h: string) => h.toLowerCase().replace(/^www\./, "");
+
+/**
+ * The host a link's text names when it reads as an address and that host is
+ * not the one the link opens, else null: `<a href="https://evil.example">
+ * https://bank.example</a>` names bank.example.
+ */
+export function misleadingHost(text: string, href: string): string | null {
+  const t = text.trim();
+  if (!ADDRESS_TEXT.test(t)) return null;
+  let shown: string, real: string;
+  try {
+    shown = new URL(/^[a-z][a-z0-9+.-]*:\/\//i.test(t) ? t : `https://${t}`).hostname;
+    real = new URL(href).hostname;
+  } catch {
+    return null;
+  }
+  if (!real || bareHost(shown) === bareHost(real)) return null;
+  return real;
+}
+
 type Purifier = ReturnType<typeof DOMPurify>;
 let chatPurifier: Purifier | null = null;
 
@@ -58,6 +82,13 @@ function getChatPurifier(): Purifier {
     if (el.hasAttribute("href")) {
       el.setAttribute("target", "_blank");
       el.setAttribute("rel", "noopener noreferrer");
+      // Text that reads as another address than the link's: the real host
+      // after it (the app and the phone show no status bar to check).
+      const real = misleadingHost(el.textContent ?? "", el.getAttribute("href") ?? "");
+      if (real) {
+        el.setAttribute("title", el.getAttribute("href") ?? "");
+        el.appendChild(el.ownerDocument.createTextNode(` (${real})`));
+      }
     }
   });
   chatPurifier = p;

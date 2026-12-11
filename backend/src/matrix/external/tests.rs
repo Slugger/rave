@@ -134,6 +134,7 @@ fn manager(dir: &std::path::Path, net: Net) -> Arc<MatrixManager> {
         db: Arc::new(crate::db::pool::DbPoolManager::new(dir.to_string_lossy().into_owned(), 2, std::time::Duration::from_secs(600), 10)),
         rebuilds: std::sync::Mutex::new(HashMap::new()),
         ext: External::new(net, true, None),
+        demo: false,
     })
 }
 
@@ -155,6 +156,35 @@ async fn discovery_finds_oauth_password_and_sliding_sync() {
     assert!(d.password && d.sliding_sync);
     // Without the private host allowed, nothing is fetched.
     assert!(discover(&Net::allowing("").unwrap(), &base).await.is_err());
+}
+
+#[test]
+fn well_known_and_oauth_addresses_pass_the_guard() {
+    assert_eq!(base_url_of(br#"{"m.homeserver": {"base_url": "https://matrix.example.org"}}"#).unwrap().as_str(), "https://matrix.example.org/");
+    assert!(base_url_of(b"{}").is_none());
+    assert!(base_url_of(b"not json").is_none());
+    // A well-known pointing at a private address is refused before any request.
+    let none = Net::allowing("").unwrap();
+    assert!(none.check(&base_url_of(br#"{"m.homeserver": {"base_url": "http://10.0.0.5:8080"}}"#).unwrap()).is_err());
+    assert!(none.check(&base_url_of(br#"{"m.homeserver": {"base_url": "https://10.0.0.5"}}"#).unwrap()).is_err());
+    let meta = |token: &str| {
+        serde_json::from_value::<matrix_sdk::ruma::api::client::discovery::get_authorization_server_metadata::v1::AuthorizationServerMetadata>(json!({
+            "issuer": "https://auth.example.org/",
+            "authorization_endpoint": "https://auth.example.org/authorize",
+            "token_endpoint": token,
+            "revocation_endpoint": "https://auth.example.org/revoke",
+            "registration_endpoint": "https://auth.example.org/register",
+            "response_types_supported": ["code"],
+            "response_modes_supported": ["query", "fragment"],
+            "grant_types_supported": ["authorization_code", "refresh_token"],
+            "prompt_values_supported": ["create"],
+            "code_challenge_methods_supported": ["S256"],
+        }))
+        .unwrap()
+    };
+    assert!(check_metadata(&none, &meta("https://auth.example.org/token")).is_ok());
+    assert!(check_metadata(&none, &meta("https://192.168.1.10/token")).is_err(), "a private token endpoint");
+    assert!(check_metadata(&none, &meta("http://auth.example.org/token")).is_err(), "plain http");
 }
 
 #[tokio::test]

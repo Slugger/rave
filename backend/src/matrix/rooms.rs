@@ -48,11 +48,19 @@ type Found = (((String, Value), Shown), u64);
 type PaginatedSlot = std::sync::Arc<tokio::sync::Mutex<Option<(Instant, Option<Found>)>>>;
 
 /// A loaded event as [`Found`], or `None` if it shows nothing.
-fn found(ev: &matrix_sdk::deserialized_responses::TimelineEvent) -> Option<Found> {
-    let v: Value = ev.raw().deserialize_as().ok()?;
+fn found(ev: &matrix_sdk::deserialized_responses::TimelineEvent, trusts: &dyn Fn(&str) -> bool) -> Option<Found> {
+    let mut v: Value = ev.raw().deserialize_as().ok()?;
+    vet_event(&mut v, trusts);
     let shown = event_shown(&v, ev.kind.is_utd())?;
     let ts = v["origin_server_ts"].as_u64()?;
     Some((((v["sender"].as_str()?.to_string(), v["type"].clone()), shown), ts))
+}
+
+/// An event without bridge markers unless `trusts` its sender.
+fn vet_event(event: &mut Value, trusts: &dyn Fn(&str) -> bool) {
+    if !event["sender"].as_str().is_some_and(trusts) {
+        super::special::strip_markers(&mut event["content"]);
+    }
 }
 
 /// A bridge state event: the network and, if the bridge says, the room type
@@ -353,6 +361,13 @@ pub struct RoomMeta {
     names: Option<std::sync::Arc<super::names::ContactNames>>,
     /// An external account: its homeserver's name (shown with its rooms).
     external: Option<String>,
+    /// The configured bridges (internal mode, main account): only their
+    /// bots and ghosts (and the user's own double puppet) mark messages and
+    /// rooms (see [`Self::trusts_markers`]).
+    bridges: Option<std::sync::Arc<super::bridges::BridgeLogins>>,
+    /// The public demo: everyone on the internal homeserver is trusted
+    /// (the seed's made-up bridged rooms; visitors cannot send raw content).
+    trust_internal: bool,
     /// Rooms paged back for their last message: when, and what was found.
     paginated: Mutex<HashMap<OwnedRoomId, PaginatedSlot>>,
     /// How many rooms page back at once.
@@ -377,6 +392,8 @@ impl RoomMeta {
             profiles: Mutex::new(HashMap::new()),
             names,
             external: None,
+            bridges: None,
+            trust_internal: false,
             paginated: Mutex::new(HashMap::new()),
             paginating: tokio::sync::Semaphore::new(LAST_PARALLEL),
             members_asked: Mutex::new(HashMap::new()),
@@ -405,6 +422,41 @@ impl RoomMeta {
         self
     }
 
+    /// The configured bridges whose markers count (see [`Self::trusts_markers`]).
+    pub fn bridges(mut self, bridges: std::sync::Arc<super::bridges::BridgeLogins>) -> Self {
+        self.bridges = Some(bridges);
+        self
+    }
+
+    /// Trust every sender's markers on the internal homeserver (the demo).
+    pub fn trust_internal(mut self) -> Self {
+        self.trust_internal = true;
+        self
+    }
+
+    /// Whether bridge markers (`com.beeper.*`, `fi.mau.*`: a per-message
+    /// name and picture, a call or system line, `m.bridge` and the room's
+    /// features) from `sender` count: a configured bridge's bot or ghost, or
+    /// the user (their double puppet) on the internal homeserver. Never on an
+    /// external account, where anyone in a room could send them.
+    pub fn trusts_markers(&self, sender: &str) -> bool {
+        let Some(b) = self.bridges.as_ref().filter(|_| self.external.is_none()) else { return false };
+        self.trust_internal || b.bridge_of(sender).is_some() || self.client.user_id().is_some_and(|u| u.as_str() == sender)
+    }
+
+    /// `content` from `sender` without bridge markers unless they count.
+    pub fn vet_content(&self, sender: &str, content: &mut Value) {
+        if !self.trusts_markers(sender) {
+            super::special::strip_markers(content);
+        }
+    }
+
+    /// An event (`{sender, content, ...}`) without bridge markers unless
+    /// its sender's count.
+    pub fn vet_event(&self, event: &mut Value) {
+        vet_event(event, &|s| self.trusts_markers(s));
+    }
+
     /// A person's or room's name, or the user's contact name for it when it
     /// is a phone number (see [`super::names`]). WhatsApp's " (WA)" suffix
     /// goes: ghosts named before the stack dropped it keep it until the
@@ -429,7 +481,28 @@ impl RoomMeta {
             return Some(n);
         }
         let name = room.cached_display_name()?.to_string();
-        Some(self.contact_name(name, None).await)
+        // A phone-number name becomes a contact name only through the one
+        // person the room is a chat with (see [`super::names`]): never on
+        // the name's say-so alone.
+        let who = self.chat_partner(room).await;
+        Some(self.contact_name(name, who.as_ref().map(|u| u.as_str())).await)
+    }
+
+    /// The one other person (not the user, not a bridge bot) of a direct
+    /// chat: its direct target, else its only hero. `None` for groups.
+    async fn chat_partner(&self, room: &Room) -> Option<matrix_sdk::ruma::OwnedUserId> {
+        let bots = self.bots_of(room).await;
+        let skip = |u: &UserId| self.is_own(u.as_str()) || bots.iter().any(|b| b == u.as_str());
+        let targets: Vec<_> = room.direct_targets().into_iter().filter_map(|t| t.into_user_id()).filter(|u| !skip(u)).collect();
+        let people = if targets.is_empty() {
+            room.heroes().await.into_iter().map(|h| h.user_id).filter(|u| !skip(u)).collect()
+        } else {
+            targets
+        };
+        match people.as_slice() {
+            [one] => Some(one.clone()),
+            _ => None,
+        }
     }
 
     /// A person's name in a room for a room title: `hint` (their membership's
@@ -760,6 +833,9 @@ impl RoomMeta {
                     RawAnySyncOrStrippedState::Sync(r) => r.json().get(),
                     RawAnySyncOrStrippedState::Stripped(r) => r.json().get(),
                 };
+                if !self.state_trusted(json) {
+                    continue;
+                }
                 found.info = found.info.or_else(|| bridge_info(json));
                 found.features = found.features.or_else(|| features(json));
             }
@@ -768,9 +844,9 @@ impl RoomMeta {
         if found.info.is_none() && self.fetch_bridge_state {
             match self.client.send(get_state_events::v3::Request::new(room.room_id().to_owned())).await {
                 Ok(resp) => {
-                    for r in &resp.room_state {
-                        found.info = found.info.or_else(|| bridge_info(r.json().get()));
-                        found.features = found.features.or_else(|| features(r.json().get()));
+                    for r in resp.room_state.iter().map(|r| r.json().get()).filter(|j| self.state_trusted(j)) {
+                        found.info = found.info.or_else(|| bridge_info(r));
+                        found.features = found.features.or_else(|| features(r));
                     }
                     known = true;
                 }
@@ -781,6 +857,13 @@ impl RoomMeta {
             self.bridged.lock().unwrap().insert(room.room_id().to_owned(), found.clone());
         }
         found
+    }
+
+    /// Whether a bridge state event (`m.bridge`, room features) counts: set
+    /// by a configured bridge (see [`Self::trusts_markers`]), so that a room
+    /// admin cannot relabel a room or turn its actions off.
+    fn state_trusted(&self, event_json: &str) -> bool {
+        serde_json::from_str::<Value>(event_json).ok().and_then(|v| v["sender"].as_str().map(|s| self.trusts_markers(s))).unwrap_or(false)
     }
 
     /// The bridge's `com.beeper.room_features` content for a room, or `None`.
@@ -810,7 +893,8 @@ impl RoomMeta {
     async fn last(&self, room: &Room) -> Option<(Value, u64)> {
         let latest = match room.latest_event() {
             LatestEventValue::Remote(ev) => {
-                let v: Value = ev.raw().deserialize_as().unwrap_or_default();
+                let mut v: Value = ev.raw().deserialize_as().unwrap_or_default();
+                self.vet_event(&mut v);
                 let shown = event_shown(&v, ev.kind.is_utd()).or_else(|| edit_shown(&v));
                 let ts = v["origin_server_ts"].as_u64();
                 v["sender"].as_str().map(|s| (s.to_string(), v["type"].clone())).zip(shown).zip(ts)
@@ -855,12 +939,13 @@ impl RoomMeta {
         let mut edits: HashMap<String, Shown> = HashMap::new();
         cache
             .rfind_map_event_in_memory_by(|ev| {
-                let v: Value = ev.raw().deserialize_as().ok()?;
+                let mut v: Value = ev.raw().deserialize_as().ok()?;
+                self.vet_event(&mut v);
                 if let (Some(target), Some(shown)) = (v["content"]["m.relates_to"]["event_id"].as_str(), edit_shown(&v)) {
                     edits.entry(target.to_string()).or_insert(shown);
                     return None;
                 }
-                let (head, ts) = found(ev)?;
+                let (head, ts) = found(ev, &|s| self.trusts_markers(s))?;
                 match v["event_id"].as_str().and_then(|id| edits.remove(id)) {
                     Some(edited) => Some(((head.0, edited), ts)),
                     None => Some((head, ts)),
@@ -905,7 +990,7 @@ impl RoomMeta {
                     }
                 };
                 // Newest first.
-                if let Some(f) = outcome.events.iter().find_map(found) {
+                if let Some(f) = outcome.events.iter().find_map(|e| found(e, &|s| self.trusts_markers(s))) {
                     return Some(f);
                 }
                 if outcome.reached_start {
@@ -1260,16 +1345,25 @@ mod tests {
         let ev = |v: Value| TimelineEvent::from_plaintext(Raw::from_json(serde_json::value::to_raw_value(&v).unwrap()));
         // History a bridge copied keeps the time it was sent on the network.
         let old = ev(json!({"type": "m.room.message", "event_id": "$m", "sender": "@whatsapp_1:chat.example.com", "origin_server_ts": 1_600_000_000_000u64, "content": {"msgtype": "m.text", "body": "hi"}}));
-        let (((sender, etype), shown), ts) = found(&old).unwrap();
+        let (((sender, etype), shown), ts) = found(&old, &|_| true).unwrap();
         assert_eq!((sender.as_str(), etype, shown.body.as_deref(), ts), ("@whatsapp_1:chat.example.com", json!("m.room.message"), Some("hi"), 1_600_000_000_000));
         // Joins, bridge setup and other state give no time.
         let join = ev(json!({"type": "m.room.member", "event_id": "$j", "state_key": "@anna:chat.example.com", "sender": "@anna:chat.example.com", "origin_server_ts": 1_700_000_000_000u64, "content": {"membership": "join"}}));
-        assert!(found(&join).is_none());
+        assert!(found(&join, &|_| true).is_none());
         let bridge = ev(json!({"type": "m.bridge", "event_id": "$b", "state_key": "x", "sender": "@whatsappbot:chat.example.com", "origin_server_ts": 1_700_000_000_000u64, "content": {"protocol": {"id": "whatsapp"}}}));
-        assert!(found(&bridge).is_none());
+        assert!(found(&bridge, &|_| true).is_none());
         // Without a time the event is not used for the list.
         let no_ts = ev(json!({"type": "m.room.message", "event_id": "$n", "sender": "@bob:chat.example.com", "content": {"msgtype": "m.text", "body": "x"}}));
-        assert!(found(&no_ts).is_none());
+        assert!(found(&no_ts, &|_| true).is_none());
+        // A bridge's call notice is a call; the same from anyone else (an
+        // external account's room) is the plain message it says.
+        let call = |sender: &str| ev(json!({"type": "m.room.message", "event_id": "$c", "sender": sender, "origin_server_ts": 1_700_000_000_000u64,
+            "content": {"msgtype": "m.notice", "body": "Call", "com.beeper.action_message": {"type": "call"}, "com.beeper.per_message_profile": {"id": "p", "displayname": "Bank"}}}));
+        let bridge_only = |s: &str| s.starts_with("@whatsapp_");
+        let (((_, _), shown), _) = found(&call("@whatsapp_1:chat.example.com"), &bridge_only).unwrap();
+        assert_eq!((shown.kind, shown.profile.is_some()), ("call", true));
+        let (((_, _), shown), _) = found(&call("@mallory:other.example"), &bridge_only).unwrap();
+        assert_eq!((shown.kind, shown.profile.is_some()), ("message", false));
     }
 
     #[test]
