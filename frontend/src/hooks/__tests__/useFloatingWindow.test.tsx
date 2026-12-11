@@ -3,10 +3,10 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { useFloatingWindow } from "../useFloatingWindow";
 
 function Win() {
-  const f = useFloatingWindow("test-window", 600, 400);
+  const { attachWindow, style, resizeHandle } = useFloatingWindow("test-window", 600, 400);
   return (
-    <div ref={f.attachWindow} data-testid="win" style={{ position: "fixed", ...f.style }}>
-      {f.resizeHandle}
+    <div ref={attachWindow} data-testid="win" style={{ position: "fixed", ...style }}>
+      {resizeHandle}
     </div>
   );
 }
