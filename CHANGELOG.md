@@ -6,6 +6,44 @@ version may change configuration or behaviour. Details of each change are in
 
 ## [Unreleased]
 
+### Security
+
+These come from a security review of chat (beta).
+
+- **Names.** A Rave contact's name stands in for a phone number only for the bridge ghost whose ID
+  is that number. Before, a stranger on Signal, a WhatsApp hidden-number (LID) contact, or a
+  Telegram or Slack user could name themselves after a contact's number and show (also in
+  notifications) as that contact.
+- **Bridge markers.** A message's own name and picture, call and system lines, and a room's
+  network and features count only when a configured bridge's bot or ghost (or the user's own
+  double puppet) sent them on the internal homeserver. On an external Matrix account, anyone in
+  a room could send them; those rooms now show as plain Matrix rooms. Forwarding a message no
+  longer copies them.
+- **Opening a chat from a link.** A link to a person in a message opens a chat only when its text
+  reads as a name, and a new chat (an invite, or one a bridge opens on the network) starts only
+  after you confirm. `POST /api/chat/direct` (and the MCP tool `chat_open_direct`) only work for
+  someone who is or was in the given room, and take `create: false` to only find a chat.
+- **Links.** A link whose text reads as another address than the one it opens shows the real
+  host after it. A link preview card always shows the address it opens; the site name the sender
+  gave comes after it.
+- **Large media.** Rave asks the homeserver for a file's size before downloading it (files,
+  thumbnails, avatars, preview pictures) instead of trusting the size the sender declared, and at
+  most two files too large for the media cache download at once.
+- **External homeservers.** Discovery checks the well-known `base_url` and every OAuth endpoint
+  against `MATRIX_ALLOWED_PRIVATE_HOSTS` before anything is sent there, and the browser is only
+  sent to an http(s) sign-in address. Password sign-ins to other homeservers are limited to 10,
+  and lookups to 30, per user in 10 minutes.
+- **Bridge users.** A bridge ghost must be on the bridge's own server. Rave warns in its log when a
+  user's own chat account falls in a bridge's namespace (an account made before that bridge was
+  added).
+- **Smaller fixes.** Push titles clip very long sender and room names. `chat-init` refuses a
+  `MATRIX_SERVER_NAME` that is not a host name with an optional port. On the LXC install,
+  `rave-admin` checks the chat scripts it fetches against SHA-256 sums of its own release.
+  Changing an agent token's permissions refuses new chat scopes where chat is not offered. The
+  WebSocket refuses other sites' pages where session cookies go cross-site (the demo with
+  `DEMO_COOKIE_SAMESITE=none`). The Android app's in-app bridge sign-in shows the host of the
+  page you type into.
+
 ## [0.12.1] – 2026-12-10
 
 ### Added
