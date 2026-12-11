@@ -27,6 +27,8 @@ export interface ChatSearchHit {
   /** Text from the file around the match (the match is in the file), else null. */
   file_snippet: string | null;
   file_highlights?: HighlightRange[];
+  /** Someone else deleted it; the user keeps such messages (Settings → Chat). */
+  deleted?: "deleted" | "disappeared";
 }
 
 export interface ChatSearchResponse {

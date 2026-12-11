@@ -84,7 +84,21 @@ pub async fn media(
     let not_found = || AppError::NotFound("No such file".to_string());
     let ev = room.load_or_fetch_event(&eid, None).await.map_err(|_| not_found())?;
     let v: Value = ev.raw().deserialize_as().unwrap_or_default();
-    let content = &v["content"];
+    // A deleted file the user kept (its content noted when it arrived; the
+    // homeserver pruned the event's): that content.
+    let kept = if v["unsigned"]["redacted_because"].is_object() || v["content"].as_object().is_some_and(|o| o.is_empty()) {
+        crate::matrix::index::kept_media(&session.user_hash, c.account, &event_id).await
+    } else {
+        None
+    };
+    let (v, content) = match kept {
+        Some(k) => (json!({ "type": "m.room.message" }), k),
+        None => {
+            let content = v["content"].clone();
+            (v, content)
+        }
+    };
+    let content = &content;
     if let Some(index) = q.preview {
         return preview_image(&c.client, content, index).await;
     }

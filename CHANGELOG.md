@@ -28,6 +28,12 @@ version may change configuration or behaviour. Details of each change are in
   `POST /api/chat/address`, `/address/join`, `/people`, `/new`, and
   `GET /api/chat/bridges/{id}/capabilities`, `POST …/{id}/people`, `…/{id}/chats`. Refused in
   the public demo. See [docs/chat.md](docs/chat.md#what-you-can-do).
+- **Keep chat messages others delete** (Settings → Chat, off unless turned on, every network at
+  once). When someone deletes a message for everyone, or a disappearing-message timer runs out,
+  Rave keeps its own copy from the chat search index and shows it greyed and marked *Deleted by
+  the sender* or *Disappeared*; search finds it, marked, and the MCP chat tools flag it. Pictures
+  and files stay openable while the homeserver keeps the file. Own deletions are always honoured,
+  leaving a chat removes its kept messages, and *Delete kept messages now* removes them all.
 
 ### Security
 

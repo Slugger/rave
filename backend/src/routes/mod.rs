@@ -24,6 +24,7 @@ pub mod chat_source;
 pub mod chat_notify;
 #[cfg(feature = "matrix")]
 pub mod chat_typing;
+pub mod chat_kept;
 pub mod auth;
 pub mod avatars;
 pub mod mfa;
@@ -1166,6 +1167,8 @@ pub fn create_router(svc: AppServices) -> Router {
             .route("/chat/rooms/{id}/leave", post(chat::leave))
             .route("/chat/search", get(chat_search::search))
             .route("/chat/search/status", get(chat_search::status))
+            .route("/chat/keep-deleted", get(chat_kept::get).put(chat_kept::set))
+            .route("/chat/kept", delete(chat_kept::purge))
             .route("/chat/rooms/{id}/notify", put(chat_notify::set))
             .route("/chat/direct", post(chat_direct::direct))
             .route("/chat/links", get(chat_links::list).put(chat_links::set))

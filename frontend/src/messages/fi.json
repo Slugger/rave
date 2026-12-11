@@ -1421,6 +1421,11 @@
         "label": "Chatin hakuhakemisto",
         "description": "Kuinka pitkälle chat-historiasi on indeksoitu hakua varten",
         "keywords": "chat, haku, hakemisto, indeksi, historia, viestit, etsi, salattu, yksityisyys"
+      },
+      "chatKeepDeleted": {
+        "label": "Säilytä poistetut chat-viestit",
+        "description": "Säilytä kopio viesteistä, jotka muut poistavat",
+        "keywords": "chat, poistettu, poista, katoava, säilytä, arkisto, whatsapp, signal"
       }
     },
     "mailbox": {
@@ -2064,7 +2069,15 @@
       "mutedDescription": "Keskustelut, jotka asetit vain maininnoille ja vastauksille, poistit käytöstä tai mykistit hetkeksi (keskustelun valikosta: oikea napsautus tai pitkä painallus). Muut Matrix-sovellukset näkevät samat asetukset.",
       "mutedNone": "Ei mykistettyjä keskusteluja.",
       "unmute": "Poista mykistys",
-      "unmuteNamed": "Poista mykistys: {name}"
+      "unmuteNamed": "Poista mykistys: {name}",
+      "keepDeleted": "Säilytä muiden poistamat viestit",
+      "keepDeletedDescription": "Kun joku poistaa viestin kaikilta tai katoavan viestin aika umpeutuu, Rave säilyttää oman kopionsa himmennettynä ja merkittynä kaikissa verkoissa. Vain siitä alkaen, kun otat tämän käyttöön. Muut poistivat nämä tarkoituksella, ja palvelimen ylläpitäjä voi lukea ne, kuten muutkin keskustelusi.",
+      "keepDeletedCount": "{count, plural, one {# poistettu viesti säilytetty} other {# poistettua viestiä säilytetty}}",
+      "keepDeletedPurge": "Poista säilytetyt viestit nyt",
+      "keepDeletedPurgeConfirm": "{count, plural, one {Poistetaanko säilytetty viesti lopullisesti?} other {Poistetaanko # säilytettyä viestiä lopullisesti?}}",
+      "keepDeletedPurged": "{count, plural, one {# säilytetty viesti poistettu} other {# säilytettyä viestiä poistettu}}",
+      "keepDeletedSaveFailed": "Asetusta ei voitu tallentaa: {error}",
+      "keepDeletedPurgeFailed": "Säilytettyjä viestejä ei voitu poistaa: {error}"
     },
     "chatMatrix": {
       "title": "Matrix-tilisi",
@@ -3889,6 +3902,10 @@
     "newChatStartGroup": "{count, plural, other {Aloita ryhmä (#)}}",
     "newChatOwn": "Se olet sinä.",
     "newChatDmUnsupported": "Tämä verkko ei voi aloittaa keskustelua tämän henkilön kanssa täältä.",
-    "newChatNoLogin": "Kirjaudu ensin verkkoon tai valitse yksi tileistäsi."
+    "newChatNoLogin": "Kirjaudu ensin verkkoon tai valitse yksi tileistäsi.",
+    "keptDeleted": "Lähettäjä poisti · {when}",
+    "keptDisappeared": "Katosi · {when}",
+    "keptDeletedShort": "poistettu",
+    "keptDisappearedShort": "katosi"
   }
 }

@@ -88,7 +88,8 @@ pub(super) const READ_MESSAGES: ToolDef = ToolDef {
 the user), time, kind (message, media, sticker, poll, call, redacted, undecryptable, ...), text, attachment name and \
 type (no file contents), reply_to (the answered message), thread_replies on a thread's first message. Thread answers \
 are left out of the room's list; pass thread (the first message's event_id) to read one thread. For older messages \
-pass next_before from the previous result as before. Reading does not mark anything read.",
+pass next_before from the previous result as before. Reading does not mark anything read. deleted (deleted or \
+disappeared) marks a message someone else deleted that the user chose to keep: say so when you use it.",
     schema: || {
         json!({ "type": "object", "properties": {
             "room": { "type": "string", "description": "The room id from chat_list_rooms (starts with !)" },
@@ -108,8 +109,8 @@ pub(super) const SEARCH: ToolDef = ToolDef {
     description: "Search all of the user's chat messages (and the text of files sent in chats) with Rave's chat index, \
 newest first. The query takes words, \"exact phrase\", word* (prefix), from:<name>, filename:<name>; network, room, \
 after and before (YYYY-MM-DD; before is exclusive) narrow it. Every chat is searched, muted ones too. Returns rows \
-(room, room_name, network, event_id, sender_name, own, time, snippet, attachment); read around a hit with \
-chat_read_messages.",
+(room, room_name, network, event_id, sender_name, own, time, snippet, attachment, deleted when someone else deleted \
+it and the user kept it); read around a hit with chat_read_messages.",
     schema: || {
         json!({ "type": "object", "properties": {
             "query": { "type": "string", "description": "Search query" },
@@ -357,6 +358,8 @@ pub fn message_row(m: &Value) -> Value {
         "edited": m["edited"].as_bool().filter(|e| *e),
         "forwarded": m["forwarded"].as_bool().filter(|f| *f),
         "reactions": (!reactions.is_empty()).then_some(reactions),
+        // Deleted by someone else, kept by the user: say so plainly.
+        "deleted": m["deleted"]["kind"].as_str(),
     }))
 }
 
@@ -504,6 +507,7 @@ pub fn hit_row(h: &Value) -> Value {
         "snippet": h["snippet"],
         "attachment": h["filename"],
         "attachment_snippet": h["file_snippet"],
+        "deleted": h["deleted"].as_str(),
     }))
 }
 
@@ -618,6 +622,15 @@ mod tests {
         assert!(r.get("marked_unread").is_none() && r.get("low_priority").is_none(), "false flags left out");
         assert_eq!(room_row(&list["rooms"][1])["notifications_off"], true);
         assert!(room_row(&list["rooms"][1]).get("last_message").is_none());
+    }
+
+    #[test]
+    fn kept_deleted_messages_say_so() {
+        let m = json!({"event_id": "$1", "sender": "@a:example.org", "ts": 1, "kind": "text", "body": "hi",
+            "deleted": {"kind": "disappeared", "at": 2}});
+        assert_eq!(message_row(&m)["deleted"], "disappeared");
+        assert!(message_row(&json!({"event_id": "$2", "kind": "text", "body": "x"})).get("deleted").is_none());
+        assert_eq!(hit_row(&json!({"event_id": "$1", "deleted": "deleted"}))["deleted"], "deleted");
     }
 
     #[test]

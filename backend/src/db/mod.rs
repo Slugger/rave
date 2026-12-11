@@ -12,6 +12,8 @@ pub mod stickers;
 pub mod attachment_index;
 #[cfg(feature = "matrix")]
 pub mod chat_index;
+#[cfg(feature = "matrix")]
+pub mod chat_kept;
 pub mod contact_groups;
 pub mod contacts;
 pub mod display_preferences;

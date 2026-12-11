@@ -1421,6 +1421,11 @@
         "label": "Sökindex för chatt",
         "description": "Hur långt din chatthistorik är indexerad för sökning",
         "keywords": "chatt, sök, index, historik, meddelanden, hitta, krypterad, integritet"
+      },
+      "chatKeepDeleted": {
+        "label": "Behåll raderade chattmeddelanden",
+        "description": "Behåll en kopia av chattmeddelanden som andra raderar",
+        "keywords": "chatt, raderat, radera, försvinnande, behåll, arkiv, ångra, whatsapp, signal"
       }
     },
     "mailbox": {
@@ -2064,7 +2069,15 @@
       "mutedDescription": "Chattar du satt till bara omnämnanden och svar, stängt av eller tystat en stund (från chattens meny: högerklick eller långt tryck). Andra Matrix-appar ser samma inställningar.",
       "mutedNone": "Inga tystade chattar.",
       "unmute": "Slå på ljudet",
-      "unmuteNamed": "Slå på ljudet för {name}"
+      "unmuteNamed": "Slå på ljudet för {name}",
+      "keepDeleted": "Behåll meddelanden som andra raderar",
+      "keepDeletedDescription": "När någon raderar ett meddelande för alla, eller när tiden för ett försvinnande meddelande går ut, behåller Rave en egen kopia, gråtonad och märkt, på alla nätverk. Bara från att du slår på det här. Andra har raderat dem med flit, och den som driver servern kan läsa dem, precis som resten av dina chattar.",
+      "keepDeletedCount": "{count, plural, one {# raderat meddelande behållet} other {# raderade meddelanden behållna}}",
+      "keepDeletedPurge": "Radera behållna meddelanden nu",
+      "keepDeletedPurgeConfirm": "{count, plural, one {Radera det behållna meddelandet för gott?} other {Radera de # behållna meddelandena för gott?}}",
+      "keepDeletedPurged": "{count, plural, one {# behållet meddelande raderat} other {# behållna meddelanden raderade}}",
+      "keepDeletedSaveFailed": "Kunde inte spara inställningen: {error}",
+      "keepDeletedPurgeFailed": "Kunde inte radera de behållna meddelandena: {error}"
     },
     "chatMatrix": {
       "title": "Ditt Matrix-konto",
@@ -3889,6 +3902,10 @@
     "newChatStartGroup": "{count, plural, other {Starta grupp med #}}",
     "newChatOwn": "Det är du.",
     "newChatDmUnsupported": "Det här nätverket kan inte starta en chatt med personen härifrån.",
-    "newChatNoLogin": "Logga in på nätverket först, eller välj ett av dina konton."
+    "newChatNoLogin": "Logga in på nätverket först, eller välj ett av dina konton.",
+    "keptDeleted": "Raderat av avsändaren · {when}",
+    "keptDisappeared": "Försvann · {when}",
+    "keptDeletedShort": "raderat",
+    "keptDisappearedShort": "försvann"
   }
 }

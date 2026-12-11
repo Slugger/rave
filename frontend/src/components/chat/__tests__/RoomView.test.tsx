@@ -71,6 +71,27 @@ describe("RoomView", () => {
     expect(callsTo(fetchMock, "GET", "/chat/links")).toHaveLength(1);
   });
 
+  it("shows a message someone else deleted that the user keeps, greyed and marked, without actions", async () => {
+    setup([
+      msg(1, { body: "see you at eight", deleted: { kind: "deleted", at: T0 + 120_000 }, redactable: false }),
+      msg(2, { body: "gone soon", deleted: { kind: "disappeared", at: T0 + 180_000 } }),
+      msg(3, {}),
+    ]);
+    await screen.findByText("see you at eight");
+    const kept = screen.getAllByTestId("chat-kept");
+    expect(kept).toHaveLength(2);
+    expect(kept[0].className).toContain("opacity-60");
+    const labels = screen.getAllByTestId("chat-kept-deleted");
+    expect(labels.map((l) => l.dataset.kind)).toEqual(["deleted", "disappeared"]);
+    expect(labels[0].textContent).toMatch(/Deleted by the sender/);
+    expect(labels[1].textContent).toMatch(/Disappeared/);
+    // No actions on a kept message (nothing to answer or react to any more).
+    const row = screen.getByText("see you at eight").closest("[data-event-id]") as HTMLElement;
+    expect(within(row).queryByRole("toolbar")).toBeNull();
+    const live = screen.getByText("message 3").closest("[data-event-id]") as HTMLElement;
+    expect(live.dataset.eventId).toBe("$e3");
+  });
+
   it("shows own messages right, others left with the sender's name, and marks read", async () => {
     const { fetchMock } = setup([
       msg(1, { sender_avatar: "/chat/avatar?account=main&mxc=mxc%3A%2F%2Fexample.com%2Fbob" }),

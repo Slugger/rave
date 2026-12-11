@@ -1421,6 +1421,11 @@
         "label": "Chat search index",
         "description": "How far your chat history is indexed for search",
         "keywords": "chat, search, index, history, messages, find, encrypted, privacy"
+      },
+      "chatKeepDeleted": {
+        "label": "Keep deleted chat messages",
+        "description": "Keep a copy of chat messages others delete",
+        "keywords": "chat, deleted, delete, disappearing, keep, archive, unsend, remove, whatsapp, signal"
       }
     },
     "mailbox": {
@@ -2064,7 +2069,15 @@
       "mutedDescription": "Chats you set to mentions and replies only, turned off or muted for a while (from a chat's menu: right-click or long press). Other Matrix apps see the same settings.",
       "mutedNone": "No muted chats.",
       "unmute": "Unmute",
-      "unmuteNamed": "Unmute {name}"
+      "unmuteNamed": "Unmute {name}",
+      "keepDeleted": "Keep messages others delete",
+      "keepDeletedDescription": "When someone deletes a message for everyone, or a disappearing-message timer runs out, Rave keeps its own copy, greyed and marked, on every network. Only from when you turn this on. Others deleted these on purpose, and whoever runs this server can read them, like the rest of your chats.",
+      "keepDeletedCount": "{count, plural, one {# deleted message kept} other {# deleted messages kept}}",
+      "keepDeletedPurge": "Delete kept messages now",
+      "keepDeletedPurgeConfirm": "{count, plural, one {Delete the # kept message for good?} other {Delete the # kept messages for good?}}",
+      "keepDeletedPurged": "{count, plural, one {# kept message deleted} other {# kept messages deleted}}",
+      "keepDeletedSaveFailed": "Could not save the setting: {error}",
+      "keepDeletedPurgeFailed": "Could not delete the kept messages: {error}"
     },
     "chatMatrix": {
       "title": "Your Matrix account",
@@ -3889,6 +3902,10 @@
     "newChatStartGroup": "{count, plural, other {Start group with #}}",
     "newChatOwn": "That is you.",
     "newChatDmUnsupported": "This network cannot start a chat with this person from here.",
-    "newChatNoLogin": "Sign in to this network first, or choose one of your accounts."
+    "newChatNoLogin": "Sign in to this network first, or choose one of your accounts.",
+    "keptDeleted": "Deleted by the sender · {when}",
+    "keptDisappeared": "Disappeared · {when}",
+    "keptDeletedShort": "deleted",
+    "keptDisappearedShort": "disappeared"
   }
 }

@@ -151,6 +151,10 @@ pub struct ChatHit {
     pub filename_highlights: Vec<[u32; 2]>,
     pub file_snippet: Option<String>,
     pub file_highlights: Vec<[u32; 2]>,
+    /// A message others deleted that the user kept (`deleted` or
+    /// `disappeared`; set by the search route from `db::chat_kept`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub deleted: Option<String>,
 }
 
 /// The parts of a query: operators taken out, the rest for the parser.
@@ -494,8 +498,7 @@ impl ChatIndex {
         Ok(Some(file_again))
     }
 
-    /// The indexed message, if any.
-    #[cfg(test)]
+    /// The indexed message, if any (a deleted message to keep, tests).
     pub fn get(&self, account: &str, event_id: &str) -> Option<ChatDoc> {
         self.stored(&self.reader.searcher(), &doc_key(account, event_id))
     }
@@ -726,6 +729,7 @@ fn hit(d: ChatDoc, h: &Highlighter) -> ChatHit {
         snippet,
         filename,
         file_snippet,
+        deleted: None,
     }
 }
 

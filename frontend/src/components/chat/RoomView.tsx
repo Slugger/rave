@@ -4,7 +4,7 @@ import { Fragment, useCallback, useContext, useEffect, useLayoutEffect, useMemo,
 import { AtSign, Bell, BellOff, ChevronLeft, File, Film, Image as ImageIcon, Loader2, MessageSquareText, Music, X } from "lucide-react";
 import { ChatAvatar } from "./ChatAvatar";
 import { ChatMediaView, LinkPreviewCard } from "./ChatMedia";
-import { DisappearingMark, ForwardedLabel, SpecialContent, SystemLine } from "./ChatSpecial";
+import { DeletedLabel, DisappearingMark, ForwardedLabel, SpecialContent, SystemLine } from "./ChatSpecial";
 import { isSpecial, sameRun } from "@/lib/chatSpecial";
 import { withoutUnfurlFallback } from "@/lib/chatMedia";
 import { dropHandlers, useChatFiles, type PendingFile } from "./ChatFiles";
@@ -102,6 +102,15 @@ function ReplyQuote({ m }: { m: ChatMessage }) {
 /** A message's content: its text, the file (picture, player or file card, then the caption), or a label. */
 function MessageContent({ m, room }: { m: ChatMessage; room: string }) {
   const t = useTranslations("chat");
+  if (m.deleted) {
+    // Kept after someone else deleted it: greyed, marked, as it was.
+    return (
+      <div className="opacity-60" data-testid="chat-kept">
+        <DeletedLabel deleted={m.deleted} />
+        <MessageInner m={m} room={room} />
+      </div>
+    );
+  }
   return (
     <>
       <ReplyQuote m={m} />
@@ -351,7 +360,8 @@ function MessageRow({
   const t = useTranslations("chat");
   const newDay = !prev || dayKey(prev.ts) !== dayKey(m.ts);
   const newRun = newDay || !sameRun(prev, m) || m.ts - prev.ts > RUN_GAP;
-  const canAct = !!m.event_id && !m.event_id.startsWith("~");
+  // A kept deleted message: nothing to answer, react to or delete any more.
+  const canAct = !!m.event_id && !m.event_id.startsWith("~") && !m.deleted;
   const all = actions.handlersFor(m);
   const h = inThread ? { ...all, thread: null, reply: null } : all;
   const onThread = h.thread;
