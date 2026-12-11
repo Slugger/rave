@@ -6,6 +6,8 @@ version may change configuration or behaviour. Details of each change are in
 
 ## [Unreleased]
 
+## [0.13.0] – 2026-12-11
+
 ### Added
 
 - **Link to contact** in chat. Right-click (or press and hold) a chat with one person, or a sender
