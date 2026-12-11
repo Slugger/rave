@@ -24,6 +24,7 @@ pub mod chat_source;
 pub mod chat_notify;
 #[cfg(feature = "matrix")]
 pub mod chat_typing;
+#[cfg(feature = "matrix")]
 pub mod chat_kept;
 pub mod auth;
 pub mod avatars;
