@@ -38,7 +38,7 @@ pub const TOTAL_TIMEOUT: Duration = Duration::from_secs(120);
 /// Longest URL accepted.
 pub const MAX_URL_LEN: usize = 4096;
 /// Marks the resolver's refusals in reqwest's error chain.
-const REFUSED_MARK: &str = "calendar host not allowed";
+pub(crate) const REFUSED_MARK: &str = "calendar host not allowed";
 
 /// The private hosts calendar URLs may reach (`CALENDAR_ALLOWED_PRIVATE_HOSTS`).
 #[derive(Debug, Clone, Default)]
@@ -52,6 +52,11 @@ impl PrivateHosts {
     /// `radicale.internal`, `radicale.internal:5232`, `192.168.1.0/24`,
     /// `192.168.1.20`, `fd12::/64`, separated by commas or white space.
     pub fn parse(raw: &str) -> Result<Self, String> {
+        Self::parse_for(raw, "CALENDAR_ALLOWED_PRIVATE_HOSTS")
+    }
+
+    /// [`Self::parse`] for another setting of the same format (`var` names it in errors).
+    pub fn parse_for(raw: &str, var: &str) -> Result<Self, String> {
         let mut out = PrivateHosts::default();
         for item in raw.split([',', ' ', '\t', '\n']).map(str::trim).filter(|s| !s.is_empty()) {
             if let Ok(net) = ipnet::IpNet::from_str(item) {
@@ -64,7 +69,7 @@ impl PrivateHosts {
             }
             let (host, port) = match item.rsplit_once(':') {
                 Some((h, p)) if !h.contains(':') => {
-                    (h, Some(p.parse::<u16>().map_err(|_| format!("CALENDAR_ALLOWED_PRIVATE_HOSTS: bad port in `{item}`"))?))
+                    (h, Some(p.parse::<u16>().map_err(|_| format!("{var}: bad port in `{item}`"))?))
                 }
                 _ => (item, None),
             };
@@ -73,7 +78,7 @@ impl PrivateHosts {
                 && host.len() <= 253
                 && host.split('.').all(|l| !l.is_empty() && l.len() <= 63 && l.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_'));
             if !valid {
-                return Err(format!("CALENDAR_ALLOWED_PRIVATE_HOSTS: `{item}` is not a host name, address or range"));
+                return Err(format!("{var}: `{item}` is not a host name, address or range"));
             }
             out.names.push((host, port));
         }
@@ -139,6 +144,12 @@ fn always_refused(ip: IpAddr) -> bool {
 /// Resolves names and refuses any address the policy does not allow.
 pub struct PolicyResolver {
     policy: Arc<PrivateHosts>,
+}
+
+impl PolicyResolver {
+    pub fn new(policy: Arc<PrivateHosts>) -> Self {
+        PolicyResolver { policy }
+    }
 }
 
 impl Resolve for PolicyResolver {

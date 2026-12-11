@@ -774,6 +774,16 @@ impl MatrixManager {
             });
         }
 
+        // Outgoing webhooks (crate::webhooks): metadata of messages from
+        // others, when the user has a chat hook.
+        {
+            let (user, meta) = (user.to_string(), meta.clone());
+            client.add_event_handler(move |ev: OriginalSyncRoomMessageEvent, room: Room, raw: RawEvent| {
+                let (user, meta) = (user.clone(), meta.clone());
+                async move { webhook_event(&user, account, ev, raw, room, &meta, connected_at).await }
+            });
+        }
+
         // Offline mode: when the homeserver cannot be reached (not up yet,
         // restarting) the service checks /versions and syncs again by itself.
         let sync = Arc::new(
@@ -1441,6 +1451,77 @@ async fn notify_mentions_mode(
     }
     let Ok(ev) = raw_ev.deserialize() else { return };
     push_event(user, ev, &raw_ev, room, meta, viewing, stats).await;
+}
+
+/// A message from someone else for the user's webhooks
+/// ([`crate::webhooks::ChatMeta`]): who, where and the flags the hooks'
+/// filters use; never the text or a file name. Not edits, not the user's own,
+/// not from before the client started.
+async fn webhook_event(
+    user: &str,
+    account: Account,
+    ev: OriginalSyncRoomMessageEvent,
+    raw: RawEvent,
+    room: Room,
+    meta: &RoomMeta,
+    connected_at: MilliSecondsSinceUnixEpoch,
+) {
+    let Some(hooks) = crate::webhooks::global() else { return };
+    if ev.origin_server_ts < connected_at || !hooks.wants_chat(user).await {
+        return;
+    }
+    let sender = ev.sender.to_string();
+    meta.learn_own(&sender).await;
+    if meta.is_own(&sender) {
+        return;
+    }
+    let Ok(v) = serde_json::from_str::<serde_json::Value>(raw.get()) else { return };
+    let content = &v["content"];
+    let rel = &content["m.relates_to"];
+    if rel["rel_type"] == "m.replace" {
+        return;
+    }
+    let mention = mute::mentions_own(content, |id| meta.is_own(id));
+    let reply_to = mute::reply_target(content).map(str::to_string);
+    let mut reply_to_own = false;
+    if let Some(target) = reply_to.as_deref().and_then(|t| matrix_sdk::ruma::OwnedEventId::try_from(t).ok())
+        && let Ok(e) = room.load_or_fetch_event(&target, None).await
+        && let Ok(Some(s)) = e.raw().get_field::<String>("sender")
+    {
+        reply_to_own = meta.is_own(&s);
+    }
+    let raw_ev = matrix_sdk::ruma::serde::Raw::<AnySyncTimelineEvent>::from_json(raw.0.clone());
+    let rules_notify = matches!(room.event_push_actions(&raw_ev).await, Ok(Some(actions)) if actions.iter().any(|a| a.should_notify()));
+    let (level, _) = meta.mute.level(&room).await;
+    let notify = level != mute::Level::Off && (rules_notify || mute::extra_push(level, rules_notify, mention, reply_to_own));
+    let msgtype = content["msgtype"].as_str().unwrap_or_default().to_string();
+    // The raw content keeps the bridges' markers (a bot's own name).
+    let profile_name = rooms::message_shown(content).and_then(|s| s.profile).and_then(|p| p.name);
+    let sender_name = match profile_name {
+        Some(n) => n,
+        None => meta.sender_name(&room, &sender).await,
+    };
+    let c = crate::webhooks::ChatMeta {
+        account: account.as_str().to_string(),
+        room: room.room_id().to_string(),
+        room_name: meta.room_name(&room).await,
+        network: meta.network(&room).await,
+        direct: room.is_direct().await.unwrap_or(false),
+        encrypted: room.latest_encryption_state().await.map(|s| s.is_encrypted()).unwrap_or(false),
+        event_id: ev.event_id.to_string(),
+        sender,
+        sender_name,
+        has_attachment: matches!(msgtype.as_str(), "m.image" | "m.file" | "m.video" | "m.audio"),
+        msgtype,
+        mention,
+        reply_to_own,
+        thread: (rel["rel_type"] == "m.thread").then(|| rel["event_id"].as_str().map(str::to_string)).flatten(),
+        reply_to,
+        notify,
+        ts: u64::from(ev.origin_server_ts.0),
+    };
+    let login = crate::realtime::background::global().and_then(|w| w.creds(user)).map(|c| c.email).unwrap_or_default();
+    hooks.chat_received(user, &login, c).await;
 }
 
 /// Push a message (see [`notify`]): not for the room open in front, nor edits.

@@ -68,6 +68,7 @@ pub mod tag_admin;
 pub mod tags;
 pub(crate) mod untrusted;
 pub mod vacation;
+pub mod webhooks;
 
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::path::Path;
@@ -1065,6 +1066,12 @@ pub fn create_router(svc: AppServices) -> Router {
         .route("/tokens", get(app_tokens::list_tokens).post(app_tokens::create_token))
         .route("/tokens/{id}", patch(app_tokens::update_token).delete(app_tokens::revoke_token))
         .route("/mcp/audit", get(crate::mcp::audit_log))
+        .route("/webhooks", get(webhooks::list).post(webhooks::create))
+        .route("/webhooks/{id}", patch(webhooks::update).delete(webhooks::remove))
+        .route("/webhooks/{id}/secret", post(webhooks::rotate_secret))
+        .route("/webhooks/{id}/test", post(webhooks::test))
+        .route("/webhooks/{id}/deliveries", get(webhooks::deliveries))
+        .route("/webhooks/{id}/deliveries/{event_id}/redeliver", post(webhooks::redeliver))
         .layer(middleware::from_fn(auth_guard))
         .layer(middleware::from_fn(csrf_protection));
 

@@ -441,6 +441,12 @@ impl BackgroundWatch {
         if push {
             return true;
         }
+        // A webhook for new mail needs the mailbox watched.
+        if let Some(hooks) = crate::webhooks::global()
+            && hooks.wants_mail(user_hash).await
+        {
+            return true;
+        }
         db::pool::with_user_db(&self.db_pool_manager, user_hash, |conn| {
             Ok(db::vacation::get_vacation(conn)
                 .map(|v| v.enabled)
@@ -486,7 +492,12 @@ impl BackgroundWatch {
                 w.keepalive.is_some(),
             )
         };
-        if expired && !scheduled && !crate::fetch::user_has_accounts(&self.db_pool_manager, user_hash).await {
+        // A webhook for new mail keeps the login, as connected accounts do.
+        let hooked = match crate::webhooks::global() {
+            Some(h) => h.wants_mail(user_hash).await,
+            None => false,
+        };
+        if expired && !scheduled && !hooked && !crate::fetch::user_has_accounts(&self.db_pool_manager, user_hash).await {
             tracing::info!("Background watch: no client for the session timeout, login dropped");
             self.forget(user_hash).await;
             return;

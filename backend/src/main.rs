@@ -48,6 +48,7 @@ mod tasks;
 mod unread_badge;
 mod native_push;
 mod web_push;
+mod webhooks;
 #[cfg(test)]
 mod test_support;
 
@@ -333,6 +334,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     // where the server allows it.
     if let Err(e) = calendar::caldav_accounts::init(&config, Arc::clone(&db_pool_manager)).await {
         tracing::warn!(error = %e, "CalDAV accounts disabled");
+    }
+
+    // Outgoing webhooks (Settings → Webhooks; not in demo mode).
+    if let Err(e) = webhooks::init(&config, Arc::clone(&db_pool_manager), Arc::clone(&server_db)).await {
+        tracing::warn!(error = %e, "Webhooks disabled");
     }
 
     // Create the real-time event bus and IDLE manager.

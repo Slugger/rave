@@ -142,6 +142,10 @@ pub async fn shutdown_user(ctx: &UserServices, user_hash: &str) -> ShutdownRepor
     if let Some(push) = crate::web_push::global() {
         push.unsubscribe_all(user_hash).await;
     }
+    if let Some(hooks) = crate::webhooks::global() {
+        hooks.pause_all(user_hash, crate::webhooks::reasons::ACCOUNT_RESET).await;
+        hooks.forget(user_hash);
+    }
     let hash = user_hash.to_string();
     match db::server::with_server_db(&ctx.server_db, move |c| db::app_tokens::revoke_user(c, &hash)).await {
         Ok(n) => report.app_tokens = n,

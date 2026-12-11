@@ -741,6 +741,34 @@ impl WebPush {
         self.deliver(user_hash, &subs, &payload).await
     }
 
+    /// A notice about the user's own settings (when notifications are on),
+    /// e.g. a webhook turned off after repeated failures; `hash` is the page
+    /// it opens.
+    pub async fn push_notice(&self, user_hash: &str, tag: &str, title: &str, body: &str, hash: &str) -> Result<(), String> {
+        let subs = self.store.list(user_hash).await;
+        if subs.is_empty() {
+            return Ok(());
+        }
+        let (enabled, sound) = self.enabled_and_sound(user_hash).await;
+        if !enabled {
+            return Ok(());
+        }
+        let payload = Payload {
+            title: clip_chars(title, 120),
+            body: clip_chars(body, 200),
+            tag: tag.to_string(),
+            hash: hash.to_string(),
+            icon: None,
+            badge: None,
+            kind: Some("notice".to_string()),
+            start: None,
+            location: None,
+            unread: None,
+            silent: !sound,
+        };
+        self.deliver(user_hash, &subs, &payload).await
+    }
+
     /// A test notification to all of the user's devices (Settings → Notifications),
     /// stamped with the send time so delivery delay can be measured.
     pub async fn push_test(&self, user_hash: &str) -> Result<usize, String> {
