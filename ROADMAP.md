@@ -15,9 +15,10 @@ is in the [changelog](CHANGELOG.md).
 - **Cleanup at the source, more of it**: mirror a deletion to the other account on the next run
   whatever its age, and a confirmed way to remove mail brought in with *Import the whole account*,
   to empty an old mailbox step by step.
-- **Empty Trash and Junk automatically** after a number of days you choose (off unless turned on), on
-  any IMAP server; by when the message was put there where the server knows it (Dovecot), else by
-  its date.
+- **Empty Trash and Junk automatically**: one settings row with a number of days for each (Off, 7,
+  14, 30, 60, 90; off unless turned on), a daily job, on any IMAP server; counted from when the
+  message was put there where the server knows it (Dovecot's `SAVEDBEFORE`), else from its date.
+  A good one to pick up: say so in the [issues](https://github.com/henrikekblad/rave/issues).
 - **Home-server app stores**: Rave is in the [TrueNAS SCALE catalog](https://apps.truenas.com/catalog/rave_community/)
   (community train) and approved for Unraid's Community Applications; submitted to the
   CasaOS/ZimaOS app store; umbrelOS has a community app store. Until they are listed, each
