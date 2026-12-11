@@ -249,8 +249,10 @@ export function useOpenDirectChat() {
   const qc = useQueryClient();
   const setRoom = useUiStore((s) => s.setChatRoom);
   return useMutation({
-    mutationFn: async ({ userId, room }: { userId: string; room: string }) => {
-      const r = await apiPost<{ room: string; created: boolean; joined: boolean }>("/chat/direct", { user_id: userId, room });
+    /** `create: false`: only an existing chat; `null` when there is none (ask before starting one). */
+    mutationFn: async ({ userId, room, create = true }: { userId: string; room: string; create?: boolean }) => {
+      const r = await apiPost<{ room: string | null; created: boolean; joined: boolean }>("/chat/direct", { user_id: userId, room, create });
+      if (r.room === null) return null;
       const listed = () => !!qc.getQueryData<ChatRoomsResponse>(CHAT_ROOMS_KEY)?.rooms.some((x) => x.id === r.room);
       for (let i = 0; i < DIRECT_WAIT_TRIES && !listed(); i++) {
         if (i > 0) await new Promise((done) => setTimeout(done, DIRECT_WAIT_MS));
@@ -258,7 +260,9 @@ export function useOpenDirectChat() {
       }
       return r.room;
     },
-    onSuccess: (room) => setRoom(room),
+    onSuccess: (room) => {
+      if (room) setRoom(room);
+    },
   });
 }
 

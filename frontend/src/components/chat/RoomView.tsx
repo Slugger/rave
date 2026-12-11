@@ -10,6 +10,7 @@ import { withoutUnfurlFallback } from "@/lib/chatMedia";
 import { dropHandlers, useChatFiles, type PendingFile } from "./ChatFiles";
 import { Composer, type ComposerSend } from "./Composer";
 import { toast } from "sonner";
+import { AlertDialog } from "radix-ui";
 import { Button } from "@/components/ui/button";
 import {
   TIMELINE_PAGE,
@@ -180,7 +181,7 @@ function SenderLink({ m, children, className }: { m: ChatMessage; children: Reac
       type="button"
       className={cn("shrink-0 cursor-pointer rounded-full text-left hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring", className)}
       aria-label={t("openChatWith", { name: m.sender_name || m.sender })}
-      onClick={() => onOpen(m.sender)}
+      onClick={() => onOpen(m.sender, m.sender_name || m.sender)}
     >
       {children}
     </button>
@@ -602,27 +603,69 @@ function RoomNotifyButton({ room }: { room: ChatRoom }) {
   );
 }
 
-/** A click on a mention in `room`: the chat with that person, or a toast saying why not (nothing for the user themselves). */
+/**
+ * A click on a mention in `room`: the chat with that person when there is
+ * one, else a question before a new one is started (an invite, or a chat
+ * the bridge opens on the network); a toast says why not (nothing for the
+ * user themselves).
+ */
 function useMentionOpener(room: string) {
   const t = useTranslations("chat");
+  const tc = useTranslations("common");
   const { mutate, isPending } = useOpenDirectChat();
-  return useCallback(
-    (userId: string) => {
-      if (isPending) return;
+  const [ask, setAsk] = useState<{ userId: string; label: string } | null>(null);
+  const open = useCallback(
+    (userId: string, label: string, create: boolean) => {
       mutate(
-        { userId, room },
+        { userId, room, create },
         {
+          onSuccess: (found) => {
+            if (found === null) setAsk({ userId, label });
+          },
           onError: (err) => {
             const code = err instanceof ApiRequestError ? err.code : undefined;
             if (code === "CHAT_DIRECT_OWN") return;
             if (code === "CHAT_DIRECT_UNSUPPORTED") toast.error(t("directUnsupported"));
+            else if (code === "CHAT_DIRECT_NOT_IN_ROOM") toast.error(t("directNotInRoom"));
             else toast.error(t("directFailed", { error: err.message }));
           },
         },
       );
     },
-    [isPending, mutate, room, t],
+    [mutate, room, t],
   );
+  const onMention = useCallback(
+    (userId: string, label: string) => {
+      if (!isPending) open(userId, label, false);
+    },
+    [isPending, open],
+  );
+  const dialog = ask && (
+    <AlertDialog.Root open onOpenChange={(o) => !o && setAsk(null)}>
+      <AlertDialog.Portal>
+        <AlertDialog.Overlay className="fixed inset-0 z-50 bg-black/40" />
+        <AlertDialog.Content
+          data-testid="chat-direct-confirm"
+          className="fixed left-1/2 top-1/2 z-50 w-[calc(100%-2rem)] max-w-md -translate-x-1/2 -translate-y-1/2 rounded-xl border border-border bg-background p-5 shadow-2xl"
+        >
+          <AlertDialog.Title className="text-base font-semibold">{t("directConfirmTitle", { name: ask.label.replace(/^@/, "") })}</AlertDialog.Title>
+          <AlertDialog.Description className="mt-2 text-sm text-muted-foreground">{t("directConfirmDescription")}</AlertDialog.Description>
+          <p className="mt-3 break-all rounded-md bg-muted/40 px-2 py-1 font-mono text-xs">{ask.userId}</p>
+          <div className="mt-4 flex justify-end gap-2">
+            <AlertDialog.Cancel asChild>
+              <Button variant="outline">{tc("cancel")}</Button>
+            </AlertDialog.Cancel>
+            <AlertDialog.Action asChild>
+              <Button data-testid="chat-direct-start" onClick={() => open(ask.userId, ask.label, true)}>
+                {t("directConfirmStart")}
+              </Button>
+            </AlertDialog.Action>
+          </div>
+        </AlertDialog.Content>
+      </AlertDialog.Portal>
+    </AlertDialog.Root>
+  );
+  return { onMention, dialog };
 }
 
 export function RoomView({ room, onBack }: { room: ChatRoom; onBack?: () => void }) {
@@ -636,7 +679,7 @@ export function RoomView({ room, onBack }: { room: ChatRoom; onBack?: () => void
   const send = useSendChatMessage(room.id);
   const markRead = useMarkChatRead();
   useChatViewing(room.id);
-  const onMention = useMentionOpener(room.id);
+  const { onMention, dialog: directDialog } = useMentionOpener(room.id);
   const [pending, setPending] = useState<Pending[]>([]);
   const [staged, setStaged] = useState<File[]>([]);
   const [replyTo, setReplyTo] = useState<ChatMessage | null>(null);
@@ -942,5 +985,10 @@ export function RoomView({ room, onBack }: { room: ChatRoom; onBack?: () => void
       {actions.dialogs}
     </div>
   );
-  return <MentionContext.Provider value={onMention}>{view}</MentionContext.Provider>;
+  return (
+    <MentionContext.Provider value={onMention}>
+      {view}
+      {directDialog}
+    </MentionContext.Provider>
+  );
 }

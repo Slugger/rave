@@ -576,7 +576,7 @@ pub struct DirectArgs {
 
 pub(super) async fn open_direct(ctx: &ToolCtx, a: DirectArgs) -> Result<ToolOutput, ToolError> {
     let (_, room) = joined_room(ctx, &a.room).await?;
-    let body = routes::chat_direct::DirectBody { user_id: a.user_id.trim().to_string(), room: room.room_id().to_string() };
+    let body = routes::chat_direct::DirectBody { user_id: a.user_id.trim().to_string(), room: room.room_id().to_string(), create: true };
     let v = answer(routes::chat_direct::direct(Extension(ctx.session.clone()), Json(body)).await).await?;
     let data = json!({ "room": v["room"], "created": v["created"], "joined": v["joined"] });
     Ok(ToolOutput {

@@ -1,6 +1,7 @@
-//! `POST /api/chat/direct` (feature `matrix`) `{user_id, room}` → `{room,
-//! created, joined}`: the one-to-one chat with a person mentioned in `room`,
-//! on that room's account, for a click on a mention.
+//! `POST /api/chat/direct` (feature `matrix`) `{user_id, room, create?}` →
+//! `{room, created, joined}`: the one-to-one chat with a person mentioned in
+//! `room`, on that room's account, for a click on a mention. With `create:
+//! false` only an existing one (`room` null when there is none).
 //!
 //! - An existing one when there is one: a bridge's DM portal before a plain
 //!   room marked direct, of the clicked room's network login when it has one.
@@ -55,6 +56,15 @@ pub struct DirectBody {
     pub user_id: String,
     /// The room the mention was in.
     pub room: String,
+    /// Start a chat when there is none (default); `false` only finds one,
+    /// answering `{room: null}` when there is none, so that the web app can
+    /// ask before a new chat (and an invite or a bridge's chat) is made.
+    #[serde(default = "yes")]
+    pub create: bool,
+}
+
+fn yes() -> bool {
+    true
 }
 
 pub async fn direct(Extension(session): Extension<SessionState>, Json(b): Json<DirectBody>) -> Result<Response, AppError> {
@@ -75,6 +85,9 @@ pub async fn direct(Extension(session): Extension<SessionState>, Json(b): Json<D
     let logins = c.meta.logins(&room).await;
     if let Some(found) = existing(&c, &target, &logins).await {
         return Ok(answer(&found, false, true));
+    }
+    if !b.create {
+        return Ok(Json(json!({ "room": null, "created": false, "joined": false })).into_response());
     }
     // A ghost of one of this server's bridges (only the main account's).
     if let Some(cfg) = bridges.and_then(|b| b.bridge_of(target.as_str())) {

@@ -82,6 +82,19 @@ export function mentionTarget(href: string | null | undefined): string | null {
   return USER_ID.test(id) ? id : null;
 }
 
+/** Text that reads as a web address or a domain ("https://…", "www.…", "bank.example/login"). */
+const ADDRESS_TEXT = /^(?:[a-z][a-z0-9+.-]*:\/\/|www\.)|^[^\s@/]+\.[a-z]{2,}(?:[:/?#]|$)/i;
+
+/**
+ * Whether a link's text can stand for a mention: a name or `@name`, not
+ * something that reads as an address (a message can put a matrix.to link to
+ * anyone behind "https://bank.example/login").
+ */
+export function mentionText(text: string | null | undefined): boolean {
+  const t = (text ?? "").trim();
+  return t !== "" && !ADDRESS_TEXT.test(t);
+}
+
 /** Placeholder characters (private use) that keep finished HTML out of later rules. */
 const PH_OPEN = "";
 const PH_CLOSE = "";
