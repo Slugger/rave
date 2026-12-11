@@ -100,13 +100,17 @@ describe("RoomView", () => {
         ],
         previews_event: "$edit2",
       }),
+      msg(3, {
+        body: "https://evil.example/login",
+        link_previews: [{ index: 0, url: "https://evil.example/login", title: "Confirm your account", description: null, site: "bank.example", image: null }],
+      }),
     ]);
     await screen.findByText("A page");
     expect(screen.queryByText(/400x216px image/)).toBeNull();
     expect(screen.getAllByText("https://example.com/a").length).toBeGreaterThan(0);
     // Only http(s) links get a card (the server drops others too).
     const cards = screen.getAllByTestId("chat-link-preview");
-    expect(cards).toHaveLength(1);
+    expect(cards).toHaveLength(2);
     const card = cards[0] as HTMLAnchorElement;
     expect(card.href).toBe("https://example.com/b");
     expect(card.rel).toBe("noopener noreferrer");
@@ -114,7 +118,10 @@ describe("RoomView", () => {
     const img = within(card).getByTestId("chat-link-preview-image") as HTMLImageElement;
     expect(img.src).toContain(`/chat/rooms/${enc}/media/${encodeURIComponent("$edit2")}?preview=0`);
     expect(img.getAttribute("loading")).toBe("lazy");
-    expect(within(card).getByText("Example")).toBeTruthy();
+    expect(within(card).getByTestId("chat-link-preview-host").textContent).toBe("example.com");
+    expect(within(card).getByText("· Example")).toBeTruthy();
+    // The site name is the sender's word: the address the card opens is always shown.
+    expect(within(cards[1]).getByTestId("chat-link-preview-host").textContent).toBe("evil.example");
   });
 
   it("renders formatted messages sanitized, plain ones with their line breaks", async () => {
