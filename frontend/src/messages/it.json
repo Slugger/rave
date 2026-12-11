@@ -1407,6 +1407,11 @@
         "description": "Bolle o messaggi compatti, per rete o sempre",
         "keywords": "chat, disposizione, bolle, compatta, messaggi, slack, whatsapp"
       },
+      "chatTyping": {
+        "label": "Sta scrivendo",
+        "description": "Mostra agli altri nella chat che stai scrivendo",
+        "keywords": "chat, scrivere, indicatore, privacy, typing"
+      },
       "chatNotifications": {
         "label": "Notifiche chat",
         "description": "Notifiche dei nuovi messaggi di chat, per rete",
@@ -1992,6 +1997,8 @@
       "layoutAuto": "Automatica (per rete)",
       "layoutBubbles": "Bolle",
       "layoutCompact": "Compatta",
+      "sendTyping": "Mostra quando scrivo",
+      "sendTypingDescription": "Gli altri nella chat vedono che stai scrivendo, sulle reti che lo mostrano",
       "mediaRetention": "Conserva i media",
       "mediaRetentionDescription": "Le immagini e i file aperti nella chat restano per un po' su questo server, così la volta dopo si aprono più in fretta. Quelli non aperti da così tanto vengono tolti dalla cache; la chat li conserva.",
       "retention30": "30 giorni",
@@ -3630,6 +3637,10 @@
     "loadingOlder": "Caricamento dei messaggi precedenti…",
     "beginning": "Inizio della conversazione",
     "composerPlaceholder": "Scrivi un messaggio",
+    "typingOne": "{name} sta scrivendo…",
+    "typingTwo": "{first} e {second} stanno scrivendo…",
+    "typingMany": "{name} e {count, plural, one {# altro} other {# altri}} stanno scrivendo…",
+    "typingShort": "sta scrivendo…",
     "send": "Invia",
     "sendFailed": "Invio non riuscito: {error}",
     "sending": "Invio…",

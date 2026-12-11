@@ -459,7 +459,9 @@ export type ChatWsEvent =
   | { type: "ChatRoomGone"; data: { room: string } }
   /** A reaction came or went, or a message was deleted: the room's timeline loads again. */
   | { type: "ChatTimelineChange"; data: { room: string; kind: "reaction" | "redaction" | string } }
-  | { type: "ChatBridgeLogin"; data: { bridge: string; login_id: string; step: BridgeStep } };
+  | { type: "ChatBridgeLogin"; data: { bridge: string; login_id: string; step: BridgeStep } }
+  /** Who is typing in a room now (not the user); empty when nobody is. */
+  | { type: "ChatTyping"; data: { room: string; users: { user_id: string; name: string }[] } };
 
 /** A message's event as JSON (GET /chat/rooms/{room}/events/{event}/source). */
 export interface ChatEventSource {

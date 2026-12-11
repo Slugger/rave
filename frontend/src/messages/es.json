@@ -1407,6 +1407,11 @@
         "description": "Burbujas o mensajes compactos, según la red o siempre",
         "keywords": "chat, diseño, burbujas, compacto, mensajes, slack, whatsapp"
       },
+      "chatTyping": {
+        "label": "Escribiendo",
+        "description": "Mostrar a los demás del chat que estás escribiendo",
+        "keywords": "chat, escribir, indicador, privacidad, typing"
+      },
       "chatNotifications": {
         "label": "Notificaciones de chat",
         "description": "Notificaciones de nuevos mensajes de chat, por red",
@@ -1992,6 +1997,8 @@
       "layoutAuto": "Automático (según la red)",
       "layoutBubbles": "Burbujas",
       "layoutCompact": "Compacto",
+      "sendTyping": "Mostrar cuando escribo",
+      "sendTypingDescription": "Los demás del chat ven que estás escribiendo, en las redes que lo muestran",
       "mediaRetention": "Conservar multimedia",
       "mediaRetentionDescription": "Las imágenes y archivos que abres en el chat se guardan un tiempo en este servidor para que se abran más rápido la próxima vez. Los que no se abren en este tiempo se quitan de la caché; el chat los conserva.",
       "retention30": "30 días",
@@ -3630,6 +3637,10 @@
     "loadingOlder": "Cargando mensajes anteriores…",
     "beginning": "Inicio de la conversación",
     "composerPlaceholder": "Escribe un mensaje",
+    "typingOne": "{name} está escribiendo…",
+    "typingTwo": "{first} y {second} están escribiendo…",
+    "typingMany": "{name} y {count, plural, one {# más} other {# más}} están escribiendo…",
+    "typingShort": "escribiendo…",
     "send": "Enviar",
     "sendFailed": "No se pudo enviar: {error}",
     "sending": "Enviando…",

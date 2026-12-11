@@ -7,6 +7,7 @@ import { apiDelete, apiGet, apiPost, apiPostFormData } from "@/lib/api";
 import { chatFileForm, fileExtras } from "@/lib/chatMedia";
 import { ApiRequestError } from "@/lib/apiErrors";
 import { sortRooms } from "@/lib/chat";
+import { applyTyping, useChatTypingStore } from "@/lib/chatTyping";
 import type {
   BridgeLoginStatus,
   BridgeStep,
@@ -488,7 +489,7 @@ function upsertRoom(qc: QueryClient, room: ChatRoom) {
 
 /** Whether a realtime event is a chat one (handled by applyChatEvent). */
 export function isChatEvent(e: { type: string }): e is ChatWsEvent {
-  return e.type === "ChatMessage" || e.type === "ChatRoomUpdate" || e.type === "ChatRoomGone" || e.type === "ChatBridgeLogin" || e.type === "ChatTimelineChange";
+  return e.type === "ChatMessage" || e.type === "ChatRoomUpdate" || e.type === "ChatRoomGone" || e.type === "ChatBridgeLogin" || e.type === "ChatTimelineChange" || e.type === "ChatTyping";
 }
 
 /** Apply a chat event from the WebSocket to the caches. */
@@ -508,9 +509,14 @@ export function applyChatEvent(qc: QueryClient, e: ChatWsEvent): void {
       if (useUiStore.getState().chatRoomId === gone) useUiStore.getState().setChatRoom(null);
       break;
     }
+    case "ChatTyping":
+      if (e.data?.room) applyTyping(e.data.room, e.data.users);
+      break;
     case "ChatMessage": {
       const d = e.data;
       qc.invalidateQueries({ queryKey: chatTimelineKey(d.room) });
+      // Their message came: no longer typing.
+      useChatTypingStore.getState().sent(d.room, d.sender);
       // An edit changes an earlier message: the list's last message stays
       // (ChatRoomUpdate brings it if it was the last one).
       if (d.kind === "edit") break;

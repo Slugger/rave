@@ -1407,6 +1407,11 @@
         "description": "Bobler eller kompakte beskeder, pr. netværk eller altid",
         "keywords": "chat, layout, bobler, kompakt, beskeder, slack, whatsapp"
       },
+      "chatTyping": {
+        "label": "Skriver",
+        "description": "Vis de andre i chatten, at du skriver",
+        "keywords": "chat, skriver, indikator, privatliv, typing"
+      },
       "chatNotifications": {
         "label": "Chatnotifikationer",
         "description": "Notifikationer om nye chatbeskeder, pr. netværk",
@@ -1992,6 +1997,8 @@
       "layoutAuto": "Automatisk (pr. netværk)",
       "layoutBubbles": "Bobler",
       "layoutCompact": "Kompakt",
+      "sendTyping": "Vis når jeg skriver",
+      "sendTypingDescription": "De andre i chatten kan se, at du skriver, på de netværk der viser det",
       "mediaRetention": "Behold medier",
       "mediaRetentionDescription": "Billeder og filer, du åbner i chatten, gemmes et stykke tid på denne server, så de åbner hurtigere næste gang. Filer, der ikke er åbnet så længe, fjernes fra cachen; chatten har dem stadig.",
       "retention30": "30 dage",
@@ -3630,6 +3637,10 @@
     "loadingOlder": "Indlæser ældre beskeder…",
     "beginning": "Starten af samtalen",
     "composerPlaceholder": "Skriv en besked",
+    "typingOne": "{name} skriver…",
+    "typingTwo": "{first} og {second} skriver…",
+    "typingMany": "{name} og {count, plural, one {# anden} other {# andre}} skriver…",
+    "typingShort": "skriver…",
     "send": "Send",
     "sendFailed": "Kunne ikke sende: {error}",
     "sending": "Sender…",

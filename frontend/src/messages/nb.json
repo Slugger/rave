@@ -1407,6 +1407,11 @@
         "description": "Bobler eller kompakte meldinger, per nettverk eller alltid",
         "keywords": "chat, oppsett, bobler, kompakt, meldinger, slack, whatsapp"
       },
+      "chatTyping": {
+        "label": "Skriver",
+        "description": "Vis de andre i chatten at du skriver",
+        "keywords": "chat, skriver, indikator, personvern, typing"
+      },
       "chatNotifications": {
         "label": "Chatvarsler",
         "description": "Varsler om nye chatmeldinger, per nettverk",
@@ -1992,6 +1997,8 @@
       "layoutAuto": "Automatisk (per nettverk)",
       "layoutBubbles": "Bobler",
       "layoutCompact": "Kompakt",
+      "sendTyping": "Vis når jeg skriver",
+      "sendTypingDescription": "De andre i chatten ser at du skriver, på nettverkene som viser det",
       "mediaRetention": "Behold medier",
       "mediaRetentionDescription": "Bilder og filer du åpner i chatten lagres en stund på denne serveren, så de åpnes raskere neste gang. Filer som ikke er åpnet på så lenge, fjernes fra hurtigbufferen; chatten har dem fortsatt.",
       "retention30": "30 dager",
@@ -3630,6 +3637,10 @@
     "loadingOlder": "Laster inn eldre meldinger…",
     "beginning": "Starten av samtalen",
     "composerPlaceholder": "Skriv en melding",
+    "typingOne": "{name} skriver…",
+    "typingTwo": "{first} og {second} skriver…",
+    "typingMany": "{name} og {count, plural, one {# annen} other {# andre}} skriver…",
+    "typingShort": "skriver…",
     "send": "Send",
     "sendFailed": "Kunne ikke sende: {error}",
     "sending": "Sender…",

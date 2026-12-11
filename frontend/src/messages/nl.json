@@ -1407,6 +1407,11 @@
         "description": "Bubbels of compacte berichten, per netwerk of altijd",
         "keywords": "chat, indeling, bubbels, compact, berichten, slack, whatsapp"
       },
+      "chatTyping": {
+        "label": "Typen",
+        "description": "De anderen in de chat laten zien dat je typt",
+        "keywords": "chat, typen, indicator, privacy, typing"
+      },
       "chatNotifications": {
         "label": "Chatmeldingen",
         "description": "Meldingen voor nieuwe chatberichten, per netwerk",
@@ -1992,6 +1997,8 @@
       "layoutAuto": "Automatisch (per netwerk)",
       "layoutBubbles": "Bubbels",
       "layoutCompact": "Compact",
+      "sendTyping": "Laten zien wanneer ik typ",
+      "sendTypingDescription": "De anderen in de chat zien dat je typt, op de netwerken die dat tonen",
       "mediaRetention": "Media bewaren",
       "mediaRetentionDescription": "Afbeeldingen en bestanden die je in de chat opent, blijven een tijd op deze server zodat ze de volgende keer sneller openen. Bestanden die zo lang niet zijn geopend, worden uit de cache verwijderd; de chat houdt ze.",
       "retention30": "30 dagen",
@@ -3630,6 +3637,10 @@
     "loadingOlder": "Oudere berichten laden…",
     "beginning": "Begin van het gesprek",
     "composerPlaceholder": "Schrijf een bericht",
+    "typingOne": "{name} typt…",
+    "typingTwo": "{first} en {second} typen…",
+    "typingMany": "{name} en {count, plural, one {# ander} other {# anderen}} typen…",
+    "typingShort": "typt…",
     "send": "Versturen",
     "sendFailed": "Versturen mislukt: {error}",
     "sending": "Versturen…",

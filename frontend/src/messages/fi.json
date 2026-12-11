@@ -1407,6 +1407,11 @@
         "description": "Kuplat tai tiiviit viestit, verkon mukaan tai aina",
         "keywords": "chat, keskustelu, asettelu, kuplat, tiivis, viestit, slack, whatsapp"
       },
+      "chatTyping": {
+        "label": "Kirjoittaa",
+        "description": "Näytä keskustelun muille, että kirjoitat",
+        "keywords": "chat, kirjoittaa, ilmaisin, yksityisyys, typing"
+      },
       "chatNotifications": {
         "label": "Chat-ilmoitukset",
         "description": "Ilmoitukset uusista chat-viesteistä verkoittain",
@@ -1992,6 +1997,8 @@
       "layoutAuto": "Automaattinen (verkon mukaan)",
       "layoutBubbles": "Kuplat",
       "layoutCompact": "Tiivis",
+      "sendTyping": "Näytä, kun kirjoitan",
+      "sendTypingDescription": "Keskustelun muut näkevät, että kirjoitat, verkoissa jotka näyttävät sen",
       "mediaRetention": "Säilytä media",
       "mediaRetentionDescription": "Keskustelussa avaamasi kuvat ja tiedostot säilytetään jonkin aikaa tällä palvelimella, jotta ne avautuvat seuraavalla kerralla nopeammin. Tiedostot, joita ei ole avattu näin pitkään aikaan, poistetaan välimuistista; keskustelussa ne säilyvät.",
       "retention30": "30 päivää",
@@ -3630,6 +3637,10 @@
     "loadingOlder": "Ladataan vanhempia viestejä…",
     "beginning": "Keskustelun alku",
     "composerPlaceholder": "Kirjoita viesti",
+    "typingOne": "{name} kirjoittaa…",
+    "typingTwo": "{first} ja {second} kirjoittavat…",
+    "typingMany": "{name} ja {count, plural, one {# muu} other {# muuta}} kirjoittavat…",
+    "typingShort": "kirjoittaa…",
     "send": "Lähetä",
     "sendFailed": "Lähetys epäonnistui: {error}",
     "sending": "Lähetetään…",

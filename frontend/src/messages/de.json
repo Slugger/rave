@@ -1407,6 +1407,11 @@
         "description": "Blasen oder kompakte Nachrichten, je Netzwerk oder immer",
         "keywords": "chat, layout, blasen, kompakt, nachrichten, slack, whatsapp"
       },
+      "chatTyping": {
+        "label": "Schreibt",
+        "description": "Den anderen im Chat zeigen, dass du schreibst",
+        "keywords": "chat, schreiben, tippen, anzeige, privatsphäre, typing"
+      },
       "chatNotifications": {
         "label": "Chat-Benachrichtigungen",
         "description": "Benachrichtigungen für neue Chatnachrichten, pro Netzwerk",
@@ -1992,6 +1997,8 @@
       "layoutAuto": "Automatisch (je Netzwerk)",
       "layoutBubbles": "Blasen",
       "layoutCompact": "Kompakt",
+      "sendTyping": "Anzeigen, wenn ich schreibe",
+      "sendTypingDescription": "Die anderen im Chat sehen, dass du schreibst, in den Netzwerken, die das anzeigen",
       "mediaRetention": "Medien behalten",
       "mediaRetentionDescription": "Bilder und Dateien, die du im Chat öffnest, bleiben eine Weile auf diesem Server, damit sie beim nächsten Mal schneller öffnen. Dateien, die so lange nicht geöffnet wurden, werden aus dem Cache entfernt; im Chat bleiben sie erhalten.",
       "retention30": "30 Tage",
@@ -3630,6 +3637,10 @@
     "loadingOlder": "Ältere Nachrichten werden geladen…",
     "beginning": "Beginn der Unterhaltung",
     "composerPlaceholder": "Nachricht schreiben",
+    "typingOne": "{name} schreibt…",
+    "typingTwo": "{first} und {second} schreiben…",
+    "typingMany": "{name} und {count, plural, one {# weitere Person} other {# weitere}} schreiben…",
+    "typingShort": "schreibt…",
     "send": "Senden",
     "sendFailed": "Senden fehlgeschlagen: {error}",
     "sending": "Wird gesendet…",

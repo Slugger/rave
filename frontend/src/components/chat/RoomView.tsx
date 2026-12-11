@@ -8,6 +8,7 @@ import { DisappearingMark, ForwardedLabel, SpecialContent, SystemLine } from "./
 import { isSpecial, sameRun } from "@/lib/chatSpecial";
 import { withoutUnfurlFallback } from "@/lib/chatMedia";
 import { dropHandlers, useChatFiles, type PendingFile } from "./ChatFiles";
+import { TypingLine } from "@/components/chat/TypingIndicator";
 import { Composer, type ComposerSend } from "./Composer";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
@@ -896,6 +897,7 @@ export function RoomView({ room, onBack }: { room: ChatRoom; onBack?: () => void
           )}
         </div>
 
+        <TypingLine room={room.id} />
         <Composer
           room={room}
           placeholder={t("composerPlaceholder")}

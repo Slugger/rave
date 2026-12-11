@@ -13,6 +13,7 @@ import type { ChatRoom } from "@/types/chat";
 import { ChatAvatar } from "./ChatAvatar";
 import { ChatSearchIndexing, ChatSearchResults } from "./ChatSearchResults";
 import { NetworkIcon } from "./NetworkIcon";
+import { RowTyping, useRowTyping } from "./TypingIndicator";
 import { useShownLabel } from "./useShownLabel";
 import { NotifyMark, useRoomNotifyMenu } from "./RoomNotifyMenu";
 import { notifyMark } from "@/lib/chatNotify";
@@ -81,6 +82,8 @@ function RoomRow({ room, active, onOpen }: { room: ChatRoom; active: boolean; on
       : room.is_group
         ? t("senderPreview", { name: last.sender_name || last.sender, text })
         : text;
+  // Someone typing: "typing…" instead of the last message.
+  const typing = useRowTyping(room.id);
   return (
     <li className="group relative">
       <button
@@ -106,7 +109,9 @@ function RoomRow({ room, active, onOpen }: { room: ChatRoom; active: boolean; on
             <span className="ml-auto shrink-0 text-xs text-muted-foreground">{room.ts ? formatListDate(new Date(room.ts)) : ""}</span>
           </div>
           <div className="flex items-center gap-2">
-            <span className={cn("min-w-0 flex-1 truncate text-xs", unread > 0 && !quiet ? "text-foreground" : "text-muted-foreground")}>{preview}</span>
+            <span className={cn("min-w-0 flex-1 truncate text-xs", unread > 0 && !quiet ? "text-foreground" : "text-muted-foreground")}>
+              {typing ? <RowTyping text={typing} /> : preview}
+            </span>
             {unread > 0 && <UnreadBadge count={unread} muted={quiet} className="shrink-0" />}
             {marked && (
               <span className="size-2.5 shrink-0 rounded-full bg-primary" role="img" aria-label={t("markedUnreadLabel")} data-testid="chat-marked-unread" />

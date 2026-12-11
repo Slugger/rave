@@ -1407,6 +1407,11 @@
         "description": "Bubblor eller kompakta meddelanden, per nätverk eller alltid",
         "keywords": "chatt, layout, bubblor, kompakt, meddelanden, slack, whatsapp"
       },
+      "chatTyping": {
+        "label": "Skriver",
+        "description": "Visa för de andra i chatten att du skriver",
+        "keywords": "chatt, skriver, indikator, integritet, typing"
+      },
       "chatNotifications": {
         "label": "Chattaviseringar",
         "description": "Aviseringar om nya chattmeddelanden, per nätverk",
@@ -1992,6 +1997,8 @@
       "layoutAuto": "Automatiskt (per nätverk)",
       "layoutBubbles": "Bubblor",
       "layoutCompact": "Kompakt",
+      "sendTyping": "Visa när jag skriver",
+      "sendTypingDescription": "De andra i chatten ser att du skriver, i de nätverk som visar det",
       "mediaRetention": "Behåll media",
       "mediaRetentionDescription": "Bilder och filer du öppnar i chatten sparas en tid på den här servern så att de öppnas snabbare nästa gång. Filer som inte öppnats på så här länge tas bort ur cachen; chatten har dem kvar.",
       "retention30": "30 dagar",
@@ -3630,6 +3637,10 @@
     "loadingOlder": "Läser in äldre meddelanden…",
     "beginning": "Början av konversationen",
     "composerPlaceholder": "Skriv ett meddelande",
+    "typingOne": "{name} skriver…",
+    "typingTwo": "{first} och {second} skriver…",
+    "typingMany": "{name} och {count, plural, one {# till} other {# till}} skriver…",
+    "typingShort": "skriver…",
     "send": "Skicka",
     "sendFailed": "Kunde inte skicka: {error}",
     "sending": "Skickar…",
