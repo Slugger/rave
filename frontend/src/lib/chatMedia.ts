@@ -257,3 +257,22 @@ export function chatDownloadName(
   if (ext && !/\.[a-z0-9]{1,5}$/i.test(name)) name += ext;
   return name;
 }
+
+/** The last two labels of a host name, without `www.` (`news.example.co` → `example.co`). */
+function baseDomain(host: string): string {
+  return host.toLowerCase().replace(/^www\./, "").split(".").slice(-2).join(".");
+}
+
+/**
+ * The site name a link preview may show after the address it opens, or null.
+ * The name is the sender's word: a name like "Example" shows, but one that
+ * reads as an address (`bank.example`) only when it is the card's own site,
+ * so a card can't claim another site's address.
+ */
+export function previewSiteLabel(site: string | null | undefined, host: string): string | null {
+  const name = site?.trim();
+  if (!name || name.toLowerCase() === host.toLowerCase()) return null;
+  const looksLikeAddress = /^[^\s/]+\.[a-z]{2,}$/i.test(name);
+  if (looksLikeAddress && baseDomain(name) !== baseDomain(host)) return null;
+  return name;
+}

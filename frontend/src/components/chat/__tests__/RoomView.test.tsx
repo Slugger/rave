@@ -153,6 +153,8 @@ describe("RoomView", () => {
     expect(within(card).getByText("· Example")).toBeTruthy();
     // The site name is the sender's word: the address the card opens is always shown.
     expect(within(cards[1]).getByTestId("chat-link-preview-host").textContent).toBe("evil.example");
+    // A site name that reads as another address is left out.
+    expect(within(cards[1]).queryByText(/bank\.example/)).toBeNull();
   });
 
   it("shows a message still being sent (no event id yet) as a message, not in the editor", async () => {

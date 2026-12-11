@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { chatDownloadName, chatFileForm, chatMediaUrl, checkChatFile, fitBox, isInlineImage, MAX_CHAT_UPLOAD, msgtypeFor, withoutUnfurlFallback } from "@/lib/chatMedia";
+import { chatDownloadName, chatFileForm, chatMediaUrl, checkChatFile, fitBox, isInlineImage, MAX_CHAT_UPLOAD, msgtypeFor, previewSiteLabel, withoutUnfurlFallback } from "@/lib/chatMedia";
 import type { RoomFeatures } from "@/types/chat";
 
 const FEATURES: RoomFeatures = {
@@ -87,5 +87,17 @@ describe("chatDownloadName", () => {
   });
   it("puts the name in the download URL", () => {
     expect(chatMediaUrl("!r:example.com", "$e", { download: true, name: "a b.jpg" })).toContain("?download=1&name=a%20b.jpg");
+  });
+});
+
+describe("previewSiteLabel", () => {
+  it("shows a site name, but not one that reads as another site's address", () => {
+    expect(previewSiteLabel("Example", "example.com")).toBe("Example");
+    expect(previewSiteLabel("YouTube", "www.youtube.com")).toBe("YouTube");
+    expect(previewSiteLabel("paypal.com", "evil.example")).toBeNull();
+    expect(previewSiteLabel("example.com", "news.example.com")).toBe("example.com");
+    expect(previewSiteLabel("example.com", "example.com")).toBeNull();
+    expect(previewSiteLabel(null, "example.com")).toBeNull();
+    expect(previewSiteLabel("  ", "example.com")).toBeNull();
   });
 });

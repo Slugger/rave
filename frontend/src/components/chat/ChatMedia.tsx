@@ -3,7 +3,7 @@
 import { useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { Download, ExternalLink, File, Film, Image as ImageIcon, Music } from "lucide-react";
-import { chatDownloadName, chatMediaUrl, fitBox, isInlineImage } from "@/lib/chatMedia";
+import { chatDownloadName, chatMediaUrl, fitBox, isInlineImage, previewSiteLabel } from "@/lib/chatMedia";
 import { networkName } from "@/lib/chat";
 import { CHAT_ROOMS_KEY } from "@/hooks/useChat";
 import { ImageViewer } from "@/components/shared/ImageViewer";
@@ -31,6 +31,7 @@ export function LinkPreviewCard({ room, eventId, preview }: { room: string; even
   const img = preview.image;
   const box = img ? fitBox(img.width, img.height, 360) : null;
   const text = preview.title || preview.description;
+  const site = previewSiteLabel(preview.site, host);
   return (
     <a
       href={preview.url}
@@ -60,7 +61,7 @@ export function LinkPreviewCard({ room, eventId, preview }: { room: string; even
           <span className="shrink-0 font-medium" data-testid="chat-link-preview-host">
             {host}
           </span>
-          {preview.site && preview.site.toLowerCase() !== host.toLowerCase() && <span className="truncate">· {preview.site}</span>}
+          {site && <span className="truncate">· {site}</span>}
         </span>
         {preview.title && <span className="line-clamp-2 block text-sm font-medium text-foreground">{preview.title}</span>}
         {preview.description && <span className="line-clamp-3 block text-xs text-muted-foreground">{preview.description}</span>}
