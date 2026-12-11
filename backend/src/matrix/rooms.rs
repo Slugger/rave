@@ -1106,6 +1106,9 @@ impl RoomMeta {
             "notify_custom": notify_custom,
             "snoozed_until": self.mute.snoozed_until(room.room_id()),
             "muted": notify == super::mute::Level::Off,
+            // When it was muted in Rave (ms), while it is: the list keeps it
+            // there instead of moving it up with new messages.
+            "muted_since": if notify == super::mute::Level::Off { super::mute::muted_since(room).await } else { None },
             "logins": self.logins(room).await,
             "low_priority": room.is_low_priority(),
             // Marked unread by the user (here or in another client).

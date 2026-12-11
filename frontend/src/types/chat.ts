@@ -154,6 +154,8 @@ export interface ChatRoom {
   notify?: ChatNotifyLevel;
   /** The level is the user's own choice for this room (not the account's default). */
   notify_custom?: boolean;
+  /** While muted (`notify` off): when it was muted in Rave (ms), so the list keeps it there; null when not known. */
+  muted_since?: number | null;
   /** Muted for a while: when it goes back (ms), else null. */
   snoozed_until?: number | null;
   /** The user's network logins the room is in (`whatsapp:46700000000`), as far as the bridge says. */

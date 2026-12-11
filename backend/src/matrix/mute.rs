@@ -22,6 +22,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use matrix_sdk::notification_settings::{IsEncrypted, IsOneToOne, NotificationSettings, RoomNotificationMode};
+use matrix_sdk::ruma::events::{AnyRoomAccountDataEventContent, RoomAccountDataEventType};
+use matrix_sdk::ruma::serde::Raw;
 use matrix_sdk::ruma::{OwnedRoomId, RoomId};
 use matrix_sdk::{Client, Room, RoomState};
 use serde_json::Value;
@@ -199,10 +201,37 @@ impl Mute {
     }
 }
 
+/// Room account data with when the user muted the room in Rave (ms), so the
+/// chat list can keep a muted room where it was instead of moving it up with
+/// every new message. Account data, not the database: it follows the user to
+/// other Rave servers and needs no migration.
+const MUTED_SINCE: &str = "se.sensnology.rave.muted_since";
+
+/// When the user muted the room in Rave (ms); None when not known (muted in
+/// another client, or before Rave kept it).
+pub async fn muted_since(room: &Room) -> Option<i64> {
+    let raw = room.account_data(RoomAccountDataEventType::from(MUTED_SINCE)).await.ok()??;
+    let v: Value = serde_json::from_str(raw.json().get()).ok()?;
+    v.get("content")?.get("since")?.as_i64()
+}
+
+/// Note now as the time the room was muted. Only for the list's order, so a
+/// failure is logged and the mute stands.
+async fn mark_muted(room: &Room) {
+    let content = serde_json::json!({ "since": super::now_ms() as i64 }).to_string();
+    let Ok(raw) = Raw::<AnyRoomAccountDataEventContent>::from_json_string(content) else { return };
+    if let Err(e) = room.set_account_data_raw(RoomAccountDataEventType::from(MUTED_SINCE), raw).await {
+        tracing::warn!(error = %e, "Matrix: could not note when a room was muted");
+    }
+}
+
 /// Set a room's level (and end its snooze, if any).
 pub async fn set_level(meta: &RoomMeta, pool: &db::pool::DbPoolManager, user: &str, account: Account, room: &Room, level: Level) -> Result<(), String> {
     let id = room.room_id().to_owned();
     meta.mute.apply(&id, level.as_str()).await?;
+    if level == Level::Off {
+        mark_muted(room).await;
+    }
     end_snooze_record(&meta.mute, pool, user, account, &id).await
 }
 
@@ -221,6 +250,7 @@ pub async fn snooze(meta: &RoomMeta, pool: &db::pool::DbPoolManager, user: &str,
     }
     meta.mute.snoozes.lock().unwrap().insert(id, Snoozed { until_ms, ends_ms: until_ms, previous });
     meta.mute.wake.notify_one();
+    mark_muted(room).await;
     Ok(())
 }
 

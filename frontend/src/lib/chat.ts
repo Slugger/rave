@@ -36,9 +36,18 @@ export function networkName(network: unknown): string {
   return NETWORK_NAMES[key] ?? key.charAt(0).toUpperCase() + key.slice(1);
 }
 
-/** Newest last message first; rooms without one at the end. */
+/**
+ * Where a room sorts: its last message, but a room muted in Rave stays where
+ * it was when it was muted (new messages do not move it up).
+ */
+function sortTime(r: ChatRoom): number {
+  const ts = r.ts ?? 0;
+  return r.notify === "off" && r.muted_since ? Math.min(ts, r.muted_since) : ts;
+}
+
+/** Newest last message first (a muted room by when it was muted); rooms without one at the end. */
 export function sortRooms(rooms: ChatRoom[]): ChatRoom[] {
-  return [...rooms].sort((a, b) => (b.ts ?? 0) - (a.ts ?? 0));
+  return [...rooms].sort((a, b) => sortTime(b) - sortTime(a));
 }
 
 /** "people" (one-to-one chats), "groups", or "net:<network>". */

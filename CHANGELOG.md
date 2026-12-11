@@ -10,6 +10,10 @@ version may change configuration or behaviour. Details of each change are in
 
 - **Sign out at the bottom of Settings** (the sidebar, and the list of settings on a phone), the same as Settings → Sign-in: it also stops push to this browser. With several mailboxes signed in, the account switch sits above it, so it is clear which mailbox the settings are for. Not in the demo. ([#30](https://github.com/henrikekblad/rave/issues/30))
 
+### Changed
+
+- **A muted chat stays where it was in the chat list.** New messages in a chat muted (or snoozed) in Rave no longer move it to the top; it sorts by when it was muted, and as before once it is on again. Chats muted in another Matrix client, or before this version, keep sorting by their last message until muted again here.
+
 ### Fixed
 
 - **Blank lines between paragraphs disappeared in sent HTML mail.** An empty paragraph was sent without content, which has no height, and a quoted Outlook message brought its own `P {margin:0}` style along for the whole reply. Empty paragraphs now carry a line break, and a quoted or forwarded message goes in without its `<head>` (and the styles there).
