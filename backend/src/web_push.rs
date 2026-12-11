@@ -723,7 +723,7 @@ impl WebPush {
             return Ok(());
         }
         let sound = prefs.sound;
-        let title = if sender == room { sender.to_string() } else { format!("{sender} in {room}") };
+        let title = chat_title(sender, room);
         let body = clip_chars(body.filter(|b| !b.trim().is_empty()).unwrap_or("New message"), CHAT_PREVIEW_CHARS);
         let payload = Payload {
             title,
@@ -934,6 +934,19 @@ enum SendError {
 pub struct ChatSource<'a> {
     pub network: Option<&'a str>,
     pub logins: &'a [String],
+}
+
+/// Longest sender or room name in a chat notification's title: names come
+/// from the network and could otherwise push the payload past the push
+/// services' size limit (and the notification would be dropped).
+#[cfg(feature = "matrix")]
+const CHAT_NAME_CHARS: usize = 60;
+
+/// "<sender> in <room>", each name clipped.
+#[cfg(feature = "matrix")]
+fn chat_title(sender: &str, room: &str) -> String {
+    let (sender, room) = (clip_chars(sender, CHAT_NAME_CHARS), clip_chars(room, CHAT_NAME_CHARS));
+    if sender == room { sender } else { format!("{sender} in {room}") }
 }
 
 #[cfg(test)]
@@ -1208,6 +1221,16 @@ fn encrypt_with(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(feature = "matrix")]
+    #[test]
+    fn chat_titles_are_clipped() {
+        assert_eq!(chat_title("Anna", "Family"), "Anna in Family");
+        assert_eq!(chat_title("Anna", "Anna"), "Anna");
+        let long = "x".repeat(5000);
+        let t = chat_title(&long, &long);
+        assert!(t.chars().count() <= CHAT_NAME_CHARS + 1, "{}", t.len());
+    }
 
     fn b64(s: &str) -> Vec<u8> {
         B64.decode(s).unwrap()
