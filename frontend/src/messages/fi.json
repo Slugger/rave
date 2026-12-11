@@ -3818,6 +3818,31 @@
     "notifyMentionsLabel": "Vain maininnat ja vastaukset",
     "notifySnoozedLabel": "Mykistetty hetkeksi",
     "savedMessages": "Tallennetut viestit",
-    "chatSettings": "Chatin asetukset"
+    "chatSettings": "Chatin asetukset",
+    "filterHelp": "Suodattimien ohje",
+    "filterHelpTitle": "Suodattimet",
+    "filterHelpFooter": "Yhdistä niitä: network:whatsapp is:unread anna. Sama suodatin kahdesti tarkoittaa jompaakumpaa; - edessä jättää pois.",
+    "filterTipMessages": "viestit",
+    "filterAccounts": "{network}-tilit",
+    "saveFilter": "Tallenna suodatin",
+    "removeSavedFilter": "Poista tallennettu suodatin",
+    "savedFilterAs": "Tallennettu nimellä \"{name}\" (poista napsauttamalla)",
+    "savedFilterEditHint": "muokkaa kaksoisnapsauttamalla tai painamalla pitkään",
+    "savedFilterQuery": "Suodatin",
+    "filterTip": {
+      "network": "Verkon keskustelut",
+      "account": "Jonkin tilisi keskustelut (nimi tai numero)",
+      "unread": "Keskustelut, joissa on lukemattomia viestejä",
+      "group": "Ryhmäkeskustelut tai kahdenkeskiset keskustelut",
+      "muted": "Mykistetyt tai torkutetut keskustelut",
+      "snoozed": "Torkutetut keskustelut",
+      "lowpriority": "Matalan prioriteetin keskustelut",
+      "in": "Keskustelu nimen mukaan; sanojen kanssa haku vain siellä",
+      "from": "Jonkun lähettämät viestit",
+      "has": "Viestit, joissa on tiedosto, kuva, video, ääni, media tai liite",
+      "filename": "Tiedostot nimen mukaan",
+      "date": "Viestit päivän jälkeen tai ennen (VVVV-KK-PP)",
+      "negate": "Jättää pois sen, mihin suodatin osuu"
+    }
   }
 }

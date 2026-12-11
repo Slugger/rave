@@ -3818,6 +3818,31 @@
     "notifyMentionsLabel": "Mentions et réponses uniquement",
     "notifySnoozedLabel": "Coupé temporairement",
     "savedMessages": "Messages enregistrés",
-    "chatSettings": "Paramètres du chat"
+    "chatSettings": "Paramètres du chat",
+    "filterHelp": "Aide sur les filtres",
+    "filterHelpTitle": "Filtres",
+    "filterHelpFooter": "Combinez-les : network:whatsapp is:unread anna. Le même filtre deux fois signifie l’un ou l’autre ; un - devant exclut.",
+    "filterTipMessages": "messages",
+    "filterAccounts": "Comptes {network}",
+    "saveFilter": "Enregistrer le filtre",
+    "removeSavedFilter": "Supprimer le filtre enregistré",
+    "savedFilterAs": "Enregistré sous « {name} » (cliquer pour supprimer)",
+    "savedFilterEditHint": "double-cliquez ou appui long pour modifier",
+    "savedFilterQuery": "Filtre",
+    "filterTip": {
+      "network": "Discussions d’un réseau",
+      "account": "Discussions d’un de vos comptes (nom ou numéro)",
+      "unread": "Discussions avec des messages non lus",
+      "group": "Discussions de groupe, ou avec une personne",
+      "muted": "Discussions en sourdine ou en pause",
+      "snoozed": "Discussions en pause",
+      "lowpriority": "Discussions de faible priorité",
+      "in": "Une discussion par son nom ; avec des mots, la recherche s’y limite",
+      "from": "Messages de quelqu’un",
+      "has": "Messages avec fichier, image, vidéo, audio, média ou pièce jointe",
+      "filename": "Fichiers par nom",
+      "date": "Messages après ou avant un jour (AAAA-MM-JJ)",
+      "negate": "Exclut ce qu’un filtre trouve"
+    }
   }
 }

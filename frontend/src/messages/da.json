@@ -3818,6 +3818,31 @@
     "notifyMentionsLabel": "Kun omtaler og svar",
     "notifySnoozedLabel": "Lyden er slået fra et stykke tid",
     "savedMessages": "Gemte beskeder",
-    "chatSettings": "Chatindstillinger"
+    "chatSettings": "Chatindstillinger",
+    "filterHelp": "Hjælp til filtre",
+    "filterHelpTitle": "Filtre",
+    "filterHelpFooter": "Kombinér dem: network:whatsapp is:unread anna. Samme filter to gange betyder enten; - foran udelader.",
+    "filterTipMessages": "beskeder",
+    "filterAccounts": "{network}-konti",
+    "saveFilter": "Gem filter",
+    "removeSavedFilter": "Fjern gemt filter",
+    "savedFilterAs": "Gemt som \"{name}\" (klik for at fjerne)",
+    "savedFilterEditHint": "dobbeltklik eller hold inde for at redigere",
+    "savedFilterQuery": "Filter",
+    "filterTip": {
+      "network": "Chats på et netværk",
+      "account": "Chats i en af dine konti (navn eller nummer)",
+      "unread": "Chats med ulæste beskeder",
+      "group": "Gruppechats, eller chats med én person",
+      "muted": "Lydløse eller udsatte chats",
+      "snoozed": "Udsatte chats",
+      "lowpriority": "Chats med lav prioritet",
+      "in": "En chat efter navn; med ord søges kun der",
+      "from": "Beskeder fra en person",
+      "has": "Beskeder med fil, billede, video, lyd, medier eller vedhæftning",
+      "filename": "Filer efter navn",
+      "date": "Beskeder efter eller før en dag (ÅÅÅÅ-MM-DD)",
+      "negate": "Udelader det, et filter rammer"
+    }
   }
 }

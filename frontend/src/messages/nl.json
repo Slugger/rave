@@ -3818,6 +3818,31 @@
     "notifyMentionsLabel": "Alleen vermeldingen en antwoorden",
     "notifySnoozedLabel": "Tijdelijk gedempt",
     "savedMessages": "Opgeslagen berichten",
-    "chatSettings": "Chatinstellingen"
+    "chatSettings": "Chatinstellingen",
+    "filterHelp": "Hulp bij filters",
+    "filterHelpTitle": "Filters",
+    "filterHelpFooter": "Combineer ze: network:whatsapp is:unread anna. Hetzelfde filter twee keer betekent een van beide; - ervoor laat weg.",
+    "filterTipMessages": "berichten",
+    "filterAccounts": "{network}-accounts",
+    "saveFilter": "Filter opslaan",
+    "removeSavedFilter": "Opgeslagen filter verwijderen",
+    "savedFilterAs": "Opgeslagen als ‘{name}’ (klik om te verwijderen)",
+    "savedFilterEditHint": "dubbelklik of lang indrukken om te bewerken",
+    "savedFilterQuery": "Filter",
+    "filterTip": {
+      "network": "Chats op een netwerk",
+      "account": "Chats in een van je accounts (naam of nummer)",
+      "unread": "Chats met ongelezen berichten",
+      "group": "Groepschats, of chats met één persoon",
+      "muted": "Gedempte of uitgestelde chats",
+      "snoozed": "Uitgestelde chats",
+      "lowpriority": "Chats met lage prioriteit",
+      "in": "Een chat op naam; met woorden wordt alleen daar gezocht",
+      "from": "Berichten van iemand",
+      "has": "Berichten met bestand, afbeelding, video, audio, media of bijlage",
+      "filename": "Bestanden op naam",
+      "date": "Berichten na of voor een dag (JJJJ-MM-DD)",
+      "negate": "Laat weg wat een filter vindt"
+    }
   }
 }

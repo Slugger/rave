@@ -6,6 +6,20 @@ version may change configuration or behaviour. Details of each change are in
 
 ## [Unreleased]
 
+### Added
+
+- **Chat filters.** The field over the chat list takes filters as mail search does:
+  `network:`, `account:`, `is:unread`/`is:read`, `is:group`/`is:dm`, `is:muted`, `is:snoozed`,
+  `is:lowpriority` and `in:` (a chat by name), `-` in front to leave out; **?** beside the field
+  lists them and puts one in on a click. Message search also takes `has:file`, `has:image`,
+  `has:video`, `has:audio`, `has:media` and `has:attachment`, and searches with a search
+  operator alone (`from:anna`); `network:` and `in:` narrow it too.
+- **Filter per account.** A network with more than one account (two WhatsApp numbers, two Slack
+  workspaces) gets one filter per account under its own when picked.
+- **Saved chat filters.** The bookmark in the chat list's field saves the current filter as a chip;
+  double-click, right-click or long press renames, changes or deletes it. Kept per user on the
+  server, apart from mail's saved searches (migration V112 adds `kind` to `saved_searches`).
+
 ## [0.12.1] – 2026-12-10
 
 ### Added

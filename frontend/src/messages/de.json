@@ -3818,6 +3818,31 @@
     "notifyMentionsLabel": "Nur Erwähnungen und Antworten",
     "notifySnoozedLabel": "Vorübergehend stumm",
     "savedMessages": "Gespeicherte Nachrichten",
-    "chatSettings": "Chat-Einstellungen"
+    "chatSettings": "Chat-Einstellungen",
+    "filterHelp": "Hilfe zu Filtern",
+    "filterHelpTitle": "Filter",
+    "filterHelpFooter": "Kombinieren: network:whatsapp is:unread anna. Derselbe Filter zweimal bedeutet entweder; - davor schließt aus.",
+    "filterTipMessages": "Nachrichten",
+    "filterAccounts": "{network}-Konten",
+    "saveFilter": "Filter speichern",
+    "removeSavedFilter": "Gespeicherten Filter entfernen",
+    "savedFilterAs": "Gespeichert als „{name}“ (zum Entfernen klicken)",
+    "savedFilterEditHint": "zum Bearbeiten doppelklicken oder lange drücken",
+    "savedFilterQuery": "Filter",
+    "filterTip": {
+      "network": "Chats in einem Netzwerk",
+      "account": "Chats in einem deiner Konten (Name oder Nummer)",
+      "unread": "Chats mit ungelesenen Nachrichten",
+      "group": "Gruppenchats oder Chats mit einer Person",
+      "muted": "Stummgeschaltete oder pausierte Chats",
+      "snoozed": "Pausierte Chats",
+      "lowpriority": "Chats mit niedriger Priorität",
+      "in": "Ein Chat nach Name; mit Wörtern wird nur dort gesucht",
+      "from": "Nachrichten von jemandem",
+      "has": "Nachrichten mit Datei, Bild, Video, Audio, Medien oder Anhang",
+      "filename": "Dateien nach Name",
+      "date": "Nachrichten nach oder vor einem Tag (JJJJ-MM-TT)",
+      "negate": "Schließt aus, was ein Filter trifft"
+    }
   }
 }

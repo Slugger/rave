@@ -3818,6 +3818,31 @@
     "notifyMentionsLabel": "Solo menzioni e risposte",
     "notifySnoozedLabel": "Silenziato per un po’",
     "savedMessages": "Messaggi salvati",
-    "chatSettings": "Impostazioni chat"
+    "chatSettings": "Impostazioni chat",
+    "filterHelp": "Aiuto sui filtri",
+    "filterHelpTitle": "Filtri",
+    "filterHelpFooter": "Combinali: network:whatsapp is:unread anna. Lo stesso filtro due volte significa l’uno o l’altro; un - davanti esclude.",
+    "filterTipMessages": "messaggi",
+    "filterAccounts": "Account {network}",
+    "saveFilter": "Salva filtro",
+    "removeSavedFilter": "Rimuovi filtro salvato",
+    "savedFilterAs": "Salvato come «{name}» (clic per rimuovere)",
+    "savedFilterEditHint": "doppio clic o pressione prolungata per modificare",
+    "savedFilterQuery": "Filtro",
+    "filterTip": {
+      "network": "Chat di una rete",
+      "account": "Chat in uno dei tuoi account (nome o numero)",
+      "unread": "Chat con messaggi non letti",
+      "group": "Chat di gruppo, o con una persona",
+      "muted": "Chat silenziate o posticipate",
+      "snoozed": "Chat posticipate",
+      "lowpriority": "Chat a bassa priorità",
+      "in": "Una chat per nome; con parole, cerca solo lì",
+      "from": "Messaggi di qualcuno",
+      "has": "Messaggi con file, immagine, video, audio, media o allegato",
+      "filename": "File per nome",
+      "date": "Messaggi dopo o prima di un giorno (AAAA-MM-GG)",
+      "negate": "Esclude ciò che un filtro trova"
+    }
   }
 }

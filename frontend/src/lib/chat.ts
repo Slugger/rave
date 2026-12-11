@@ -42,7 +42,8 @@ export function sortRooms(rooms: ChatRoom[]): ChatRoom[] {
 }
 
 /** "people" (one-to-one chats), "groups", or "net:<network>". */
-export type ChatFilter = "people" | "groups" | `net:${string}`;
+/** A chip over the chat list: People, Groups, a network, or one login of a network with several (`login:whatsapp:4670…`). */
+export type ChatFilter = "people" | "groups" | `net:${string}` | `login:${string}`;
 
 /** The networks the rooms come from, in a stable order (Matrix last). */
 export function roomNetworks(rooms: ChatRoom[]): string[] {
@@ -63,6 +64,7 @@ export function filterRooms(rooms: ChatRoom[], filter: ChatFilter | null, query:
     if (filter === "people" && r.is_group) return false;
     if (filter === "groups" && !r.is_group) return false;
     if (filter?.startsWith("net:") && roomNetwork(r) !== filter.slice(4)) return false;
+    if (filter?.startsWith("login:") && !(r.logins ?? []).some((l) => l.toLowerCase() === filter.slice(6))) return false;
     return !q || fold(roomTitle(r)).includes(q);
   });
 }

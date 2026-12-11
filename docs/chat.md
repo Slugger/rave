@@ -38,7 +38,29 @@ and search covers encrypted chats too. The other side of that is in
 **The chat list**
 
 - Filters for **People**, **Groups**, each network your chats come from, and **Saved** messages;
-  a name filter, and a field to search the messages themselves (below).
+  a field that filters by name and by the operators below, and searches the messages themselves
+  ([Search](#search)). A network you have more than one account on (two WhatsApp numbers, two
+  Slack workspaces) gets a second row with one filter per account when you pick it.
+- **Filters in the field**, combined freely (**?** beside the field lists them; a click puts one
+  in the field):
+
+  | Filter | Keeps |
+  |---|---|
+  | `network:whatsapp` (`net:`) | chats on that network (`matrix` for chats not bridged) |
+  | `account:work` | chats in one of your accounts: part of its name or number as Settings shows it, or `external` for your own Matrix account |
+  | `is:unread`, `is:read` | chats with or without unread messages |
+  | `is:group`, `is:dm` | group chats, chats with one person |
+  | `is:muted`, `is:snoozed` | chats whose notifications are off (or muted for a while), only those muted for a while |
+  | `is:lowpriority` | low-priority chats |
+  | `in:"Family"` | a chat by name; with words, the message search looks only there |
+  | `-is:muted`, `-network:slack` | `-` in front leaves out what the filter keeps |
+
+  The same filter twice means either (`network:whatsapp network:signal`); different ones all have
+  to hold. Other words filter by the chat's name as before.
+- **Saved filters**: the bookmark button in the field saves what is shown (the chip and what is
+  typed) as a chip of its own after *Saved*; a click runs it, a second click shows all again.
+  Double-click, right-click or long press a saved filter to rename it, change it or delete it.
+  They are kept on the server per user, apart from mail's saved searches.
 - Each chat shows its picture (from the network, else the person's), its network's icon, the
   latest message and its unread count. Unnamed group chats are named after the people in them.
 - The **Chat icon** in the left rail (the bottom bar on a phone) counts the unread messages of
@@ -109,7 +131,11 @@ muted and low-priority chats, encrypted chats, and the text of files posted in t
 and other documents through Apache Tika, as for mail attachments; images only with
 [OCR](attachment-search.md)). A hit shows the chat, who wrote it, when, and the text around the
 match; a click opens the chat at that message. Mail search lists chat hits in their own *Chats*
-block above the mail. `from:`, `after:`, `before:` and `filename:` work as in mail search.
+block above the mail. `from:`, `after:`, `before:` and `filename:` work as in mail search, and
+`has:` finds messages by kind: `has:file`, `has:image`, `has:video`, `has:audio`, `has:media`
+(pictures and videos) or `has:attachment` (any of them); `-has:attachment` leaves them out. A
+search operator alone searches too (`from:anna`). The list filters above narrow the search as well:
+`network:` searches only that network and `in:` only that chat.
 
 Chat search has its own index next to the mail index. New messages are added as they arrive, and
 older history is read in the background, newest chats first; Settings → Chat shows how far it has

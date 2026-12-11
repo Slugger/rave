@@ -3818,6 +3818,31 @@
     "notifyMentionsLabel": "Mentions and replies only",
     "notifySnoozedLabel": "Muted for a while",
     "savedMessages": "Saved messages",
-    "chatSettings": "Chat settings"
+    "chatSettings": "Chat settings",
+    "filterHelp": "Filter help",
+    "filterHelpTitle": "Filters",
+    "filterHelpFooter": "Combine them: network:whatsapp is:unread anna. The same filter twice means either; - in front leaves out.",
+    "filterTipMessages": "messages",
+    "filterAccounts": "{network} accounts",
+    "saveFilter": "Save filter",
+    "removeSavedFilter": "Remove saved filter",
+    "savedFilterAs": "Saved as \"{name}\" (click to remove)",
+    "savedFilterEditHint": "double-click or long-press to edit",
+    "savedFilterQuery": "Filter",
+    "filterTip": {
+      "network": "Chats on a network",
+      "account": "Chats in one of your accounts (its name or number)",
+      "unread": "Chats with unread messages",
+      "group": "Group chats, or chats with one person",
+      "muted": "Muted or snoozed chats",
+      "snoozed": "Snoozed chats",
+      "lowpriority": "Low-priority chats",
+      "in": "A chat by name; with words, searches only there",
+      "from": "Messages from someone",
+      "has": "Messages with a file, image, video, audio, media or attachment",
+      "filename": "Files by name",
+      "date": "Messages after or before a day (YYYY-MM-DD)",
+      "negate": "Leave out what a filter matches"
+    }
   }
 }

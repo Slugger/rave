@@ -3818,6 +3818,31 @@
     "notifyMentionsLabel": "Bare omtaler og svar",
     "notifySnoozedLabel": "Dempet en stund",
     "savedMessages": "Lagrede meldinger",
-    "chatSettings": "Chatinnstillinger"
+    "chatSettings": "Chatinnstillinger",
+    "filterHelp": "Hjelp med filtre",
+    "filterHelpTitle": "Filtre",
+    "filterHelpFooter": "Kombiner dem: network:whatsapp is:unread anna. Samme filter to ganger betyr enten; - foran utelater.",
+    "filterTipMessages": "meldinger",
+    "filterAccounts": "{network}-kontoer",
+    "saveFilter": "Lagre filter",
+    "removeSavedFilter": "Fjern lagret filter",
+    "savedFilterAs": "Lagret som \"{name}\" (klikk for å fjerne)",
+    "savedFilterEditHint": "dobbeltklikk eller hold inne for å endre",
+    "savedFilterQuery": "Filter",
+    "filterTip": {
+      "network": "Chatter på et nettverk",
+      "account": "Chatter i en av kontoene dine (navn eller nummer)",
+      "unread": "Chatter med uleste meldinger",
+      "group": "Gruppechatter, eller chatter med én person",
+      "muted": "Dempede eller utsatte chatter",
+      "snoozed": "Utsatte chatter",
+      "lowpriority": "Chatter med lav prioritet",
+      "in": "En chat etter navn; med ord søkes bare der",
+      "from": "Meldinger fra noen",
+      "has": "Meldinger med fil, bilde, video, lyd, media eller vedlegg",
+      "filename": "Filer etter navn",
+      "date": "Meldinger etter eller før en dag (ÅÅÅÅ-MM-DD)",
+      "negate": "Utelater det et filter treffer"
+    }
   }
 }

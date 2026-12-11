@@ -24,9 +24,9 @@ export function ChatSearchIndexing() {
  * The chat messages that match what is typed in the chat list's field, newest
  * first, with "Load more". A click opens the chat at the message.
  */
-export function ChatSearchResults({ query, network }: { query: string; network?: string }) {
+export function ChatSearchResults({ query, network, room }: { query: string; network?: string; room?: string }) {
   const t = useTranslations("chat");
-  const params = useMemo<ChatSearchParams>(() => ({ q: query, network }), [query, network]);
+  const params = useMemo<ChatSearchParams>(() => ({ q: query, network, room }), [query, network, room]);
   const { data, isLoading, isError, hasNextPage, fetchNextPage, isFetchingNextPage } = useChatSearch(params, true);
   const hits = useMemo(() => data?.pages.flatMap((p) => p.hits) ?? [], [data]);
   const first = data?.pages[0];
