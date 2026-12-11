@@ -8,6 +8,7 @@ version may change configuration or behaviour. Details of each change are in
 
 ### Fixed
 
+- **Blank lines between paragraphs disappeared in sent HTML mail.** An empty paragraph was sent without content, which has no height, and a quoted Outlook message brought its own `P {margin:0}` style along for the whole reply. Empty paragraphs now carry a line break, and a quoted or forwarded message goes in without its `<head>` (and the styles there).
 - **Copying from chat:** a right-click on selected text in a chat shows the browser's menu (with Copy) instead of the message's actions.
 
 ## [0.13.0] – 2026-12-11

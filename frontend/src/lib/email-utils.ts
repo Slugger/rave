@@ -62,7 +62,7 @@ export function buildReplyQuoteHtml(
   date: string,
 ): string {
   const formattedDate = formatQuoteDate(date);
-  return `<p>${wroteLine(formattedDate, from)}</p><blockquote style="margin:0 0 0 0.8ex;border-left:1px solid #ccc;padding-left:1ex">${html}</blockquote>`;
+  return `<p>${wroteLine(formattedDate, from)}</p><blockquote style="margin:0 0 0 0.8ex;border-left:1px solid #ccc;padding-left:1ex">${quotableHtml(html)}</blockquote>`;
 }
 
 /**
@@ -129,7 +129,7 @@ export function buildReplyBodyHtml(
   return [
     '<p></p>',
     `<p>${wroteLine(formattedDate, from)}</p>`,
-    `<blockquote style="margin:0 0 0 0.8ex;border-left:1px solid #ccc;padding-left:1ex">${html}</blockquote>`,
+    `<blockquote style="margin:0 0 0 0.8ex;border-left:1px solid #ccc;padding-left:1ex">${quotableHtml(html)}</blockquote>`,
   ].join("");
 }
 
@@ -153,8 +153,30 @@ export function buildForwardBodyHtml(
     `${t("subject", { subject })}<br>`,
     `${t("to", { to })}</p>`,
     // No rule under the header: the forwarded message has none of its own.
-    html,
+    quotableHtml(html),
   ].join("");
+}
+
+/**
+ * The HTML to send: an empty paragraph (a blank line in the editor) gets a
+ * <br>, or it has no height in the recipient's mail program and paragraphs
+ * run together.
+ */
+export function outgoingHtml(html: string): string {
+  return html.replace(/<p(\s[^>]*)?><\/p>/gi, (_m, attrs: string | undefined) => `<p${attrs ?? ""}><br></p>`);
+}
+
+/**
+ * Another message's HTML to put inside ours (a quote or a forward): its
+ * document shell and <head> go, so the <style> rules there (Outlook's
+ * `P {margin:0}`) do not apply to the whole reply.
+ */
+export function quotableHtml(html: string): string {
+  return html
+    .replace(/<!doctype[^>]*>/gi, "")
+    .replace(/<head[\s>][\s\S]*?<\/head>/gi, "")
+    .replace(/<\/?(?:html|body)(?:\s[^>]*)?>/gi, "")
+    .trim();
 }
 
 // --- Internal helpers ---

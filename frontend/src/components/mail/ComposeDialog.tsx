@@ -73,6 +73,7 @@ import { RecipientInput } from "./ComposeDialog/RecipientInput";
 import { DemoLocked, LOCKED_CLASS } from "@/components/shared/DemoLocked";
 import dynamic from "next/dynamic";
 import { sanitizeHtml } from "@/lib/sanitize";
+import { outgoingHtml } from "@/lib/email-utils";
 import { translate, useTranslations } from "@/lib/i18n";
 
 const RichTextEditor = dynamic(
@@ -468,7 +469,7 @@ export function ComposeDialog() {
     let plainText: string;
     let sendHtml: string | null;
     if (isHtml) {
-      const fullHtml = quotedHtml ? body + quotedHtml : body;
+      const fullHtml = outgoingHtml(quotedHtml ? body + quotedHtml : body);
       plainText = stripHtml(body) + (quotedText ? "\n" + quotedText : "");
       // Convert preview URLs back to cid: references for the email MIME body
       sendHtml = fullHtml.replace(
