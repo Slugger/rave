@@ -113,7 +113,7 @@ export function setupSnippets(endpoint: string, token: string): { claudeCode: st
   };
 }
 
-function CopyButton({ text, label }: { text: string; label: string }) {
+export function CopyButton({ text, label }: { text: string; label: string }) {
   const tc = useTranslations("common");
   const [copied, setCopied] = useState(false);
   const copy = async () => {
@@ -130,7 +130,7 @@ function CopyButton({ text, label }: { text: string; label: string }) {
   );
 }
 
-function CodeBlock({ code, label }: { code: string; label: string }) {
+export function CodeBlock({ code, label }: { code: string; label: string }) {
   return (
     <div className="space-y-1.5">
       <div className="flex items-center justify-between gap-2">
