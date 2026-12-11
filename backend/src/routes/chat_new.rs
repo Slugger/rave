@@ -251,10 +251,13 @@ pub async fn address_preview(Extension(session): Extension<SessionState>, Json(b
         .and_then(|j| serde_json::to_value(j).ok())
         .and_then(|v| v["join_rule"].as_str().map(str::to_string));
     let state = preview.state.map(state_name);
+    // A room the user is in: its own name (the SDK's computed name can be
+    // "Empty Room" before the room's state has synced).
+    let name = c.client.get_room(&preview.room_id).and_then(|r| r.name()).or(preview.name.clone());
     Ok(Json(json!({
         "room": preview.room_id.as_str(),
         "alias": preview.canonical_alias.as_ref().map(|a| a.as_str()),
-        "name": preview.name,
+        "name": name,
         "topic": preview.topic,
         "avatar": preview.avatar_url.as_ref().map(|u| u.as_str()),
         "members": preview.num_joined_members,
