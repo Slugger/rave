@@ -625,6 +625,15 @@ impl MatrixManager {
         tasks.push(media::spawn_maintenance(client.clone(), user.to_string()));
 
         let main = account == Account::Main;
+        // An account made before a bridge whose namespace its name falls in
+        // was added: the bridge can act as it, and its invites and messages
+        // look like the bridge's. Only the administrator can sort that out.
+        if main
+            && let (Some(own), Some(b)) = (client.user_id(), self.bridges())
+            && let Some(cfg) = b.bridge_of(own.as_str())
+        {
+            tracing::warn!(user = %short(user), bridge = %cfg.id, "Matrix: this user's chat account is in a bridge's namespace; rename or remove the account");
+        }
         let bots = if main { self.bridges().map(|b| b.configs().map(|c| c.bot_mxid.clone()).collect()).unwrap_or_default() } else { Vec::new() };
         // Phone numbers named by the user's contacts: the bridges' ghosts
         // (main account).
