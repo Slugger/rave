@@ -72,6 +72,7 @@ use matrix_sdk::authentication::oauth::OAuthSession;
 use matrix_sdk::encryption::verification::VerificationRequest;
 use matrix_sdk::ruma::events::key::verification::request::ToDeviceKeyVerificationRequestEvent;
 use matrix_sdk::SqliteStoreConfig;
+use matrix_sdk::cross_process_lock::CrossProcessLockConfig;
 use matrix_sdk_ui::sync_service::SyncService;
 use matrix_sdk_ui::timeline::{RoomExt, Timeline};
 use serde::Serialize;
@@ -436,6 +437,10 @@ impl MatrixManager {
         let mut b = Client::builder()
             .homeserver_url(homeserver)
             .sqlite_store_with_config_and_cache_path(store, None::<&Path>)
+            // One process owns each store. The default (multi-process) renews
+            // a lease in SQLite every 50 ms while a lock is held: constant
+            // writes and I/O wait for nothing.
+            .cross_process_store_config(CrossProcessLockConfig::SingleProcess)
             .handle_refresh_tokens()
             .request_config(RequestConfig::new().timeout(Duration::from_secs(60)));
         // An external homeserver is named by the user: through the guard.
