@@ -829,7 +829,47 @@ pub async fn timeline(
             "redactable": super::chat_actions::redactable(ev),
         }));
     }
+    show_kept(&session.user_hash, c.account, &mut messages).await;
     Ok(Json(json!({ "messages": messages, "utd": utd, "prev_available": !hit_start })).into_response())
+}
+
+/// Deleted messages the user kept (Settings → Chat → "Keep messages others
+/// delete"; `db::chat_kept`) shown as they were, marked `deleted: {kind,
+/// at}` (`deleted` or `disappeared`, ms) and no longer editable.
+async fn show_kept(user: &str, account: Account, messages: &mut [serde_json::Value]) {
+    let ids: Vec<String> =
+        messages.iter().filter(|m| m["kind"] == "redacted").filter_map(|m| m["event_id"].as_str().map(str::to_string)).collect();
+    if ids.is_empty() {
+        return;
+    }
+    let kept = crate::matrix::index::kept_for(user, account, ids).await;
+    for m in messages.iter_mut() {
+        let Some(k) = m["event_id"].as_str().and_then(|id| kept.get(id)) else { continue };
+        apply_kept(m, k);
+    }
+}
+
+/// A redacted message from the timeline, shown as its kept copy.
+pub fn apply_kept(m: &mut serde_json::Value, k: &crate::db::chat_kept::Kept) {
+    let content: serde_json::Value = k.media.as_deref().and_then(|j| serde_json::from_str(j).ok()).unwrap_or_else(|| {
+        json!({ "msgtype": if k.msgtype.is_empty() { "m.text" } else { k.msgtype.as_str() }, "body": k.body, "filename": k.filename })
+    });
+    let shown = message_shown(&content).unwrap_or(Shown { kind: "text", body: Some(cap(&k.body, MAX_BODY)), ..Default::default() });
+    let media = content["msgtype"].as_str().filter(|t| MEDIA_TYPES.contains(t)).and_then(|t| media_info(t, &content)).unwrap_or_default();
+    // A file's caption is in the index's copy when the file's content has none.
+    let body = shown.body.clone().or_else(|| (!k.body.is_empty()).then(|| cap(&k.body, MAX_BODY)));
+    if let Some(o) = m.as_object_mut() {
+        o.insert("kind".into(), json!(shown.kind));
+        o.insert("body".into(), json!(body));
+        o.insert("formatted".into(), serde_json::Value::Null);
+        o.insert("msgtype".into(), json!(shown.msgtype));
+        o.insert("filename".into(), json!(shown.filename));
+        o.insert("media".into(), media);
+        o.insert("deleted".into(), json!({ "kind": k.kind, "at": k.deleted_at * 1000 }));
+        o.insert("editable".into(), json!(false));
+        o.insert("redactable".into(), json!(false));
+        o.insert("edited".into(), json!(false));
+    }
 }
 
 /// `POST /api/chat/rooms/{id}/messages`: send text (the composer's HTML,

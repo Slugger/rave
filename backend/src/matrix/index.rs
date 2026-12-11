@@ -41,7 +41,7 @@ use tokio::sync::{mpsc, Notify, Semaphore};
 
 use super::rooms::{self, RoomMeta};
 use super::{short, Account};
-use crate::db::{self, chat_index};
+use crate::db::{self, chat_index, chat_kept};
 use crate::search::chat::{ChatDoc, Removal, MAX_BODY};
 use crate::search::engine::SearchEngine;
 
@@ -96,15 +96,71 @@ fn now_secs() -> i64 {
     (super::now_ms() / 1000) as i64
 }
 
+/// The kept (deleted) messages among `event_ids` of one of the user's
+/// accounts, by ID (empty when chat search is not set up).
+pub async fn kept_for(user: &str, account: Account, event_ids: Vec<String>) -> HashMap<String, chat_kept::Kept> {
+    let Some(db) = DB.get() else { return HashMap::new() };
+    if event_ids.is_empty() {
+        return HashMap::new();
+    }
+    let a = account.as_str();
+    db::pool::with_user_db(db, user, move |c| chat_kept::for_events(c, a, &event_ids)).await.unwrap_or_else(|e| {
+        tracing::warn!(user = %short(user), error = %e, "Chat: kept messages unreadable");
+        HashMap::new()
+    })
+}
+
+/// A file message's noted content (see `db::chat_kept`), for a message
+/// whose own content the homeserver pruned.
+pub async fn kept_media(user: &str, account: Account, event_id: &str) -> Option<Value> {
+    let db = DB.get()?;
+    let (a, id) = (account.as_str(), event_id.to_string());
+    let json = db::pool::with_user_db(db, user, move |c| chat_kept::media(c, a, &id)).await.ok().flatten()?;
+    serde_json::from_str(&json).ok()
+}
+
 /// What an event means for the index.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Parsed {
     Message(Message),
     /// Delete this message (redacted, or the target of a redaction).
-    Delete(String),
+    Delete(Deletion),
     /// Could not be decrypted (yet).
     Utd { event_id: String, session_id: String },
     Skip,
+}
+
+/// A deletion: of which message, by whom (empty: not known), and whether a
+/// disappearing-message timer did it.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Deletion {
+    pub target: String,
+    pub by: String,
+    pub disappeared: bool,
+    /// When (ms; 0: not known).
+    pub at: i64,
+}
+
+impl Deletion {
+    fn new(target: impl Into<String>, redaction: &Value) -> Self {
+        let content = &redaction["content"];
+        // mautrix bridgev2 (bridgev2/viewlimited.go `sendDisappearRedaction`)
+        // redacts as its bot with this reason when a timer runs out, and
+        // marks a viewed view-once message.
+        let disappeared = content["reason"].as_str() == Some("Message disappeared")
+            || redaction["reason"].as_str() == Some("Message disappeared")
+            || content["com.beeper.view_limited"] == true;
+        Deletion {
+            target: target.into(),
+            by: redaction["sender"].as_str().unwrap_or_default().to_string(),
+            disappeared,
+            at: redaction["origin_server_ts"].as_i64().unwrap_or(0),
+        }
+    }
+
+    fn unknown(target: impl Into<String>) -> Self {
+        Deletion { target: target.into(), ..Default::default() }
+    }
 }
 
 /// A message's facts, before the room's names are looked up.
@@ -122,6 +178,9 @@ pub struct Message {
     pub is_edit: bool,
     /// A file for Tika: (mimetype, size).
     pub file: Option<(String, u64)>,
+    /// A file message's content (JSON), noted in case it is deleted (see
+    /// `db::chat_kept`).
+    pub media: Option<String>,
 }
 
 /// `<mx-reply>…</mx-reply>` (the quoted message of a reply) taken out.
@@ -157,6 +216,18 @@ pub fn plain_text(content: &Value) -> String {
     if content["m.relates_to"]["m.in_reply_to"].is_object() { strip_reply_fallback(&body) } else { body }
 }
 
+/// What a file message needs to be shown again (its type, name, file and
+/// details), as JSON; a reply's or thread's relations are left out.
+fn media_content(content: &Value) -> Option<String> {
+    let mut out = serde_json::Map::new();
+    for key in ["msgtype", "body", "filename", "url", "file", "info"] {
+        if let Some(v) = content.get(key) {
+            out.insert(key.to_string(), v.clone());
+        }
+    }
+    (out.contains_key("url") || out.contains_key("file")).then(|| Value::Object(out).to_string())
+}
+
 /// What an event (as JSON, decrypted when it could be) means for the index.
 pub fn parse_event(ev: &Value) -> Parsed {
     let event_id = ev["event_id"].as_str().unwrap_or_default().to_string();
@@ -168,13 +239,13 @@ pub fn parse_event(ev: &Value) -> Parsed {
         "m.room.encrypted" => Parsed::Utd { event_id, session_id: ev["content"]["session_id"].as_str().unwrap_or_default().to_string() },
         "m.room.redaction" => {
             match ev["redacts"].as_str().or_else(|| ev["content"]["redacts"].as_str()) {
-                Some(target) => Parsed::Delete(target.to_string()),
+                Some(target) => Parsed::Delete(Deletion::new(target, ev)),
                 None => Parsed::Skip,
             }
         }
         "m.room.message" => {
             if ev["unsigned"]["redacted_because"].is_object() {
-                return Parsed::Delete(event_id);
+                return Parsed::Delete(Deletion::new(event_id, &ev["unsigned"]["redacted_because"]));
             }
             let content = &ev["content"];
             let relates = &content["m.relates_to"];
@@ -188,7 +259,7 @@ pub fn parse_event(ev: &Value) -> Parsed {
             };
             let Some(shown) = rooms::message_shown(shown_content) else {
                 // No msgtype: redacted (or a verification request).
-                return if is_edit { Parsed::Skip } else { Parsed::Delete(target) };
+                return if is_edit { Parsed::Skip } else { Parsed::Delete(Deletion::unknown(target)) };
             };
             let msgtype = shown.msgtype.clone().unwrap_or_default();
             let body = match shown.kind {
@@ -199,6 +270,7 @@ pub fn parse_event(ev: &Value) -> Parsed {
                 let info = &shown_content["info"];
                 (info["mimetype"].as_str().unwrap_or_default().to_string(), info["size"].as_u64().unwrap_or(0))
             });
+            let media = (shown.kind == "media" && !is_edit).then(|| media_content(shown_content)).flatten();
             Parsed::Message(Message {
                 event_id: target,
                 source,
@@ -209,17 +281,62 @@ pub fn parse_event(ev: &Value) -> Parsed {
                 filename: shown.filename.unwrap_or_default(),
                 is_edit,
                 file,
+                media,
             })
         }
         _ => Parsed::Skip,
     }
 }
 
+/// A deleted message's kept row, from its index copy.
+fn kept_row(d: ChatDoc, by: String, disappeared: bool, now: i64) -> chat_kept::Kept {
+    chat_kept::Kept {
+        account: d.account,
+        event_id: d.event_id,
+        room_id: d.room,
+        room_name: d.room_name,
+        network: d.network,
+        sender: d.sender,
+        sender_name: d.sender_name,
+        ts: d.ts,
+        msgtype: d.msgtype,
+        body: d.body,
+        filename: d.filename,
+        media: None,
+        kind: if disappeared { chat_kept::KIND_DISAPPEARED } else { chat_kept::KIND_DELETED }.to_string(),
+        deleted_by: by,
+        deleted_at: now,
+    }
+}
+
+/// A kept message as an index document.
+pub fn kept_doc(k: chat_kept::Kept) -> ChatDoc {
+    ChatDoc {
+        account: k.account,
+        room: k.room_id,
+        room_name: k.room_name,
+        network: k.network,
+        event_id: k.event_id,
+        sender: k.sender,
+        sender_name: k.sender_name,
+        own: false,
+        ts: k.ts,
+        msgtype: k.msgtype,
+        body: k.body,
+        filename: k.filename,
+        file_text: None,
+        content_ts: k.ts,
+        ..Default::default()
+    }
+}
+
 /// One change for the index.
 enum Op {
     /// `source`: the event it came from (an edit's own ID).
-    Upsert { doc: Box<ChatDoc>, file: Option<(String, u64)>, source: String },
-    Delete { room: String, event_id: String },
+    Upsert { doc: Box<ChatDoc>, file: Option<(String, u64)>, source: String, media: Option<String> },
+    /// `by_other`: someone other than the user deleted it (kept when the
+    /// user asked for that).
+    Delete { room: String, event_id: String, by: String, by_other: bool, disappeared: bool, at: i64 },
     Utd { room: String, event_id: String, session_id: String },
 }
 
@@ -316,8 +433,30 @@ impl Indexer {
             Ok(()) => {
                 tracing::info!(user = %short(&self.user), account, "Chat index: new index; reading the chats' history again");
                 EPOCHS.lock().unwrap_or_else(|e| e.into_inner()).insert(key, epoch);
+                self.restore_kept().await;
             }
             Err(e) => tracing::warn!(user = %short(&self.user), error = %e, "Chat index: could not start reading history again"),
+        }
+    }
+
+    /// Kept messages (others deleted them, the homeserver no longer has
+    /// their text) back into a new index, so search finds them again.
+    async fn restore_kept(&self) {
+        let account = self.acct();
+        let rows = match db::pool::with_user_db(&self.db, &self.user, move |c| chat_kept::all(c, account)).await {
+            Ok(r) if !r.is_empty() => r,
+            Ok(_) => return,
+            Err(e) => {
+                tracing::warn!(user = %short(&self.user), error = %e, "Chat index: kept messages unreadable");
+                return;
+            }
+        };
+        let docs: Vec<ChatDoc> = rows.into_iter().map(kept_doc).collect();
+        let (engine, user, current) = (self.engine.clone(), self.user.clone(), self.current());
+        let n = docs.len();
+        match tokio::task::spawn_blocking(move || engine.open_chat_index(&user)?.apply_if(docs, &[], &current)).await {
+            Ok(Ok(_)) => tracing::info!(user = %short(&self.user), account, kept = n, "Chat index: kept messages put back"),
+            _ => tracing::warn!(user = %short(&self.user), account, "Chat index: could not put kept messages back"),
         }
     }
 
@@ -387,7 +526,10 @@ impl Indexer {
         let room_id = room.room_id().to_string();
         match parsed {
             Parsed::Skip => None,
-            Parsed::Delete(id) => Some(Op::Delete { room: room_id, event_id: id }),
+            Parsed::Delete(d) => {
+                let by_other = !d.by.is_empty() && !self.meta.is_own(&d.by) && self.client.user_id().is_none_or(|me| me.as_str() != d.by);
+                Some(Op::Delete { room: room_id, event_id: d.target, by: d.by, by_other, disappeared: d.disappeared, at: d.at })
+            }
             Parsed::Utd { event_id, session_id } => Some(Op::Utd { room: room_id, event_id, session_id }),
             Parsed::Message(m) => {
                 let (room_name, network) = names.room(&self.meta, room).await;
@@ -412,7 +554,7 @@ impl Indexer {
                     edit_id: if m.is_edit { m.source.clone() } else { String::new() },
                     ..Default::default()
                 };
-                Some(Op::Upsert { doc: Box::new(doc), file: m.file, source: m.source })
+                Some(Op::Upsert { doc: Box::new(doc), file: m.file, source: m.source, media: m.media })
             }
         }
     }
@@ -425,14 +567,41 @@ impl Indexer {
             return Ok(());
         }
         let tika = crate::search::tika::global().cloned();
+        let keep = self.keeps(&ops).await;
+        let already = self.already_kept(&ops).await;
         let mut upserts = Vec::new();
         let mut removals = Vec::new();
         let mut utds = Vec::new();
         let mut files = Vec::new();
         let mut resolved = Vec::new();
+        let mut noted = Vec::new();
+        let mut kept = Vec::new();
+        let mut forgotten = Vec::new();
         for op in ops {
             match op {
-                Op::Upsert { doc, file, source } => {
+                Op::Delete { room, event_id, by, by_other, disappeared, at } => {
+                    // Kept before (seen deleted again, as history is read):
+                    // stays as it is, in the index too.
+                    if already.contains(&event_id) {
+                        continue;
+                    }
+                    // Kept: someone else deleted a message of someone else's
+                    // that is in the index (or earlier in this batch).
+                    let doc = if keep && by_other { self.indexed(&upserts, &event_id).await } else { None };
+                    match doc.filter(|d| !d.own) {
+                        Some(d) => kept.push(kept_row(d, by, disappeared, if at > 0 { at / 1000 } else { now_secs() })),
+                        None => {
+                            forgotten.push(event_id.clone());
+                            removals.push(Removal { account: self.acct().to_string(), room, event_id });
+                        }
+                    }
+                }
+                Op::Upsert { doc, file, source, media } => {
+                    if keep && !doc.own && !doc.is_edit
+                        && let Some(m) = media
+                    {
+                        noted.push((doc.room.clone(), doc.event_id.clone(), doc.ts, m));
+                    }
                     if let (Some(t), Some((mime, size))) = (&tika, &file) {
                         let ct = crate::search::tika::effective_type(mime, Some(&doc.filename));
                         if t.allows(&ct, *size) {
@@ -442,7 +611,6 @@ impl Indexer {
                     resolved.push(source);
                     upserts.push(*doc);
                 }
-                Op::Delete { room, event_id } => removals.push(Removal { account: self.acct().to_string(), room, event_id }),
                 Op::Utd { room, event_id, session_id } => utds.push((room, event_id, session_id)),
             }
         }
@@ -457,7 +625,7 @@ impl Indexer {
                 None => return Ok(()),
             }
         }
-        if utds.is_empty() && files.is_empty() && resolved.is_empty() && file_again.is_empty() {
+        if utds.is_empty() && files.is_empty() && resolved.is_empty() && file_again.is_empty() && noted.is_empty() && kept.is_empty() && forgotten.is_empty() {
             return Ok(());
         }
         let account = self.acct();
@@ -481,6 +649,15 @@ impl Indexer {
                 chat_index::file_again(c, account, ev)?;
                 added = true;
             }
+            for (room, ev, ts, media) in &noted {
+                chat_kept::note_media(c, account, room, ev, *ts, media, now)?;
+            }
+            for k in &kept {
+                chat_kept::keep(c, k)?;
+            }
+            for ev in &forgotten {
+                chat_kept::forget(c, account, ev)?;
+            }
             Ok(added)
         })
         .await?;
@@ -488,6 +665,49 @@ impl Indexer {
             self.files_wake.notify_one();
         }
         Ok(())
+    }
+
+    /// Whether this batch needs the user's "keep messages others delete"
+    /// setting, and its value then.
+    async fn keeps(&self, ops: &[Op]) -> bool {
+        let needed = ops.iter().any(|op| match op {
+            Op::Delete { by_other, .. } => *by_other,
+            Op::Upsert { media, doc, .. } => media.is_some() && !doc.own,
+            Op::Utd { .. } => false,
+        });
+        if !needed {
+            return false;
+        }
+        db::pool::with_user_db(&self.db, &self.user, chat_kept::enabled).await.unwrap_or_else(|e| {
+            tracing::warn!(user = %short(&self.user), error = %e, "Chat index: keep setting unreadable");
+            false
+        })
+    }
+
+    /// The messages this batch deletes that are kept already.
+    async fn already_kept(&self, ops: &[Op]) -> std::collections::HashSet<String> {
+        let ids: Vec<String> = ops.iter().filter_map(|op| if let Op::Delete { event_id, .. } = op { Some(event_id.clone()) } else { None }).collect();
+        if ids.is_empty() {
+            return Default::default();
+        }
+        let account = self.acct();
+        match db::pool::with_user_db(&self.db, &self.user, move |c| chat_kept::for_events(c, account, &ids)).await {
+            Ok(m) => m.into_keys().collect(),
+            Err(e) => {
+                tracing::warn!(user = %short(&self.user), error = %e, "Chat index: kept messages unreadable");
+                Default::default()
+            }
+        }
+    }
+
+    /// A message as indexed: from this batch's upserts (a message and its
+    /// deletion can come together), else from the index.
+    async fn indexed(&self, batch: &[ChatDoc], event_id: &str) -> Option<ChatDoc> {
+        if let Some(d) = batch.iter().rev().find(|d| d.event_id == event_id) {
+            return Some(d.clone());
+        }
+        let (engine, user, account, id) = (self.engine.clone(), self.user.clone(), self.acct(), event_id.to_string());
+        tokio::task::spawn_blocking(move || engine.open_chat_index(&user).ok().and_then(|ix| ix.get(account, &id))).await.ok().flatten()
     }
 
     /// Read every joined room's history backwards, newest rooms first; then
@@ -688,7 +908,11 @@ impl Indexer {
                 Wake::Sessions(sessions) => {
                     (db::pool::with_user_db(&self.db, &self.user, move |c| chat_index::utd_for_sessions(c, account, &sessions)).await, false)
                 }
-                Wake::Due => (db::pool::with_user_db(&self.db, &self.user, move |c| chat_index::utd_due(c, account, now_secs(), 200)).await, true),
+                Wake::Due => {
+                    // Noted file contents nobody deleted in time are dropped.
+                    let _ = db::pool::with_user_db(&self.db, &self.user, |c| chat_kept::prune_pending(c, now_secs())).await;
+                    (db::pool::with_user_db(&self.db, &self.user, move |c| chat_index::utd_due(c, account, now_secs(), 200)).await, true)
+                }
             };
             let Ok(rows) = rows else { continue };
             if rows.is_empty() {
@@ -1007,11 +1231,36 @@ mod tests {
         assert_eq!(f.file, Some(("application/pdf".into(), 1234)));
 
         let redaction = json!({"type": "m.room.redaction", "event_id": "$5", "redacts": "$1", "content": {}});
-        assert_eq!(parse_event(&redaction), Parsed::Delete("$1".into()));
+        assert_eq!(parse_event(&redaction), Parsed::Delete(Deletion::unknown("$1")));
         let redaction_v11 = json!({"type": "m.room.redaction", "event_id": "$6", "content": {"redacts": "$4"}});
-        assert_eq!(parse_event(&redaction_v11), Parsed::Delete("$4".into()));
+        assert_eq!(parse_event(&redaction_v11), Parsed::Delete(Deletion::unknown("$4")));
         let redacted = json!({"type": "m.room.message", "event_id": "$7", "content": {}, "unsigned": {"redacted_because": {}}});
-        assert_eq!(parse_event(&redacted), Parsed::Delete("$7".into()));
+        assert_eq!(parse_event(&redacted), Parsed::Delete(Deletion::unknown("$7")));
+
+        assert_eq!(f.media.as_deref().map(|m| serde_json::from_str::<Value>(m).unwrap()),
+            Some(json!({"msgtype": "m.file", "body": "offer.pdf", "info": {"mimetype": "application/pdf", "size": 1234},
+                "file": {"url": "mxc://example.com/f"}})));
+        assert_eq!(r.media, None, "text keeps no file content");
+
+        let by_sender = json!({"type": "m.room.redaction", "event_id": "$11", "sender": "@whatsapp_1:example.com", "redacts": "$1", "content": {}});
+        assert_eq!(parse_event(&by_sender), Parsed::Delete(Deletion { target: "$1".into(), by: "@whatsapp_1:example.com".into(), disappeared: false, at: 0 }));
+        let timer = json!({"type": "m.room.redaction", "event_id": "$12", "sender": "@whatsappbot:example.com",
+            "content": {"redacts": "$1", "reason": "Message disappeared"}});
+        assert_eq!(parse_event(&timer), Parsed::Delete(Deletion { target: "$1".into(), by: "@whatsappbot:example.com".into(), disappeared: true, at: 0 }));
+        let view_once = json!({"type": "m.room.redaction", "event_id": "$13", "sender": "@signalbot:example.com",
+            "content": {"redacts": "$1", "com.beeper.view_limited": true}});
+        assert!(matches!(parse_event(&view_once), Parsed::Delete(Deletion { disappeared: true, .. })));
+        let seen_redacted = json!({"type": "m.room.message", "event_id": "$14", "content": {},
+            "unsigned": {"redacted_because": {"type": "m.room.redaction", "sender": "@signal_2:example.com", "content": {"reason": "Message disappeared"}}}});
+        assert_eq!(parse_event(&seen_redacted), Parsed::Delete(Deletion { target: "$14".into(), by: "@signal_2:example.com".into(), disappeared: true, at: 0 }));
+
+        // A kept message goes back into a new index as it was kept.
+        let k = chat_kept::Kept { account: "main".into(), event_id: "$k".into(), room_id: "!r:example.com".into(), sender: "@b:example.com".into(),
+            ts: 7, msgtype: "m.text".into(), body: "kept".into(), kind: "deleted".into(), ..Default::default() };
+        let d = kept_doc(k);
+        assert_eq!((d.event_id.as_str(), d.body.as_str(), d.own, d.content_ts), ("$k", "kept", false, 7));
+        let back = kept_row(d, "@b:example.com".into(), true, 9);
+        assert_eq!((back.kind.as_str(), back.deleted_at, back.body.as_str()), ("disappeared", 9, "kept"));
 
         let utd = json!({"type": "m.room.encrypted", "event_id": "$8", "content": {"algorithm": "m.megolm.v1.aes-sha2", "session_id": "S", "ciphertext": "x"}});
         assert_eq!(parse_event(&utd), Parsed::Utd { event_id: "$8".into(), session_id: "S".into() });
@@ -1019,7 +1268,7 @@ mod tests {
         let state = json!({"type": "m.room.member", "event_id": "$9", "state_key": "@a:example.com", "content": {}});
         assert_eq!(parse_event(&state), Parsed::Skip);
         let verify = json!({"type": "m.room.message", "event_id": "$10", "content": {"msgtype": "m.key.verification.request", "body": "x"}});
-        assert_eq!(parse_event(&verify), Parsed::Delete("$10".into()));
+        assert_eq!(parse_event(&verify), Parsed::Delete(Deletion::unknown("$10")));
     }
 
     #[test]

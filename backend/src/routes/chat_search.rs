@@ -91,6 +91,8 @@ pub async fn search(
             .map_err(|e| AppError::InternalError(e.to_string()))?
             .map_err(AppError::InternalError)?
     };
+    let mut hits = hits;
+    mark_kept(&session.user_hash, &mut hits).await;
     Ok(Json(json!({ "hits": hits, "total": total, "offset": offset, "limit": limit, "mail_only": mail_only })).into_response())
 }
 
@@ -140,6 +142,22 @@ fn percent_done(noted: i64, done: i64, joined: i64) -> (i64, bool) {
     (done * 100 / total, done == total)
 }
 
+/// Hits that are messages others deleted, kept by the user: marked.
+async fn mark_kept(user: &str, hits: &mut [crate::search::chat::ChatHit]) {
+    for account in [crate::matrix::Account::Main, crate::matrix::Account::External] {
+        let ids: Vec<String> = hits.iter().filter(|h| h.account == account.as_str()).map(|h| h.event_id.clone()).collect();
+        if ids.is_empty() {
+            continue;
+        }
+        let kept = crate::matrix::index::kept_for(user, account, ids).await;
+        for h in hits.iter_mut().filter(|h| h.account == account.as_str()) {
+            if let Some(k) = kept.get(&h.event_id) {
+                h.deleted = Some(k.kind.clone());
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -152,3 +170,4 @@ mod tests {
         assert_eq!(percent_done(5, 5, 5), (100, true));
     }
 }
+

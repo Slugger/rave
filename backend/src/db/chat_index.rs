@@ -282,7 +282,7 @@ pub fn rooms(conn: &Connection, account: &str) -> Result<Vec<String>, String> {
 
 /// Forget a room the account has left (a portal the bridge deleted).
 pub fn clear_room(conn: &Connection, account: &str, room: &str) -> Result<(), String> {
-    for table in ["chat_index_rooms", "chat_index_utd", "chat_index_files"] {
+    for table in ["chat_index_rooms", "chat_index_utd", "chat_index_files", "chat_kept"] {
         conn.execute(&format!("DELETE FROM {table} WHERE account = ?1 AND room_id = ?2"), params![account, room])
             .map_err(err("Failed to clear chat index room"))?;
     }
@@ -291,7 +291,7 @@ pub fn clear_room(conn: &Connection, account: &str, room: &str) -> Result<(), St
 
 /// Forget everything about one account (disconnected).
 pub fn clear_account(conn: &Connection, account: &str) -> Result<(), String> {
-    for table in ["chat_index_rooms", "chat_index_utd", "chat_index_files"] {
+    for table in ["chat_index_rooms", "chat_index_utd", "chat_index_files", "chat_kept"] {
         conn.execute(&format!("DELETE FROM {table} WHERE account = ?1"), params![account])
             .map_err(err("Failed to clear chat index state"))?;
     }
