@@ -44,7 +44,8 @@ describe("MessageBody", () => {
         <MessageBody body="x" formatted={html} />
       </MentionContext.Provider>,
     );
-    for (const name of ["https://intranet.example/reset", "www.bank.example", "bank.example/login"]) {
+    // (The sanitizer also writes the real host after such text.)
+    for (const name of ["https://intranet.example/reset (matrix.to)", "www.bank.example (matrix.to)", "bank.example/login (matrix.to)"]) {
       expect(fireEvent.click(screen.getByRole("link", { name }))).toBe(true);
     }
     expect(onMention).not.toHaveBeenCalled();

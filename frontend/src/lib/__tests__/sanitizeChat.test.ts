@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { sanitizeChatHtml, sanitizeHtml } from "@/lib/sanitize";
+import { misleadingHost, sanitizeChatHtml, sanitizeHtml } from "@/lib/sanitize";
 
 const dom = (html: string) => {
   const div = document.createElement("div");
@@ -54,6 +54,18 @@ describe("sanitizeChatHtml", () => {
     expect(d.querySelector("marquee")).toBeNull();
     expect(d.textContent).toContain("cell");
     expect(d.querySelector("h2")?.textContent).toBe("Head");
+  });
+
+  it("shows the real host after link text that names another address", () => {
+    const d = dom('<a href="https://evil.example/x">https://bank.example/login</a> <a href="https://example.com/a">example.com/a</a> <a href="https://www.example.org/">example.org</a> <a href="https://evil.example">Click here</a>');
+    const [bad, same, www, words] = Array.from(d.querySelectorAll("a"));
+    expect(bad.textContent).toBe("https://bank.example/login (evil.example)");
+    expect(bad.getAttribute("title")).toBe("https://evil.example/x");
+    expect(same.textContent).toBe("example.com/a");
+    expect(www.textContent).toBe("example.org");
+    expect(words.textContent).toBe("Click here");
+    expect(misleadingHost("www.bank.example", "https://matrix.to/#/@mallory:evil.example")).toBe("matrix.to");
+    expect(misleadingHost("Anna", "https://matrix.to/#/@anna:example.com")).toBeNull();
   });
 
   it("does not change how mail HTML is sanitized", () => {
