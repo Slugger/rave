@@ -212,6 +212,8 @@ describe("chat search in the chat list", () => {
     // A search operator alone searches too; a list filter alone does not.
     type("from:bob");
     await waitFor(() => expect(searchCalls(fetchMock).at(-1)!.get("q")).toBe("from:bob"));
+    // ...and lists only the messages, not every chat.
+    expect(screen.queryByRole("region", { name: "Chats" })).toBeNull();
     const before = searchCalls(fetchMock).length;
     type("is:unread");
     await waitFor(() => expect(screen.queryByTestId("chat-search-results")).toBeNull());

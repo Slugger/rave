@@ -351,7 +351,8 @@ export function RoomList({
           <SavedList />
         ) : searching ? (
           <>
-            {shown.length > 0 && (
+            {/* Chats by name only when a name is typed: with operators alone (has:image) every chat would match. */}
+            {parsed.words.trim() !== "" && shown.length > 0 && (
               <section aria-label={t("searchChats")}>
                 <div className="px-3 pb-1 pt-3 text-xs font-semibold uppercase tracking-wide text-muted-foreground">{t("searchChats")}</div>
                 <ul className="divide-y divide-border" data-testid="chat-room-list">
