@@ -790,6 +790,12 @@ pub async fn timeline(
             Some(p) => (p.name.clone().unwrap_or(sender_name), p.avatar.as_deref().and_then(|u| c.meta.avatar_url(u)).or(sender_avatar)),
             None => (sender_name, sender_avatar),
         };
+        // A person linked to a contact keeps the contact's name, also over
+        // a message's own (contact_name above gave it already otherwise).
+        let sender_name = match &shown.profile {
+            Some(_) => c.meta.linked_name(sender).await.unwrap_or(sender_name),
+            None => sender_name,
+        };
         let (in_reply_to, thread_root, thread_replies) = super::chat_compose::relations_json(&c, &room, ev).await;
         // The bridge's link previews, from the event as sent or its latest
         // edit (Slack adds unfurls by editing); their pictures are asked

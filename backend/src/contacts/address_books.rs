@@ -446,6 +446,8 @@ fn fold_into(conn: &Connection, from: &Contact, own: OwnFields, into: &str) -> R
         conn.execute("UPDATE contacts SET photo = (SELECT version FROM contact_photos WHERE contact_id = ?1) WHERE id = ?1", [into]).map_err(|e| e.to_string())?;
         merged.push("photo");
     }
+    // People in chats linked to it stay linked, to the one it went into.
+    conn.execute("UPDATE chat_contact_links SET contact_id = ?2 WHERE contact_id = ?1", params![from.id, into]).map_err(|e| e.to_string())?;
     conn.execute("DELETE FROM contacts WHERE id = ?1", [&from.id]).map_err(|e| e.to_string())?;
     tracing::info!(merged = %merged.join(","), "A released contact whose address another contact of Rave's own has was folded into that one");
     Ok(())

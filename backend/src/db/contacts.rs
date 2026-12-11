@@ -433,6 +433,10 @@ pub fn delete_contact(conn: &Connection, id: &str) -> Result<bool, String> {
     let deleted = conn
         .execute("DELETE FROM contacts WHERE id = ?1", params![id])
         .map_err(|e| format!("Failed to delete contact: {e}"))?;
+    if deleted > 0 {
+        // People in chats linked to it show their network names again.
+        crate::db::chat_links::remove_contact(conn, id)?;
+    }
     Ok(deleted > 0)
 }
 

@@ -639,9 +639,9 @@ impl MatrixManager {
             tracing::warn!(user = %short(user), bridge = %cfg.id, "Matrix: this user's chat account is in a bridge's namespace; rename or remove the account");
         }
         let bots = if main { self.bridges().map(|b| b.configs().map(|c| c.bot_mxid.clone()).collect()).unwrap_or_default() } else { Vec::new() };
-        // Phone numbers named by the user's contacts: the bridges' ghosts
-        // (main account).
-        let names = main.then(|| Arc::new(names::ContactNames::new(user, self.db.clone())));
+        // The user's contacts name people: phone numbers of the bridges'
+        // ghosts (main account), and anyone linked to a contact (both).
+        let names = Some(Arc::new(names::ContactNames::new(user, self.db.clone(), main)));
         let mut meta = RoomMeta::new(client.clone(), main && self.internal.is_some(), bots, names);
         if main && let Some(b) = self.bridges() {
             meta = meta.bridges(b.clone());
@@ -711,10 +711,7 @@ impl MatrixManager {
                         MailEvent::ChatMessage {
                             room: room.room_id().to_string(),
                             room_name: meta.room_name(&room).await,
-                            sender_name: match profile_name {
-                                Some(n) => n,
-                                None => meta.sender_name(&room, &sender).await,
-                            },
+                            sender_name: meta.message_sender_name(&room, &sender, profile_name).await,
                             own: meta.is_own(&sender),
                             network: meta.network(&room).await,
                             body: rooms::cap(ev.content.body(), rooms::MAX_BODY),
@@ -1503,10 +1500,7 @@ async fn push_event(
     stats.lock().unwrap().notifications += 1;
     let latency = now_ms().saturating_sub(u64::from(ev.origin_server_ts().0));
     let room_name = meta.room_name(&room).await.unwrap_or_else(|| room.room_id().to_string());
-    let sender = match profile_name {
-        Some(n) => n,
-        None => meta.sender_name(&room, ev.sender().as_str()).await,
-    };
+    let sender = meta.message_sender_name(&room, ev.sender().as_str(), profile_name).await;
     let network = meta.network(&room).await;
     let logins = meta.logins(&room).await;
     tracing::info!(user = %short(user), latency_ms = latency, encrypted_undecrypted = body.is_none(), event = %ev.event_id(), "Matrix: chat_push_call");

@@ -91,7 +91,32 @@ pub async fn search(
             .map_err(|e| AppError::InternalError(e.to_string()))?
             .map_err(AppError::InternalError)?
     };
+    let hits = linked_names(&session.user_hash, hits).await;
     Ok(Json(json!({ "hits": hits, "total": total, "offset": offset, "limit": limit, "mail_only": mail_only })).into_response())
+}
+
+/// Hits from people linked to a contact (and chats with one) get the
+/// contact's name: the index keeps the names messages had when indexed.
+async fn linked_names(user: &str, mut hits: Vec<crate::search::chat::ChatHit>) -> Vec<crate::search::chat::ChatHit> {
+    let Some(m) = crate::matrix::global() else { return hits };
+    let clients = m.all(user).await;
+    for hit in &mut hits {
+        let Some(c) = clients.iter().find(|c| c.account.as_str() == hit.account) else { continue };
+        if !hit.own
+            && let Some(n) = c.meta.linked_name(&hit.sender).await
+            && n != hit.sender_name
+        {
+            hit.sender_name = n;
+            hit.sender_highlights.clear();
+        }
+        if let Ok(id) = matrix_sdk::ruma::RoomId::parse(&hit.room)
+            && let Some(room) = c.client.get_room(&id)
+            && let Some(n) = c.meta.linked_room_name(&room).await
+        {
+            hit.room_name = n;
+        }
+    }
+    hits
 }
 
 /// `GET /api/chat/search/status`.
