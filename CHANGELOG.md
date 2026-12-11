@@ -67,6 +67,14 @@ These come from a security review of chat (beta).
   `DEMO_COOKIE_SAMESITE=none`). The Android app's in-app bridge sign-in shows the host of the
   page you type into.
 
+### Fixed
+
+- Chat (Docker stack): a reboot or `docker compose restart` right after chat was first set up,
+  before any other `docker compose up`, no longer leaves the homeserver restarting over and over
+  ("Username is not available"). Its first-start setup command was run again on every plain restart
+  and stopped the server when the admin account was already there.
+
+
 ## [0.12.1] – 2026-12-10
 
 ### Added
