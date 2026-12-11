@@ -352,8 +352,8 @@ history (see [History](#history)).
   rarely blocked, but it can happen. Rave says so before the sign-in.
 - **Your own Matrix account**: everything Matrix has, including end-to-end encryption (below).
 
-Not in Rave on any network: presence (online, last seen), typing indicators and calls. No
-bridge carries presence.
+Not in Rave on any network: presence (online, last seen) and calls. No bridge carries presence.
+Typing shows where the network and its bridge pass it on (see *Typing* above).
 
 ## Your own Matrix account
 

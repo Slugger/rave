@@ -259,11 +259,17 @@ Your chats next to your mail, in the same app. The full guide: [Chat](chat.md).
   number and code for Telegram, a request copied from the browser for Slack's token and cookie and
   the other website sign-ins. Settings lists the networks the server has not set up, with what
   the administrator does to add them.
-- **The chat list:** People, Groups, one filter per network and Saved messages; pictures, network
-  icons and unread counts. The Chat icon counts unread chats; a tap opens the one waiting longest.
+- **The chat list:** People, Groups, one filter per network (and per account when you have two)
+  and Saved messages; filters in the search field (`is:unread`, `network:`, ...) with a help list,
+  and saved filters. Pictures, network icons and unread counts. The Chat icon counts unread chats;
+  a tap opens the one waiting longest.
+- **New chats:** start a chat with someone on a network, or join a Matrix room by its address or
+  a matrix.to link. A person in chat can be linked to one of your contacts, so the contact's name
+  shows.
 - **Messages:** reactions, replies, threads, edits, deletions, forwarding to a chat or as mail,
   saved messages, *Remind me* as a task, link previews, polls and contact cards, bots with their
-  own names, call lines, bubbles or a compact layout.
+  own names, call lines, bubbles or a compact layout. *typing…* where the network passes it on.
+  Optionally keep messages others delete (Settings → Chat), greyed and marked.
 - **Writing:** a composer with a formatting bar (**Aa**), @-mentions, emoji, files, camera, voice
   messages; share to chat from Android and the installed app.
 - **Pictures and files** through Rave, with a zoomable viewer (pinch, wheel, drag) and the files'
