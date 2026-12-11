@@ -8,8 +8,10 @@
 //!   [`crate::search::chat::ChatHit`] (`snippet`, `file_snippet` plain
 //!   text with `*_highlights` `[start, end)` in UTF-16 code units;
 //!   `sender_highlights` over `sender_name`). `q` takes the mail search
-//!   syntax plus `from:`, `after:`/`before:` (YYYY-MM-DD) and `filename:`;
-//!   with a mail-only operator (`in:`, `has:`, ...) the answer is empty and
+//!   syntax plus `from:`, `after:`/`before:` (YYYY-MM-DD), `filename:` and
+//!   `has:` (`file`, `image`, `video`, `audio`, `media`, `attachment`; `-has:`
+//!   leaves them out); with a mail-only operator (`in:`, `is:`, `has:invite`,
+//!   ...) the answer is empty and
 //!   `mail_only` true. Newest first unless `order=relevance`; `limit` at
 //!   most 100 (default 20). Every room the index holds is searched, muted
 //!   and low-priority ones too.
