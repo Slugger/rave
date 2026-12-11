@@ -11,8 +11,9 @@
 //! dropped: at client start and then daily ([`spawn_maintenance`]), and right
 //! after the setting changes ([`retention_changed`]).
 
-use std::sync::{Arc, OnceLock};
-use std::time::Duration;
+use std::collections::HashMap;
+use std::sync::{Arc, LazyLock, Mutex, OnceLock};
+use std::time::{Duration, Instant};
 
 use matrix_sdk::Client;
 use matrix_sdk::media::{MediaFormat, MediaRequestParameters, MediaRetentionPolicy, MediaThumbnailSettings};
@@ -39,6 +40,13 @@ const DEFAULT_MAX_SERVE_MB: u64 = 200;
 pub const MAX_UPLOAD: usize = 50 * 1024 * 1024;
 /// The largest thumbnail the web app may send with a file.
 pub const MAX_THUMBNAIL: usize = 1024 * 1024;
+/// The largest sender's thumbnail (`info.thumbnail_url`) fetched.
+const MAX_THUMB_FILE: u64 = 5 * 1024 * 1024;
+/// Files whose served size was checked, kept for [`SIZE_CHECKED_TTL`] (at
+/// most [`MAX_SIZE_CHECKED`]), so that a picture shown again is not asked
+/// about again.
+const MAX_SIZE_CHECKED: usize = 20_000;
+const SIZE_CHECKED_TTL: Duration = Duration::from_secs(24 * 3600);
 
 static DB_POOL: OnceLock<Arc<db::pool::DbPoolManager>> = OnceLock::new();
 
@@ -267,9 +275,98 @@ pub async fn fetch_preview_image(client: &Client, content: &Value, index: usize)
             Err(e) => tracing::debug!(error = %e, "Matrix: preview thumbnail"),
         }
     }
-    let req = MediaRequestParameters { source: src, format: MediaFormat::File };
-    let data = media.get_media_content(&req, true).await.map_err(|e| FetchError::Failed(e.to_string()))?;
+    let data = file_capped(client, src, MAX_PREVIEW_GIF as u64).await?;
     if data.len() > MAX_PREVIEW_GIF {
+        return Err(FetchError::TooLarge);
+    }
+    Ok(data)
+}
+
+/// The size of a file as its homeserver serves it (`Content-Length`), from
+/// the response headers only (the body is not read); `None` when it does
+/// not say. The sender's `info.size` is only their word.
+pub async fn served_size(client: &Client, source: &MediaSource) -> Result<Option<u64>, String> {
+    use matrix_sdk::ruma::api::client::authenticated_media;
+    use matrix_sdk::ruma::api::Metadata;
+    let uri = match source {
+        MediaSource::Plain(uri) => uri,
+        MediaSource::Encrypted(file) => &file.url,
+    };
+    let (server, media_id) = uri.parts().map_err(|e| e.to_string())?;
+    let token = client.access_token().ok_or("not signed in")?;
+    let versions = client.supported_versions().await.map_err(|e| e.to_string())?;
+    let path = if authenticated_media::get_content::v1::Request::PATH_BUILDER.is_supported(&versions) {
+        "_matrix/client/v1/media/download"
+    } else {
+        "_matrix/media/v3/download"
+    };
+    let mut url = client.homeserver();
+    url.path_segments_mut()
+        .map_err(|_| "bad homeserver URL".to_string())?
+        .pop_if_empty()
+        .extend(path.split('/'))
+        .push(server.as_str())
+        .push(media_id);
+    let resp = client.http_client().raw().get(url).bearer_auth(token).send().await.map_err(|e| e.to_string())?;
+    if !resp.status().is_success() {
+        return Err(format!("status {}", resp.status()));
+    }
+    Ok(resp.content_length())
+}
+
+/// Downloads of files larger than the media cache keeps, at once.
+static LARGE_DOWNLOADS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(2);
+
+/// Files whose served size was found: URI → (when, size).
+static SIZE_CHECKED: LazyLock<Mutex<HashMap<String, (Instant, u64)>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
+
+fn source_uri(source: &MediaSource) -> String {
+    match source {
+        MediaSource::Plain(uri) => uri.to_string(),
+        MediaSource::Encrypted(file) => file.url.to_string(),
+    }
+}
+
+/// Whether a served size passes `max`: a size the homeserver does not give
+/// does not (a stream of unknown length could be anything).
+fn size_allowed(served: Option<u64>, max: u64) -> bool {
+    served.is_some_and(|n| n <= max)
+}
+
+/// A whole file (not a thumbnail the homeserver makes) through the media
+/// cache, when the homeserver serves it at no more than `max` bytes: the SDK
+/// reads a download whole into memory, so its size is asked first (once a
+/// day per file), whatever the sender declared.
+async fn file_capped(client: &Client, source: MediaSource, max: u64) -> Result<Vec<u8>, FetchError> {
+    let key = source_uri(&source);
+    let mut size = SIZE_CHECKED.lock().unwrap().get(&key).filter(|(at, size)| at.elapsed() < SIZE_CHECKED_TTL && *size <= max).map(|(_, size)| *size);
+    if size.is_none() {
+        let served = tokio::time::timeout(Duration::from_secs(30), served_size(client, &source))
+            .await
+            .map_err(|_| FetchError::Failed("size check timed out".into()))?
+            .map_err(FetchError::Failed)?;
+        if !size_allowed(served, max) {
+            return Err(FetchError::TooLarge);
+        }
+        let mut checked = SIZE_CHECKED.lock().unwrap();
+        if checked.len() >= MAX_SIZE_CHECKED {
+            checked.retain(|_, (at, _)| at.elapsed() < SIZE_CHECKED_TTL);
+            if checked.len() >= MAX_SIZE_CHECKED {
+                checked.clear();
+            }
+        }
+        checked.insert(key, (Instant::now(), served.unwrap_or(max)));
+        size = served;
+    }
+    // Files too large for the media cache are downloaded whole each time (a
+    // player's range requests too): only a few at once, to bound memory.
+    let _permit = match size {
+        Some(n) if n > MAX_CACHED_FILE => Some(LARGE_DOWNLOADS.acquire().await.map_err(|e| FetchError::Failed(e.to_string()))?),
+        _ => None,
+    };
+    let req = MediaRequestParameters { source, format: MediaFormat::File };
+    let data = client.media().get_media_content(&req, true).await.map_err(|e| FetchError::Failed(e.to_string()))?;
+    if data.len() as u64 > max {
         return Err(FetchError::TooLarge);
     }
     Ok(data)
@@ -293,14 +390,13 @@ pub async fn fetch(client: &Client, msgtype: &str, content: &Value, thumbnail: b
     let media = client.media();
     if thumbnail {
         if let Some(src) = thumbnail_source(content) {
-            let req = MediaRequestParameters { source: src, format: MediaFormat::File };
-            match media.get_media_content(&req, true).await {
+            match file_capped(client, src, MAX_THUMB_FILE).await {
                 Ok(data) => {
                     let t = content["info"]["thumbnail_info"]["mimetype"].as_str().map(str::to_string);
                     let t = t.or_else(|| sniff_image(&data).map(str::to_string)).unwrap_or_else(|| "application/octet-stream".into());
                     return Ok((data, t));
                 }
-                Err(e) => tracing::debug!(error = %e, "Matrix: thumbnail"),
+                Err(e) => tracing::debug!(error = ?e, "Matrix: thumbnail"),
             }
         }
         let src = source(content).ok_or(FetchError::NotFound)?;
@@ -324,8 +420,7 @@ pub async fn fetch(client: &Client, msgtype: &str, content: &Value, thumbnail: b
         return Err(FetchError::TooLarge);
     }
     let src = source(content).ok_or(FetchError::NotFound)?;
-    let req = MediaRequestParameters { source: src, format: MediaFormat::File };
-    let data = media.get_media_content(&req, true).await.map_err(|e| FetchError::Failed(e.to_string()))?;
+    let data = file_capped(client, src, max_serve_bytes()).await?;
     Ok((data, declared))
 }
 
@@ -347,12 +442,7 @@ pub async fn fetch_avatar(client: &Client, mxc: &str, size: u32, max_file: usize
         Ok(_) => tracing::debug!("Matrix: avatar thumbnail is not a raster image"),
         Err(e) => tracing::debug!(error = %e, "Matrix: avatar thumbnail"),
     }
-    let req = MediaRequestParameters { source: MediaSource::Plain(uri), format: MediaFormat::File };
-    let data = media.get_media_content(&req, true).await.map_err(|e| FetchError::Failed(e.to_string()))?;
-    if data.len() > max_file {
-        return Err(FetchError::TooLarge);
-    }
-    Ok(data)
+    file_capped(client, MediaSource::Plain(uri), max_file as u64).await
 }
 
 /// A raster image's type from its first bytes.
@@ -466,6 +556,13 @@ pub fn byte_range(header: Option<&str>, len: u64) -> Result<Option<(u64, u64)>, 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_known_size_within_the_limit_is_downloaded() {
+        assert!(size_allowed(Some(1000), 1000));
+        assert!(!size_allowed(Some(1001), 1000), "the sender's info.size does not count, the served size does");
+        assert!(!size_allowed(None, 1000), "a stream of unknown length");
+    }
 
     #[test]
     fn media_info_never_carries_the_key() {
