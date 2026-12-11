@@ -725,6 +725,34 @@ pub(crate) async fn process_new_messages(ctx: MessageProcessingCtx<'_>, max_uid_
         .filter(|m| !removed_uids.contains(&m.uid))
         .collect();
 
+    // Outgoing webhooks: one `message.received` per survivor (crate::webhooks).
+    if let Some(hooks) = crate::webhooks::global()
+        && !survivors.is_empty()
+        && hooks.wants_mail(user_hash).await
+    {
+        let uid_validity = db::pool::with_user_db(db_pool_manager, user_hash, |conn| {
+            Ok(db::folders::get_folder(conn, "INBOX")?.map(|f| f.uid_validity).unwrap_or(0))
+        })
+        .await
+        .unwrap_or(0);
+        let metas = survivors
+            .iter()
+            .map(|m| crate::webhooks::MailMeta {
+                uid: m.uid,
+                uid_validity,
+                message_id: m.message_id.clone(),
+                subject: m.subject.clone(),
+                from_name: m.from_name.clone(),
+                from_address: m.from_address.clone(),
+                date_epoch: m.date_epoch,
+                size: m.size,
+                has_attachments: m.has_attachments,
+                account: m.fetched_from.clone(),
+            })
+            .collect();
+        hooks.mail_received(user_hash, &creds.email, metas, max_uid_before == 0).await;
+    }
+
     if let Some(latest) = survivors.last() {
         event_bus
             .publish(

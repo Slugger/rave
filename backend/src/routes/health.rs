@@ -98,6 +98,10 @@ pub fn capabilities(config: &AppConfig, fetch: bool, office_preview: bool) -> Ve
     if config.mcp_enabled || config.demo.mode {
         capabilities.push("mcp");
     }
+    // Outgoing webhooks (Settings → Webhooks); never in the demo.
+    if config.webhooks_enabled && !config.demo.mode {
+        capabilities.push("webhooks");
+    }
     // DEMO_MODE: the web shows the demo banner, signs in by itself and
     // shows what the demo refuses disabled, with a note on why.
     if config.demo.mode {
@@ -215,6 +219,8 @@ mod tests {
             fetch_max_parallel_downloads: 4,
             fetch_allow_plain_imap: false,
             calendar_allowed_private_hosts: String::new(),
+            webhooks_enabled: true,
+            webhook_allowed_private_hosts: String::new(),
             lmtp_host: None,
             lmtp_port: 24,
             lmtp_recipient: "{login}".to_string(),
@@ -339,12 +345,14 @@ mod tests {
         let json: serde_json::Value =
             serde_json::from_slice(&body).expect("body should be valid JSON");
         assert_eq!(json["status"], "ok");
-        assert_eq!(json["capabilities"], serde_json::json!(["pgp", "identity_smtp", "calendar_subscriptions", "calendar_caldav", "mcp"]));
+        assert_eq!(json["capabilities"], serde_json::json!(["pgp", "identity_smtp", "calendar_subscriptions", "calendar_caldav", "mcp", "webhooks"]));
         // Not in the demo: subscriptions fetch from other servers.
         let mut demo = (*config).clone();
         demo.demo.mode = true;
         assert!(!super::capabilities(&demo, false, false).contains(&"calendar_subscriptions"));
         assert!(!super::capabilities(&demo, false, false).contains(&"calendar_caldav"));
+        // Webhooks: never in the demo.
+        assert!(!super::capabilities(&demo, false, false).contains(&"webhooks"));
         // MCP: told when on; in the demo too (its section shows locked there).
         demo.mcp_enabled = false;
         assert!(super::capabilities(&demo, false, false).contains(&"mcp"));

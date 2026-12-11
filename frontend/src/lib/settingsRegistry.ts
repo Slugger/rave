@@ -30,6 +30,7 @@ export type SettingsTabId =
   | "signin"
   | "security"
   | "agents"
+  | "webhooks"
   | "pgp"
   | "status"
   | "users"
@@ -41,7 +42,8 @@ export type SettingsTabId =
  */
 /** "browser": not in the Android app (it has settings of its own there). */
 /** "chat": chat is set up on this server (GET /api/chat/state). */
-export type SettingsRequirement = "pgp" | "password_change" | "fetch_accounts" | "identity_smtp" | "admin" | "browser" | "mcp" | "chat";
+/** "webhooks": outgoing webhooks are on (not in the demo, nor with WEBHOOKS_ENABLED=false). */
+export type SettingsRequirement = "pgp" | "password_change" | "fetch_accounts" | "identity_smtp" | "admin" | "browser" | "mcp" | "chat" | "webhooks";
 
 export type SettingsGroupId = "myAccount" | "general" | "mail" | "calendar" | "chat" | "server" | "admin" | "help";
 
@@ -71,6 +73,8 @@ const GROUPS: { id: SettingsGroupId; tabs: TabDef[] }[] = [
       { id: "security" },
       // AI agents (MCP): off with MCP_ENABLED=false; locked in the demo.
       { id: "agents", requires: "mcp" },
+      // Webhooks: Home Assistant, n8n and agent runners hear of new mail and chat messages.
+      { id: "webhooks", requires: "webhooks" },
       { id: "pgp", requires: "pgp" },
     ],
   },
@@ -262,6 +266,7 @@ export const SETTINGS_INDEX: IndexDef[] = [
   { tab: "security", id: "setting-push-devices", key: "pushDevices" },
   { tab: "security", id: "setting-app-tokens", key: "appTokens" },
   { tab: "agents", id: "setting-mcp", key: "mcp", requires: "mcp" },
+  { tab: "webhooks", id: "setting-webhooks", key: "webhooks", requires: "webhooks" },
   { tab: "pgp", id: "setting-pgp-keys", key: "pgpKeys", requires: "pgp" },
   { tab: "status", id: "setting-sync-status", key: "syncStatus" },
   { tab: "status", id: "setting-storage", key: "storage" },

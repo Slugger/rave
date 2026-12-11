@@ -45,6 +45,22 @@ version may change configuration or behaviour. Details of each change are in
 - **Saved chat filters.** The bookmark in the chat list's field saves the current filter as a chip;
   double-click, right-click or long press renames, changes or deletes it. Kept per user on the
   server, apart from mail's saved searches (migration V114 adds `kind` to `saved_searches`).
+- **Webhooks.** Each user can add up to five webhooks in Settings → Webhooks: Rave POSTs a small
+  JSON notice to an address of theirs when new mail arrives in the inbox (`message.received`) or a
+  chat message comes (`chat.message.received`, filtered like notifications, by direct messages and
+  mentions, or all). The notice says who, where and when, never the content; a receiver reads the
+  message through MCP with its own agent token. Each request is signed (`X-Rave-Signature`,
+  HMAC-SHA256 over the timestamp and body, a 300-second window) with a secret shown once;
+  failed deliveries are retried for up to a day with growing pauses, one at a time per hook and in
+  order; `410 Gone` or a day of failures turns the hook off with a notice. The settings page has a
+  Test button and a delivery log with Send again. Adding a hook, changing its address, widening
+  its events and making a new secret ask for the password; a password change pauses the hooks.
+  Addresses must be public https (no redirects); `WEBHOOK_ALLOWED_PRIVATE_HOSTS` lets through
+  hosts on the local network, `WEBHOOKS_ENABLED=false` turns webhooks off; off in the demo. Mail
+  filed by Sieve gives no event, nor mail from before the hook was made or turned on, nor the
+  inbox's first load. New migration V115. See [docs/webhooks.md](docs/webhooks.md)
+  and the example [`contrib/webhook-mcp-mail`](contrib/webhook-mcp-mail/), which reads new mail
+  over MCP and posts a short summary to a chat room.
 
 ### Security
 
@@ -86,6 +102,10 @@ These come from a security review of chat (beta).
 
 ### Fixed
 
+- **New mail waited for the next open window.** With no Rave window open, the background watch
+  saw new mail arrive but the sync that followed asked the server for the inbox status on a
+  connection that had the inbox open, got the old answer and skipped it. Rave now refreshes the
+  connection first, so new mail is fetched (and push notices sent) right away.
 - Chat (Docker stack): a reboot or `docker compose restart` right after chat was first set up,
   before any other `docker compose up`, no longer leaves the homeserver restarting over and over
   ("Username is not available"). Its first-start setup command was run again on every plain restart

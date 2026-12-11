@@ -1371,6 +1371,10 @@ pub async fn change_password(
         Ok(_) => {}
         Err(e) => tracing::error!(error = %e, "Password changed: could not revoke MCP tokens"),
     }
+    // Webhooks announce the mailbox's mail: paused until turned on again (with re-authentication).
+    if let Some(hooks) = crate::webhooks::global() {
+        hooks.pause_all(&session.user_hash, crate::webhooks::reasons::PASSWORD_CHANGED).await;
+    }
     idle_manager
         .restart_with_credentials(
             &session.user_hash,

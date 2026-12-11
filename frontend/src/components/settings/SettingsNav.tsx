@@ -24,6 +24,7 @@ import {
   Users,
   X,
   MessageCircle,
+  Webhook,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { useTranslations } from "@/lib/i18n";
@@ -53,6 +54,7 @@ export const TAB_ICONS: Record<SettingsTabId, ComponentType<{ className?: string
   signin: CircleUser,
   security: Shield,
   agents: Bot,
+  webhooks: Webhook,
   pgp: KeyRound,
   status: Activity,
   users: Users,

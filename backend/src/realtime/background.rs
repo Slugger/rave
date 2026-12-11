@@ -413,6 +413,15 @@ impl BackgroundWatch {
         self.users.lock().unwrap().get(user_hash).map(|w| w.creds.clone())
     }
 
+    /// Look at one user now, not at the next tick: a webhook for new mail
+    /// was added or turned on, and mail arriving before the watch holds the
+    /// login would be taken as already there.
+    pub async fn recheck(self: &Arc<Self>, user_hash: &str) {
+        if valid_user_hash(user_hash) {
+            self.check(user_hash).await;
+        }
+    }
+
     /// Logged out: stop watching and delete the stored login.
     pub async fn forget(&self, user_hash: &str) {
         if !valid_user_hash(user_hash) {
@@ -439,6 +448,12 @@ impl BackgroundWatch {
         }
         let push = crate::web_push::global().is_some_and(|p| p.has_subscriptions(user_hash));
         if push {
+            return true;
+        }
+        // A webhook for new mail needs the mailbox watched.
+        if let Some(hooks) = crate::webhooks::global()
+            && hooks.wants_mail(user_hash).await
+        {
             return true;
         }
         db::pool::with_user_db(&self.db_pool_manager, user_hash, |conn| {
@@ -486,7 +501,12 @@ impl BackgroundWatch {
                 w.keepalive.is_some(),
             )
         };
-        if expired && !scheduled && !crate::fetch::user_has_accounts(&self.db_pool_manager, user_hash).await {
+        // A webhook for new mail keeps the login, as connected accounts do.
+        let hooked = match crate::webhooks::global() {
+            Some(h) => h.wants_mail(user_hash).await,
+            None => false,
+        };
+        if expired && !scheduled && !hooked && !crate::fetch::user_has_accounts(&self.db_pool_manager, user_hash).await {
             tracing::info!("Background watch: no client for the session timeout, login dropped");
             self.forget(user_hash).await;
             return;

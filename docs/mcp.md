@@ -311,6 +311,15 @@ How chat sending is kept safe:
 - **Chat files and actions**: agents cannot send files, react, edit, delete, forward, leave or
   join chats, or mark them read.
 
+## Reacting to new mail (webhooks)
+
+MCP is pull-only: an agent asks, Rave answers. To have an agent act when mail or a chat message
+arrives, add a [webhook](webhooks.md) in Settings → Webhooks. Rave then POSTs a signed notice with
+the message's `folder` and `uid` (or the chat `room` and `event_id`), never its content, and the
+receiver reads it with `get_message` or `chat_read_messages` using an agent token of its own.
+Give that token only what the receiver does, e.g. `mail.read` and `chat.send` to post summaries
+to a chat room. [`contrib/webhook-mcp-mail`](../contrib/webhook-mcp-mail/) is a runnable example.
+
 ## Security model
 
 - **Tokens** are `rave_<id>_<secret>` with 256 random bits, shown once and stored as SHA-256,

@@ -308,6 +308,12 @@ pub mod codes {
     pub const ARCHIVE_FOLDER_MISSING: &str = "ARCHIVE_FOLDER_MISSING";
     /// AI agents (MCP) are turned off on this server (`MCP_ENABLED=false`).
     pub const MCP_DISABLED: &str = "MCP_DISABLED";
+    /// Webhooks are off on this server (WEBHOOKS_ENABLED=false, DEMO_MODE).
+    pub const WEBHOOKS_DISABLED: &str = "WEBHOOKS_DISABLED";
+    /// The user has the most webhooks allowed.
+    pub const WEBHOOK_LIMIT: &str = "WEBHOOK_LIMIT";
+    /// The webhook address is not allowed; `detail`: bad_url | refused | http_not_allowed.
+    pub const WEBHOOK_URL_REFUSED: &str = "WEBHOOK_URL_REFUSED";
     /// An AI agent's own check refused the request (`crate::mcp`: a scope the
     /// token lacks, its send limit). Its message is Rave's, not mail content.
     pub const MCP_REFUSED: &str = "MCP_REFUSED";

@@ -393,6 +393,18 @@ pub struct AppConfig {
     #[serde(default = "default_true")]
     pub mcp_enabled: bool,
 
+    /// `WEBHOOKS_ENABLED`: users may set up outgoing webhooks (Settings →
+    /// Webhooks, see `crate::webhooks`). Always off in DEMO_MODE.
+    #[serde(default = "default_true")]
+    pub webhooks_enabled: bool,
+
+    /// `WEBHOOK_ALLOWED_PRIVATE_HOSTS`: private hosts webhooks may reach
+    /// (Home Assistant, n8n on the LAN), in the format of
+    /// `CALENDAR_ALLOWED_PRIVATE_HOSTS`. Empty (the default): public hosts
+    /// over https only. Listed hosts may also use plain http.
+    #[serde(default)]
+    pub webhook_allowed_private_hosts: String,
+
     /// Microsoft OAuth app (Azure app registration) for "Sign in with
     /// Microsoft" in Other accounts (Outlook.com / Hotmail / Microsoft 365
     /// IMAP). All three must be set; see docs/other-accounts.md.
@@ -687,6 +699,8 @@ impl AppConfig {
         self.identity_smtp_enabled = false;
         // No agents reading the shared demo mailbox (see crate::mcp).
         self.mcp_enabled = false;
+        // Nothing leaves the demo for addresses visitors type.
+        self.webhooks_enabled = false;
         self.image_proxy_enabled = false;
         self.avatars_enabled = false;
         self.link_proxy_enabled = false;

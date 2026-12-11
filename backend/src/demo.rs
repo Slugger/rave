@@ -196,6 +196,8 @@ const READS_REFUSED: &[&str] = &[
     "mfa/passkeys",
     "mfa/second-factor",
     "tokens",
+    // Webhooks post to addresses visitors would type.
+    "webhooks",
     "badge",
     "img",
     // Sender images are looked up on other servers.
