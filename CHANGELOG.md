@@ -102,6 +102,7 @@ These come from a security review of chat (beta).
 
 ### Fixed
 
+- **Chat I/O wait:** the Matrix stores no longer renew a cross-process lock lease in SQLite every 50 ms. Rave is the only process using them, so the locks are off. This stops constant disk writes and high I/O wait seen since 0.12.0.
 - **New mail waited for the next open window.** With no Rave window open, the background watch
   saw new mail arrive but the sync that followed asked the server for the inbox status on a
   connection that had the inbox open, got the old answer and skipped it. Rave now refreshes the
