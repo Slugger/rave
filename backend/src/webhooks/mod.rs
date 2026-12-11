@@ -681,6 +681,13 @@ impl Webhooks {
         self.wants.lock().unwrap().remove(user);
         self.pending.lock().unwrap().insert(user.to_string());
         self.wake.notify_one();
+        // Start (or stop) watching the mailbox now: the watch's own tick is a
+        // minute, and mail in between would not give an event.
+        if let Some(watch) = crate::realtime::background::global() {
+            let watch = Arc::clone(watch);
+            let user = user.to_string();
+            tokio::spawn(async move { watch.recheck(&user).await });
+        }
     }
 
     /// Forget a user (shut down: disabled, reset, deleted, moved).

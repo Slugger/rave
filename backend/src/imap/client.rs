@@ -1581,6 +1581,13 @@ impl ImapClient for RealImapClient {
     ) -> Result<FolderStatusExtended, ImapError> {
         let mut session = self.cache.acquire(creds, self.transport.imap_connect_host_for(&creds.host), &self.transport.imap_connector).await?;
 
+        // A pooled session may still have this folder selected (a CONDSTORE
+        // SELECT of an earlier cycle). Dovecot then answers STATUS from that
+        // session's view, which does not include mail delivered since, so
+        // the sync took the folder as unchanged and new mail waited for the
+        // next client. NOOP brings the selected folder's view up to date.
+        session.noop().await.map_err(map_imap_error)?;
+
         let mailbox = session
             .status(folder, "(MESSAGES UIDNEXT UIDVALIDITY UNSEEN HIGHESTMODSEQ)")
             .await

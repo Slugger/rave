@@ -413,6 +413,15 @@ impl BackgroundWatch {
         self.users.lock().unwrap().get(user_hash).map(|w| w.creds.clone())
     }
 
+    /// Look at one user now, not at the next tick: a webhook for new mail
+    /// was added or turned on, and mail arriving before the watch holds the
+    /// login would be taken as already there.
+    pub async fn recheck(self: &Arc<Self>, user_hash: &str) {
+        if valid_user_hash(user_hash) {
+            self.check(user_hash).await;
+        }
+    }
+
     /// Logged out: stop watching and delete the stored login.
     pub async fn forget(&self, user_hash: &str) {
         if !valid_user_hash(user_hash) {

@@ -24,6 +24,13 @@ version may change configuration or behaviour. Details of each change are in
   and the example [`contrib/webhook-mcp-mail`](contrib/webhook-mcp-mail/), which reads new mail
   over MCP and posts a short summary to a chat room.
 
+### Fixed
+
+- **New mail waited for the next open window.** With no Rave window open, the background watch
+  saw new mail arrive but the sync that followed asked the server for the inbox status on a
+  connection that had the inbox open, got the old answer and skipped it. Rave now refreshes the
+  connection first, so new mail is fetched (and push notices sent) right away.
+
 ## [0.12.1] – 2026-12-10
 
 ### Added
