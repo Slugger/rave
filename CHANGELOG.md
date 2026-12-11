@@ -6,6 +6,19 @@ version may change configuration or behaviour. Details of each change are in
 
 ## [Unreleased]
 
+### Added
+
+- **Chat: New chat and Join by address**, from the chat list's ☰ (the **+** beside *Chat* on a
+  wide screen). *New chat* finds people on Matrix (the user directory, or a full Matrix ID) or
+  through one of your network logins, using what the bridge offers (search by name, your
+  contacts, or a phone number, email address or user name), and opens the one-to-one chat or
+  starts a group (named where the network needs it). *Join by address* takes `#room:server`,
+  `!id:server` or a matrix.to link, shows the room before joining, and picks your own Matrix
+  account for rooms on other servers (the internal homeserver is not federated). New API routes:
+  `POST /api/chat/address`, `/address/join`, `/people`, `/new`, and
+  `GET /api/chat/bridges/{id}/capabilities`, `POST …/{id}/people`, `…/{id}/chats`. Refused in
+  the public demo. See [docs/chat.md](docs/chat.md#what-you-can-do).
+
 ## [0.12.1] – 2026-12-10
 
 ### Added

@@ -47,6 +47,24 @@ and search covers encrypted chats too. The other side of that is in
   as read**. The tab title and the app icon show mail and chat as one number.
 - The divider between the list and the open chat can be dragged; the width is remembered.
 
+**Starting chats**
+
+The ☰ above the chat list (the **+** beside *Chat* on a wide screen) has two entries:
+
+- **New chat**: choose where (Matrix, or one of your network accounts, such as WhatsApp with
+  your number), then find the people. Matrix searches the server's user directory, and a full
+  Matrix ID (`@name:example.org`) can always be typed. On a network, Rave uses what the bridge
+  offers: a search by name (Slack, Telegram), your contacts (WhatsApp, Signal), and a phone number,
+  email address or user name typed in full. One person opens your chat with them (the existing one
+  if you have it); two or more start a group, with a name where the network wants one. A network
+  that cannot start groups or chats from outside its own app says so.
+- **Join by address**: a room's address (`#room:example.org`), its ID (`!id:example.org`), or a
+  matrix.to link. Rave shows the room's name, topic and member count first, then joins it on
+  **Join** (or accepts an invitation you already have). Rooms that take invited people only say so.
+  The internal homeserver is not connected to other Matrix servers, so an address on another
+  server needs [your own Matrix account](#your-own-matrix-account); with both, you can choose
+  which account joins.
+
 **Reading**
 
 - Pictures, videos, audio and files in the timeline. A picture opens large: pinch or use the mouse
