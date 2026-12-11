@@ -17,6 +17,8 @@ a test on both sides.
 
 ## Rules
 
+- **Validate the architecture docs with every code change.** Check the [overview and diagram](docs/architecture.md), [data flows](docs/architecture-data-flows.md), and [deployment and storage guide](docs/architecture-deployment.md) against the change. Update any affected diagrams or descriptions in the same change.
+
 - **Do not run `cargo fmt` or rustfmt on the tree.** The code is not rustfmt-formatted; a
   reformat buries the real change in thousands of lines. Match the style around your edit.
 - **No AI attribution** in commits or pull requests: no `Co-Authored-By:` trailers for AI tools,
