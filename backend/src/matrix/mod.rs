@@ -156,7 +156,7 @@ pub fn global() -> Option<&'static Arc<MatrixManager>> {
 }
 
 /// Set up the manager and start the clients of users who connected before.
-pub async fn init(data_dir: &str, event_bus: Arc<EventBus>, db: Arc<crate::db::pool::DbPoolManager>) -> Result<(), String> {
+pub async fn init(data_dir: &str, event_bus: Arc<EventBus>, db: Arc<crate::db::pool::DbPoolManager>, demo: bool) -> Result<(), String> {
     let file_key = crate::link_proxy::load_or_create_key_file(data_dir, KEY_FILE)?;
     let max_clients = std::env::var("MATRIX_MAX_CLIENTS")
         .ok()
@@ -196,6 +196,7 @@ pub async fn init(data_dir: &str, event_bus: Arc<EventBus>, db: Arc<crate::db::p
         db,
         rebuilds: std::sync::Mutex::new(HashMap::new()),
         ext: External::from_env()?,
+        demo,
     });
     GLOBAL.set(manager.clone()).map_err(|_| "Matrix already set up".to_string())?;
     // Users with a stored session opted in: start them in the background.
@@ -244,6 +245,9 @@ pub struct MatrixManager {
     /// row, and when last (for the backoff).
     rebuilds: std::sync::Mutex<HashMap<String, (u32, Instant)>>,
     pub ext: External,
+    /// DEMO_MODE: the demo homeserver's seeded rooms stand in for bridges
+    /// (no bridge is configured), so their markers count.
+    demo: bool,
 }
 
 /// One user's running Matrix device.
@@ -639,6 +643,12 @@ impl MatrixManager {
         // (main account).
         let names = main.then(|| Arc::new(names::ContactNames::new(user, self.db.clone())));
         let mut meta = RoomMeta::new(client.clone(), main && self.internal.is_some(), bots, names);
+        if main && let Some(b) = self.bridges() {
+            meta = meta.bridges(b.clone());
+            if self.demo {
+                meta = meta.trust_internal();
+            }
+        }
         if !main {
             meta = meta.external(client.user_id().map(|u| u.server_name().to_string()).unwrap_or_default());
         }
@@ -686,6 +696,7 @@ impl MatrixManager {
                     if let Ok(v) = serde_json::from_str::<serde_json::Value>(raw.get()) {
                         special::add_raw_fields(&mut content, &v["content"]);
                     }
+                    meta.vet_content(ev.sender.as_str(), &mut content);
                     let (_, msgtype, formatted) = rooms::content_fields(&content);
                     let shown = rooms::message_shown(&content);
                     let profile_name = shown.as_ref().and_then(|s| s.profile.as_ref()).and_then(|p| p.name.clone());
@@ -1480,6 +1491,7 @@ async fn push_event(
             if let Ok(v) = raw.deserialize_as::<serde_json::Value>() {
                 special::add_raw_fields(&mut content, &v["content"]);
             }
+            meta.vet_content(o.sender.as_str(), &mut content);
             let shown = rooms::message_shown(&content);
             profile_name = shown.as_ref().and_then(|s| s.profile.as_ref()).and_then(|p| p.name.clone());
             preview(shown.as_ref())

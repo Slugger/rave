@@ -65,6 +65,7 @@ fn manager(dir: &Path, internal: Option<InternalConfig>) -> Arc<MatrixManager> {
         db: Arc::new(crate::db::pool::DbPoolManager::new(dir.to_string_lossy().into_owned(), 2, Duration::from_secs(600), 10)),
         rebuilds: std::sync::Mutex::new(HashMap::new()),
         ext: External::new(Net::allowing("").unwrap(), true, None),
+        demo: false,
     })
 }
 

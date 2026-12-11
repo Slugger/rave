@@ -698,6 +698,7 @@ pub async fn timeline(
                     // message type, which the SDK's content does not keep:
                     // from the event (its latest edit's, once edited).
                     special::add_raw_fields(&mut content, &special::marker_content(&original, &latest));
+                    c.meta.vet_content(ev.sender().as_str(), &mut content);
                     if let Some(t) = content["msgtype"].as_str().filter(|t| MEDIA_TYPES.contains(t)) {
                         media = media_info(t, &content).unwrap_or_default();
                     }
