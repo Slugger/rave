@@ -79,7 +79,32 @@ pub async fn get_saved(
     Ok(Json(v).into_response())
 }
 
-/// `POST /api/search/saved[?kind=chat] {name, query}` - returns the new list.
+/// Saves `query` under `name` in the `kind` list, unless that list has the
+/// same search already (then it is left as it is).
+fn insert(conn: &Connection, name: &str, query: &str, kind: &str) -> Result<(), String> {
+    let exists: bool = conn
+        .query_row("SELECT EXISTS(SELECT 1 FROM saved_searches WHERE kind = ?1 AND query = ?2)", params![kind, query], |r| r.get(0))
+        .map_err(|e| e.to_string())?;
+    if exists {
+        return Ok(());
+    }
+    let count: i64 = conn
+        .query_row("SELECT count(*) FROM saved_searches WHERE kind = ?1", [kind], |r| r.get(0))
+        .map_err(|e| e.to_string())?;
+    if count >= MAX_SAVED {
+        return Err(format!("At most {MAX_SAVED} saved searches"));
+    }
+    conn.execute(
+        "INSERT INTO saved_searches (name, query, position, kind)
+         VALUES (?1, ?2, COALESCE((SELECT MAX(position) FROM saved_searches), 0) + 1, ?3)",
+        params![name, query, kind],
+    )
+    .map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+/// `POST /api/search/saved[?kind=chat] {name, query}` - returns the new list
+/// (unchanged when that list has the same search already).
 pub async fn create_saved(
     Extension(session): Extension<SessionState>,
     Extension(pool): Extension<Arc<db::pool::DbPoolManager>>,
@@ -90,18 +115,7 @@ pub async fn create_saved(
     let query = clean(body.query, MAX_QUERY, "search")?.ok_or_else(|| AppError::BadRequest("No search".into()))?;
     let name = clean(body.name, MAX_NAME, "name")?.unwrap_or_else(|| query.chars().take(MAX_NAME).collect());
     let v = db::pool::with_user_db(&pool, &session.user_hash, move |conn| {
-        let count: i64 = conn
-            .query_row("SELECT count(*) FROM saved_searches WHERE kind = ?1", [kind], |r| r.get(0))
-            .map_err(|e| e.to_string())?;
-        if count >= MAX_SAVED {
-            return Err(format!("At most {MAX_SAVED} saved searches"));
-        }
-        conn.execute(
-            "INSERT INTO saved_searches (name, query, position, kind)
-             VALUES (?1, ?2, COALESCE((SELECT MAX(position) FROM saved_searches), 0) + 1, ?3)",
-            params![name, query, kind],
-        )
-        .map_err(|e| e.to_string())?;
+        insert(conn, &name, &query, kind)?;
         list(conn, kind)
     })
     .await
@@ -181,6 +195,16 @@ mod tests {
         .unwrap();
         assert_eq!(list(&conn, "mail").unwrap().iter().map(|s| s.name.as_str()).collect::<Vec<_>>(), ["Receipts"]);
         assert_eq!(list(&conn, "chat").unwrap().iter().map(|s| s.name.as_str()).collect::<Vec<_>>(), ["Work"]);
+    }
+
+    #[test]
+    fn the_same_search_is_saved_once_per_list() {
+        let conn = crate::db::pool::open_test_db();
+        insert(&conn, "Groups", "is:group", "chat").unwrap();
+        insert(&conn, "More groups", "is:group", "chat").unwrap();
+        insert(&conn, "Groups", "is:group", "mail").unwrap();
+        assert_eq!(list(&conn, "chat").unwrap().iter().map(|s| s.name.as_str()).collect::<Vec<_>>(), ["Groups"]);
+        assert_eq!(list(&conn, "mail").unwrap().len(), 1, "another list may have it");
     }
 
     #[test]
