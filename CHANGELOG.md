@@ -6,6 +6,8 @@ version may change configuration or behaviour. Details of each change are in
 
 ## [Unreleased]
 
+## [0.13.1] – 2026-12-11
+
 ### Added
 
 - **Resize windows from any edge**: the compose window and the calendar's event windows can be dragged larger or smaller at every edge and corner, not only the bottom-right corner.

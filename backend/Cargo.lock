@@ -4143,7 +4143,7 @@ dependencies = [
 
 [[package]]
 name = "rav-email-server"
-version = "0.13.0"
+version = "0.13.1"
 dependencies = [
  "aes-gcm",
  "argon2",
