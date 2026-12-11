@@ -44,6 +44,7 @@ import { WebhooksSettings } from "./WebhooksSettings";
 import { ChatSettings } from "./ChatSettings";
 import { useChatAvailable } from "@/hooks/useChat";
 import { useSignOut } from "@/hooks/useSignOut";
+import { AccountSwitcher } from "@/components/accounts/AccountSwitcher";
 
 const TAB_CONTENT: Record<SettingsTabId, () => ReactNode> = {
   appearance: () => <AppearanceSettings />,
@@ -164,7 +165,13 @@ export function SettingsPanel() {
   );
   // Sign out at the bottom of the list too: "Sign-in" alone does not read as
   // the place to sign out (#30). Not in the demo, whose sign-in is fixed.
-  const signOutButton = demo ? null : <SignOutButton />;
+  // With several mailboxes, which one these settings are for, and a switch.
+  const signOutButton = demo ? null : (
+    <div className="space-y-1">
+      <AccountSwitcher openUp />
+      <SignOutButton />
+    </div>
+  );
 
   return (
     <div className="flex min-w-0 flex-1 overflow-hidden">

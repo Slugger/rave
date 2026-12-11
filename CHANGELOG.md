@@ -8,7 +8,7 @@ version may change configuration or behaviour. Details of each change are in
 
 ### Added
 
-- **Sign out at the bottom of Settings** (the sidebar, and the list of settings on a phone), the same as Settings → Sign-in: it also stops push to this browser. Not in the demo. ([#30](https://github.com/henrikekblad/rave/issues/30))
+- **Sign out at the bottom of Settings** (the sidebar, and the list of settings on a phone), the same as Settings → Sign-in: it also stops push to this browser. With several mailboxes signed in, the account switch sits above it, so it is clear which mailbox the settings are for. Not in the demo. ([#30](https://github.com/henrikekblad/rave/issues/30))
 
 ### Fixed
 

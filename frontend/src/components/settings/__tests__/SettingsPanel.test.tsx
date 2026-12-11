@@ -59,6 +59,19 @@ describe("SettingsPanel", () => {
     expect(screen.queryByTestId("settings-sign-out")).toBeNull();
   });
 
+  it("shows which mailbox the settings are for, with a switch, when several are signed in", () => {
+    useAuthStore.setState({
+      accounts: [
+        { id: "a", email: "anna@example.com", imapHost: "mail.example.com" },
+        { id: "b", email: "bo@example.org", imapHost: "mail.example.org" },
+      ] as never,
+      activeAccountId: "a",
+    });
+    renderPanel();
+    expect(screen.getAllByText("anna@example.com").length).toBeGreaterThan(0);
+    expect(screen.getAllByTestId("settings-sign-out")[0].textContent).not.toBe("Sign out");
+  });
+
   it("groups the tabs and opens the first one on a wide screen", () => {
     renderPanel();
     for (const group of ["My account", "General", "Mail", "Calendar", "Server"]) {

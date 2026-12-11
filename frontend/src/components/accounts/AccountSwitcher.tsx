@@ -19,7 +19,8 @@ import { dropCache } from "@/lib/persistCache";
 import { useTranslations } from "@/lib/i18n";
 import { useServerCapability } from "@/hooks/usePgp";
 
-export function AccountSwitcher() {
+/** `openUp`: the menu grows upwards from the button's bottom (the button sits at the bottom of a column, as in Settings). */
+export function AccountSwitcher({ openUp = false }: { openUp?: boolean } = {}) {
   // The public demo has one shared account: signing in to others is shown
   // disabled with why.
   const demo = useServerCapability("demo", false);
@@ -35,7 +36,7 @@ export function AccountSwitcher() {
   const [isOpen, setIsOpen] = useState(false);
   const [loggingOut, setLoggingOut] = useState<string | null>(null);
   const [isSwitching, setIsSwitching] = useState(false);
-  const [dropdownPosition, setDropdownPosition] = useState({ top: 0, left: 0 });
+  const [dropdownPosition, setDropdownPosition] = useState<{ top?: number; bottom?: number; left: number }>({ top: 0, left: 0 });
   const buttonRef = useRef<HTMLButtonElement>(null);
   const dropdownRef = useRef<HTMLDivElement>(null);
   const effectiveAnimationMode = useUiStore((s) => s.effectiveAnimationMode);
@@ -65,9 +66,9 @@ export function AccountSwitcher() {
         8,
         Math.min(rect.right + 16, window.innerWidth - POPUP_WIDTH - 8),
       );
-      setDropdownPosition({ top: rect.top, left });
+      setDropdownPosition(openUp ? { bottom: window.innerHeight - rect.bottom, left } : { top: rect.top, left });
     }
-  }, [isOpen]);
+  }, [isOpen, openUp]);
 
   // With a single account there is nothing to switch between; adding one and
   // signing out are under Settings → Account.
@@ -180,6 +181,7 @@ export function AccountSwitcher() {
                   className="fixed w-72 bg-popover border border-border rounded-lg shadow-xl z-50 overflow-hidden"
                   style={{
                     top: dropdownPosition.top,
+                    bottom: dropdownPosition.bottom,
                     left: dropdownPosition.left,
                   }}
                 >
