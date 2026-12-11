@@ -22,6 +22,7 @@ flowchart LR
     end
     Clients <-->|HTTPS / WSS| Proxy
     Proxy <--> Rave
+    Clients <-->|Direct HTTP for local access| Rave
     Rave <-->|IMAP| Mail
     Rave <-->|IMAP fetch| Providers
     Rave -->|SMTP submission| SMTP
@@ -32,17 +33,24 @@ flowchart LR
 ```
 
 A reverse proxy such as Caddy can terminate HTTPS and forward web traffic to
-Rave. The Android app loads the same web app in a native shell and can receive
-notifications through a push relay. Rave handles mailbox operations over IMAP
-and sends through the configured SMTP route. With bundled Dovecot, the mailbox
-lives in Maildir. With an existing mail server, that server owns the mailbox.
+Rave. With bundled Dovecot, the mailbox lives in Maildir. With an existing mail
+server, that server owns the mailbox.
 
-Rave keeps application settings and message metadata in SQLite, caches selected
-message bodies, and uses Tantivy for search. Tika supplies attachment text when
-configured, and Gotenberg renders Office previews. For chat, Rave connects to
-a Matrix homeserver. An internal homeserver can use bridges to bring in rooms
-from other networks.
+## How mail reaches the client
 
-- [Application and data flows](architecture-data-flows.md)
+The web app calls Rave's HTTP API. Rave serves message headers, list previews
+and cached bodies from per-user SQLite databases. Opening a message whose body
+is missing from the cache triggers an IMAP fetch from the primary mailbox.
+
+Mailbox workers use IMAP IDLE and, where supported, NOTIFY to learn about changes.
+Periodic checks cover servers or folders without those signals. Rave syncs the
+mailbox and sends WebSocket events so the browser can refresh its view. If the
+WebSocket is unavailable, the browser polls the API.
+
+## Further reading
+
 - [Deployment and storage](architecture-deployment.md)
 - [Docker stack guide and service-level diagram](../deploy/stack/README.md)
+- [Body caching and search rebuilds](body-cache.md) and [attachment search](attachment-search.md)
+- [Mail server capabilities](mail-server.md) and [connected accounts and sending](other-accounts.md)
+- [Android notifications](android.md), [calendar and contacts](calendar.md), and [chat architecture](chat.md#how-it-works)

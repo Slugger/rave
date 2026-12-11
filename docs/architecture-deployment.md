@@ -23,7 +23,8 @@ outgoing server.
   search indexes and encryption keys for stored credentials. The all-in-one
   image sets it to `/data/rave`. Settings and keys are persistent application
   state. Cached message bodies and the Tantivy index can be repopulated from
-  the mailbox.
+  the mailbox. Reindexing uncached bodies requires
+  [deep indexing](body-cache.md#the-search-index).
 - **Chat data.** Rave stores its Matrix client sessions and keys. Where the
   internal homeserver and bridges are deployed, they keep their own state.
   In the Docker stack this includes separate Matrix and per-bridge volumes.
@@ -31,7 +32,7 @@ outgoing server.
 Use the backup procedure for the deployment to capture its persistent state
 together. Backups can contain mail and the keys used to decrypt credentials.
 
-- [Docker stack setup and operations](../deploy/stack/README.md)
-- [Existing mail server setup and Rave data backups](getting-started.md)
-- [Debian and Proxmox setup and operations](../deploy/lxc/README.md)
+- [Docker stack backup and restore](../deploy/stack/README.md#backup-and-restore)
+- [Existing mail server setup and Rave data backups](getting-started.md#running-it)
+- [Debian and Proxmox backups](../deploy/lxc/README.md#backups)
 - [All-in-one setup and data folder](../deploy/aio/README.md#the-data-folder)
