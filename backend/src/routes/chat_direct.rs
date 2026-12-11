@@ -19,6 +19,8 @@
 //! on a bridge Rave cannot ask), `CHAT_BRIDGE_FAILED` (400 when the bridge
 //! refused, else 502), 502 `CHAT_DIRECT_FAILED` (the homeserver refused).
 
+use std::collections::HashMap;
+use std::sync::{Arc, LazyLock, Mutex};
 use std::time::{Duration, Instant};
 
 use axum::http::StatusCode;
@@ -83,6 +85,7 @@ pub async fn direct(Extension(session): Extension<SessionState>, Json(b): Json<D
         return Err(refused(StatusCode::UNPROCESSABLE_ENTITY, CHAT_DIRECT_UNSUPPORTED, "A bridge's bot has no chat of its own"));
     }
     let logins = c.meta.logins(&room).await;
+    let _one_at_a_time = dm_lock(&c).await;
     if let Some(found) = existing(&c, &target, &logins).await {
         return Ok(answer(&found, false, true));
     }
@@ -106,6 +109,7 @@ pub async fn direct(Extension(session): Extension<SessionState>, Json(b): Json<D
             .ok_or_else(|| refused(StatusCode::BAD_GATEWAY, CHAT_DIRECT_FAILED, "The bridge gave no chat"))?;
         let was_joined = c.client.get_room(&rid).is_some_and(|r| r.state() == RoomState::Joined);
         let now_joined = was_joined || wait_joined(&c.client, &rid).await;
+        remember_dm(&c, &target, &rid);
         return Ok(answer(&rid, !was_joined, now_joined));
     }
     // Someone on a bridge Rave does not run (a bridged room of an external
@@ -118,6 +122,7 @@ pub async fn direct(Extension(session): Extension<SessionState>, Json(b): Json<D
         .create_dm(&target)
         .await
         .map_err(|e| refused(StatusCode::BAD_GATEWAY, CHAT_DIRECT_FAILED, &e.to_string()))?;
+    remember_dm(&c, &target, dm.room_id());
     Ok(answer(dm.room_id(), true, true))
 }
 
@@ -141,6 +146,9 @@ fn answer(room: &RoomId, created: bool, joined: bool) -> Response {
 /// The user's existing one-to-one chat with `target` on this account, see
 /// [`dm_with`] and [`pick_dm`].
 pub(crate) async fn existing(c: &UserClient, target: &UserId, logins: &[String]) -> Option<OwnedRoomId> {
+    if let Some(rid) = recent_dm(c, target) {
+        return Some(rid);
+    }
     let mut found = Vec::new();
     for room in c.client.joined_rooms() {
         let targets: Vec<String> = room.direct_targets().into_iter().filter_map(|t| t.into_user_id()).map(|u| u.to_string()).collect();
@@ -151,7 +159,8 @@ pub(crate) async fn existing(c: &UserClient, target: &UserId, logins: &[String])
         }
         let member = portal && is_member(&room, target).await;
         if let Some(portal) = dm_with(target.as_str(), &targets, room_type.as_deref(), member) {
-            found.push(Candidate { room: room.room_id().to_string(), portal, logins: c.meta.logins(&room).await });
+            let last = room.latest_event_timestamp().map_or(0, |t| u64::from(t.0));
+            found.push(Candidate { room: room.room_id().to_string(), portal, logins: c.meta.logins(&room).await, last });
         }
     }
     pick_dm(found, logins).and_then(|r| RoomId::parse(r).ok())
@@ -209,22 +218,66 @@ pub struct Candidate {
     pub room: String,
     pub portal: bool,
     pub logins: Vec<String>,
+    /// The room's latest event (ms), 0 when not known.
+    pub last: u64,
 }
 
 /// The chat to open among those with one person: of one of `logins` (the
 /// clicked room's; a chat of another of the user's logins is left out when
 /// both are known), a bridge's portal before a plain direct room, then the
-/// lowest room ID so the choice is stable.
+/// one with the latest activity (two chats with one person: the one with the
+/// conversation, not an empty one made by a double click), then the lowest
+/// room ID so the choice is stable.
 pub fn pick_dm(found: Vec<Candidate>, logins: &[String]) -> Option<String> {
     found
         .into_iter()
         .filter_map(|c| {
             let same = c.logins.iter().any(|l| logins.contains(l));
             let unknown = logins.is_empty() || c.logins.is_empty();
-            (same || unknown).then_some(((same, c.portal), c.room))
+            (same || unknown).then_some(((same, c.portal, c.last), c.room))
         })
         .max_by(|a, b| a.0.cmp(&b.0).then_with(|| b.1.cmp(&a.1)))
         .map(|(_, room)| room)
+}
+
+/// One-to-one chats made in the last [`RECENT_DM_TTL`]: (own user ID,
+/// target) → (when, room). A new room is only marked direct, and so found
+/// by [`existing`], after the next sync; a second request before that
+/// would make another one.
+static RECENT_DM: LazyLock<Mutex<HashMap<(String, String), (Instant, String)>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
+const RECENT_DM_TTL: Duration = Duration::from_secs(10 * 60);
+
+/// Per own user ID: one new one-to-one chat made at a time.
+static DM_LOCKS: LazyLock<Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
+
+fn own_id(c: &UserClient) -> String {
+    c.client.user_id().map(|u| u.to_string()).unwrap_or_default()
+}
+
+/// Held while looking for and making a one-to-one chat, so that two quick
+/// requests for the same person do not both make one.
+pub(crate) async fn dm_lock(c: &UserClient) -> tokio::sync::OwnedMutexGuard<()> {
+    let lock = DM_LOCKS.lock().unwrap().entry(own_id(c)).or_default().clone();
+    lock.lock_owned().await
+}
+
+/// Notes a one-to-one chat just made with `target`.
+pub(crate) fn remember_dm(c: &UserClient, target: &UserId, room: &RoomId) {
+    let mut recent = RECENT_DM.lock().unwrap();
+    recent.retain(|_, (at, _)| at.elapsed() < RECENT_DM_TTL);
+    recent.insert((own_id(c), target.to_string()), (Instant::now(), room.to_string()));
+}
+
+/// A one-to-one chat with `target` made in the last minutes that the user
+/// has not left.
+fn recent_dm(c: &UserClient, target: &UserId) -> Option<OwnedRoomId> {
+    let room = recent_lookup(&RECENT_DM.lock().unwrap(), &own_id(c), target.as_str())?;
+    let rid = RoomId::parse(room).ok()?;
+    c.client.get_room(&rid).filter(|r| matches!(r.state(), RoomState::Joined | RoomState::Invited)).map(|_| rid)
+}
+
+fn recent_lookup(recent: &HashMap<(String, String), (Instant, String)>, own: &str, target: &str) -> Option<String> {
+    recent.get(&(own.to_string(), target.to_string())).filter(|(at, _)| at.elapsed() < RECENT_DM_TTL).map(|(_, room)| room.clone())
 }
 
 #[cfg(test)]
@@ -238,7 +291,7 @@ mod tests {
     }
 
     fn cand(room: &str, portal: bool, logins: &[&str]) -> Candidate {
-        Candidate { room: room.to_string(), portal, logins: s(logins) }
+        Candidate { room: room.to_string(), portal, logins: s(logins), last: 0 }
     }
 
     #[test]
@@ -276,5 +329,23 @@ mod tests {
         // Ties: the lowest room ID.
         let found = vec![cand("!z:example.com", true, &[]), cand("!a:example.com", true, &[])];
         assert_eq!(pick_dm(found, &[]).as_deref(), Some("!a:example.com"));
+        // Two plain chats with one person: the one with the conversation, not the empty one.
+        let talked = Candidate { last: 1_800_000_000_000, ..cand("!z:example.com", false, &[]) };
+        let found = vec![talked, cand("!a:example.com", false, &[])];
+        assert_eq!(pick_dm(found, &[]).as_deref(), Some("!z:example.com"));
+    }
+
+    #[test]
+    fn a_chat_just_made_is_found_for_ten_minutes() {
+        let mut recent = HashMap::new();
+        recent.insert(("@me:example.com".to_string(), "@bo:example.com".to_string()), (Instant::now(), "!new:example.com".to_string()));
+        assert_eq!(recent_lookup(&recent, "@me:example.com", "@bo:example.com").as_deref(), Some("!new:example.com"));
+        assert_eq!(recent_lookup(&recent, "@me:example.com", "@cy:example.com"), None);
+        assert_eq!(recent_lookup(&recent, "@other:example.com", "@bo:example.com"), None, "another account's");
+        let old = Instant::now().checked_sub(RECENT_DM_TTL + Duration::from_secs(1));
+        if let Some(old) = old {
+            recent.insert(("@me:example.com".to_string(), "@bo:example.com".to_string()), (old, "!new:example.com".to_string()));
+            assert_eq!(recent_lookup(&recent, "@me:example.com", "@bo:example.com"), None, "too old");
+        }
     }
 }

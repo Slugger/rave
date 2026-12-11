@@ -50,7 +50,7 @@ use crate::matrix::bridges::{LoginError, Provisioner};
 use crate::matrix::{self, Account, UserClient};
 
 use super::chat::{account_client, client, login_error};
-use super::chat_direct::{existing, wait_joined};
+use super::chat_direct::{dm_lock, existing, remember_dm, wait_joined};
 
 const CHAT_ADDRESS_INVALID: &str = "CHAT_ADDRESS_INVALID";
 const CHAT_ADDRESS_PERSON: &str = "CHAT_ADDRESS_PERSON";
@@ -417,10 +417,12 @@ pub async fn new_chat(Extension(session): Extension<SessionState>, Json(b): Json
     if let [one] = ids.as_slice()
         && name.is_none()
     {
+        let _one_at_a_time = dm_lock(&c).await;
         if let Some(found) = existing(&c, one, &[]).await {
             return Ok(answer(found.as_str(), false, true, 0));
         }
         let dm = c.client.create_dm(one).await.map_err(failed)?;
+        remember_dm(&c, one, dm.room_id());
         return Ok(answer(dm.room_id().as_str(), true, true, 0));
     }
     let initial_state = vec![InitialStateEvent::with_empty_state_key(RoomEncryptionEventContent::with_recommended_defaults()).to_raw_any()];
@@ -729,8 +731,10 @@ pub async fn bridge_chat(
     if let [one] = b.people.as_slice()
         && name.is_none()
     {
-        if let Some(ghost) = one.mxid.as_deref().and_then(|m| UserId::parse(m).ok())
-            && let Some(found) = existing(&c, &ghost, std::slice::from_ref(&key)).await
+        let ghost = one.mxid.as_deref().and_then(|m| UserId::parse(m).ok());
+        let _one_at_a_time = dm_lock(&c).await;
+        if let Some(ghost) = &ghost
+            && let Some(found) = existing(&c, ghost, std::slice::from_ref(&key)).await
         {
             return Ok(answer(found.as_str(), false, true, 0));
         }
@@ -744,6 +748,9 @@ pub async fn bridge_chat(
             .ok_or_else(|| refused(StatusCode::BAD_GATEWAY, CHAT_NEW_FAILED, "The bridge gave no chat"))?;
         let was_joined = c.client.get_room(&rid).is_some_and(|r| r.state() == RoomState::Joined);
         let now_joined = was_joined || wait_joined(&c.client, &rid).await;
+        if let Some(ghost) = &ghost {
+            remember_dm(&c, ghost, &rid);
+        }
         return Ok(answer(rid.as_str(), !was_joined, now_joined, 0));
     }
 
