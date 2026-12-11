@@ -229,6 +229,46 @@ pub struct PasswordBody {
 
 /// `POST /api/chat/connect/password`: connect an external account with a
 /// password (legacy login); the password is used once and not kept.
+/// Sign-ins to and lookups of other homeservers per user, per window: Rave
+/// must not be a relay for guessing passwords or probing hosts.
+const CONNECT_WINDOW: std::time::Duration = std::time::Duration::from_secs(600);
+const MAX_PASSWORD_TRIES: usize = 10;
+const MAX_LOOKUPS: usize = 30;
+
+/// When each user tried, by user and kind (`password`, `lookup`).
+type ConnectTries = std::collections::HashMap<(String, &'static str), std::collections::VecDeque<std::time::Instant>>;
+static CONNECT_TRIES: std::sync::LazyLock<std::sync::Mutex<ConnectTries>> = std::sync::LazyLock::new(Default::default);
+
+/// Counts a try of `kind` for `user`: refused (429) past `max` in
+/// [`CONNECT_WINDOW`].
+fn connect_try(user: &str, kind: &'static str, max: usize) -> Result<(), AppError> {
+    let now = std::time::Instant::now();
+    let mut tries = CONNECT_TRIES.lock().unwrap();
+    tries.retain(|_, t| t.back().is_some_and(|last| now.duration_since(*last) < CONNECT_WINDOW));
+    let mine = tries.entry((user.to_string(), kind)).or_default();
+    if !within_limit(mine, now, max) {
+        return Err(AppError::Status {
+            status: StatusCode::TOO_MANY_REQUESTS,
+            code: "CHAT_CONNECT_RATE_LIMITED",
+            message: "Too many attempts; try again in a few minutes".to_string(),
+        });
+    }
+    Ok(())
+}
+
+/// Drops tries older than the window and records this one when fewer than
+/// `max` are left.
+fn within_limit(tries: &mut std::collections::VecDeque<std::time::Instant>, now: std::time::Instant, max: usize) -> bool {
+    while tries.front().is_some_and(|t| now.duration_since(*t) >= CONNECT_WINDOW) {
+        tries.pop_front();
+    }
+    if tries.len() >= max {
+        return false;
+    }
+    tries.push_back(now);
+    true
+}
+
 pub async fn connect_password(
     Extension(session): Extension<SessionState>,
     Json(b): Json<PasswordBody>,
@@ -236,6 +276,7 @@ pub async fn connect_password(
     if b.user.trim().is_empty() || b.user.len() > 512 || b.password.is_empty() || b.password.len() > 1024 {
         return Err(AppError::BadRequest("Enter your Matrix user name and password".to_string()));
     }
+    connect_try(&session.user_hash, "password", MAX_PASSWORD_TRIES)?;
     let user_id = manager()?
         .connect_external_password(&session.user_hash, &b.homeserver, &b.user, &b.password)
         .await
@@ -274,7 +315,7 @@ fn oauth_public_url(config: &crate::config::AppConfig, headers: &axum::http::Hea
 /// `POST /api/chat/connect/discover` `{server}`: the homeserver behind a
 /// Matrix ID or server name and how one signs in there.
 pub async fn connect_discover(
-    Extension(_session): Extension<SessionState>,
+    Extension(session): Extension<SessionState>,
     Extension(config): Extension<std::sync::Arc<crate::config::AppConfig>>,
     headers: axum::http::HeaderMap,
     Json(b): Json<ServerBody>,
@@ -283,6 +324,7 @@ pub async fn connect_discover(
     if !m.ext.enabled {
         return Err(AppError::NotFound("Connecting Matrix accounts is turned off on this server".to_string()));
     }
+    connect_try(&session.user_hash, "lookup", MAX_LOOKUPS)?;
     let (_, d) = external::discover(&m.ext.net, &b.server).await.map_err(AppError::BadRequest)?;
     let mut v = serde_json::to_value(&d).unwrap_or_default();
     v["oauth_redirect"] = json!(oauth_public_url(&config, &headers).is_some());
@@ -302,6 +344,7 @@ pub async fn connect_oauth_start(
     let public = oauth_public_url(&config, &headers).ok_or_else(|| {
         AppError::BadRequest("Sign-in in the browser needs Rave on https; sign in with a code instead".to_string())
     })?;
+    connect_try(&session.user_hash, "lookup", MAX_LOOKUPS)?;
     let (url, nonce) = manager()?.oauth_start(&session.user_hash, &b.server, &public).await.map_err(AppError::BadRequest)?;
     let base = config.base_path.clone().unwrap_or_default();
     let secure = if secure { " Secure;" } else { "" };
@@ -361,6 +404,7 @@ pub async fn connect_device_code_start(
     Extension(session): Extension<SessionState>,
     Json(b): Json<ServerBody>,
 ) -> Result<Response, AppError> {
+    connect_try(&session.user_hash, "lookup", MAX_LOOKUPS)?;
     let login = manager()?.device_code_start(&session.user_hash, &b.server).await.map_err(AppError::BadRequest)?;
     Ok(Json(login).into_response())
 }
@@ -1060,6 +1104,24 @@ pub async fn bridge_logout(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn connect_tries_are_limited_per_window() {
+        let t0 = std::time::Instant::now();
+        let mut tries = std::collections::VecDeque::new();
+        for _ in 0..3 {
+            assert!(within_limit(&mut tries, t0, 3));
+        }
+        assert!(!within_limit(&mut tries, t0 + std::time::Duration::from_secs(60), 3), "the fourth in the window");
+        assert!(within_limit(&mut tries, t0 + CONNECT_WINDOW, 3), "the first ones have left the window");
+        // Per user and kind.
+        for _ in 0..MAX_PASSWORD_TRIES {
+            assert!(connect_try("user-a-test", "password", MAX_PASSWORD_TRIES).is_ok());
+        }
+        assert!(connect_try("user-a-test", "password", MAX_PASSWORD_TRIES).is_err());
+        assert!(connect_try("user-a-test", "lookup", MAX_LOOKUPS).is_ok());
+        assert!(connect_try("user-b-test", "password", MAX_PASSWORD_TRIES).is_ok());
+    }
 
     #[tokio::test]
     async fn unknown_rooms_are_not_found() {
