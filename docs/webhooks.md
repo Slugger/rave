@@ -42,6 +42,12 @@ narrowing, turning off and deleting do not.
 | `chat.message.received` | A new chat message from someone else (chat must be on). Filtered by the hook's chat setting: `notify` (what would notify you), `direct_or_mention` or `all`; and by account: `main` (this server's chat account and its bridges) and/or `external` (your own Matrix account). |
 | `webhook.test` | Only from the **Test** button. |
 
+A hook only announces mail that arrives after it was made. Rave notes the newest message in your
+inbox when you add the hook, when you turn it back on and when you add `message.received` to it;
+mail at or below that mark never gives an event, even if Rave first sees it later. The first time
+Rave loads your inbox, and when the server rebuilds it (a new UIDVALIDITY), Rave sets a new mark
+and sends nothing.
+
 When more than 100 new messages arrive at once (an import, a first sync), Rave sends no events for
 them and writes one line in the delivery log instead.
 

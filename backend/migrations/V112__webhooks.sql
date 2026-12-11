@@ -24,6 +24,12 @@ CREATE TABLE IF NOT EXISTS webhooks (
     last_success_at    INTEGER,
     last_error         TEXT,
     last_attempt_at    INTEGER,
+    -- message.received only for inbox mail newer than this baseline: the
+    -- INBOX UIDVALIDITY and highest cached UID when the hook was created,
+    -- turned on or given the event (0/0: not known yet; the folder's first
+    -- load then sets it and gives no events).
+    mail_uid_validity  INTEGER NOT NULL DEFAULT 0,
+    mail_after_uid     INTEGER NOT NULL DEFAULT 0,
     created_at         INTEGER NOT NULL,
     updated_at         INTEGER NOT NULL
 );

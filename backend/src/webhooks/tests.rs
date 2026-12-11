@@ -269,8 +269,8 @@ async fn delivers_signed_event_once() {
     let e = env();
     let (url, rx) = receiver().await;
     let id = add_hook(&e.svc, &url, "whsec_abc", None).await;
-    e.svc.mail_received(USER, "alex@example.com", vec![mail(5)]).await;
-    e.svc.mail_received(USER, "alex@example.com", vec![mail(5)]).await;
+    e.svc.mail_received(USER, "alex@example.com", vec![mail(5)], false).await;
+    e.svc.mail_received(USER, "alex@example.com", vec![mail(5)], false).await;
     let q = heads(&e.svc).await;
     assert_eq!(q.len(), 1);
     e.svc.deliver(USER, q[0].clone()).await;
@@ -302,7 +302,7 @@ async fn server_error_is_retried_later_with_the_same_body() {
     let (url, rx) = receiver().await;
     rx.status.store(500, Ordering::SeqCst);
     let id = add_hook(&e.svc, &url, "whsec_abc", None).await;
-    e.svc.mail_received(USER, "alex@example.com", vec![mail(6)]).await;
+    e.svc.mail_received(USER, "alex@example.com", vec![mail(6)], false).await;
     let first = heads(&e.svc).await.remove(0);
     e.svc.deliver(USER, first.clone()).await;
     let again = heads(&e.svc).await.remove(0);
@@ -329,7 +329,7 @@ async fn gone_turns_the_hook_off() {
     let (url, rx) = receiver().await;
     rx.status.store(410, Ordering::SeqCst);
     let id = add_hook(&e.svc, &url, "whsec_abc", None).await;
-    e.svc.mail_received(USER, "alex@example.com", vec![mail(7), mail(8)]).await;
+    e.svc.mail_received(USER, "alex@example.com", vec![mail(7), mail(8)], false).await;
     let q = heads(&e.svc).await.remove(0);
     e.svc.deliver(USER, q).await;
     let h = hook(&e.svc, &id).await;
@@ -345,7 +345,7 @@ async fn redirect_is_not_followed_and_client_errors_give_up() {
     let (url, rx) = receiver().await;
     rx.status.store(302, Ordering::SeqCst);
     add_hook(&e.svc, &url, "whsec_abc", None).await;
-    e.svc.mail_received(USER, "alex@example.com", vec![mail(9)]).await;
+    e.svc.mail_received(USER, "alex@example.com", vec![mail(9)], false).await;
     for _ in 0..CLIENT_ERROR_ATTEMPTS {
         let q = heads(&e.svc).await.remove(0);
         e.svc.deliver(USER, q).await;
@@ -365,7 +365,7 @@ async fn refused_host_never_gets_a_request() {
     let svc = Arc::new(Webhooks::new(WebhookHttp::new(policy("")).unwrap(), &[7u8; 32], pool, server_db));
     let (url, rx) = receiver().await;
     let id = add_hook(&svc, &url, "whsec_abc", None).await;
-    svc.mail_received(USER, "alex@example.com", vec![mail(10)]).await;
+    svc.mail_received(USER, "alex@example.com", vec![mail(10)], false).await;
     let q = heads(&svc).await.remove(0);
     svc.deliver(USER, q).await;
     assert!(rx.got.lock().unwrap().is_empty());
@@ -409,7 +409,7 @@ async fn revoked_token_turns_the_hook_off() {
     let (url, rx) = receiver().await;
     let id = add_hook(&e.svc, &url, "whsec_abc", Some("tok_gone")).await;
     let _ = &e.server_db;
-    e.svc.mail_received(USER, "alex@example.com", vec![mail(11)]).await;
+    e.svc.mail_received(USER, "alex@example.com", vec![mail(11)], false).await;
     let q = heads(&e.svc).await.remove(0);
     e.svc.deliver(USER, q).await;
     assert!(rx.got.lock().unwrap().is_empty());
@@ -421,7 +421,7 @@ async fn bursts_are_not_announced() {
     let e = env();
     let (url, _rx) = receiver().await;
     let id = add_hook(&e.svc, &url, "whsec_abc", None).await;
-    e.svc.mail_received(USER, "alex@example.com", (0..(MAX_BURST as u32 + 1)).map(mail).collect()).await;
+    e.svc.mail_received(USER, "alex@example.com", (1000..=(1000 + MAX_BURST as u32)).map(mail).collect(), false).await;
     assert!(heads(&e.svc).await.is_empty());
     let log = db::pool::with_user_db(&e.svc.pool, USER, move |c| db::webhooks::attempts(c, &id, 10)).await.unwrap();
     assert_eq!(log[0].error.as_deref(), Some(&*format!("burst:{}", MAX_BURST + 1)));
@@ -432,10 +432,68 @@ async fn password_change_pauses_and_drops_the_queue() {
     let e = env();
     let (url, _rx) = receiver().await;
     let id = add_hook(&e.svc, &url, "whsec_abc", None).await;
-    e.svc.mail_received(USER, "alex@example.com", vec![mail(12)]).await;
+    e.svc.mail_received(USER, "alex@example.com", vec![mail(12)], false).await;
     e.svc.pause_all(USER, reasons::PASSWORD_CHANGED).await;
     let h = hook(&e.svc, &id).await;
     assert_eq!((h.enabled, h.disabled_reason.as_deref()), (false, Some(reasons::PASSWORD_CHANGED)));
     let n = db::pool::with_user_db(&e.svc.pool, USER, move |c| db::webhooks::queued_count(c, &id)).await.unwrap();
     assert_eq!(n, 0);
+}
+
+fn mail_v(uid: u32, validity: u32) -> MailMeta {
+    MailMeta { uid_validity: validity, ..mail(uid) }
+}
+
+#[test]
+fn only_mail_after_the_baseline_counts() {
+    let batch = [mail(40), mail(50), mail(51), mail(60)];
+    // Created when the inbox's newest message was UID 50: 51 and 60 only.
+    assert_eq!(mail_after_baseline((1, 50), false, &batch), (vec![2, 3], None));
+    // Even when the batch is a first load of the folder.
+    assert_eq!(mail_after_baseline((1, 50), true, &batch), (vec![2, 3], None));
+}
+
+#[test]
+fn a_first_load_with_an_unknown_baseline_sets_it_and_gives_nothing() {
+    let batch = [mail(1), mail(2), mail(3)];
+    assert_eq!(mail_after_baseline((0, 0), true, &batch), (vec![], Some((1, 3))));
+    // Not a first load: what is new counts, and the baseline becomes known.
+    assert_eq!(mail_after_baseline((0, 0), false, &[mail(4)]), (vec![0], Some((1, 4))));
+}
+
+#[test]
+fn a_rebuilt_inbox_is_a_new_baseline() {
+    let batch = [mail_v(1, 9), mail_v(2, 9)];
+    assert_eq!(mail_after_baseline((1, 50), false, &batch), (vec![], Some((9, 2))));
+    assert_eq!(mail_after_baseline((1, 50), false, &[]), (vec![], None));
+}
+
+#[tokio::test]
+async fn hooks_never_fire_for_mail_from_before_they_were_made() {
+    let e = env();
+    let (url, _rx) = receiver().await;
+    let id = add_hook(&e.svc, &url, "whsec_abc", None).await;
+    let hid = id.clone();
+    db::pool::with_user_db(&e.svc.pool, USER, move |c| db::webhooks::set_mail_baseline(c, &hid, (1, 50))).await.unwrap();
+    // Old mail the sync only now brings into the cache (a first open, a gap fill).
+    e.svc.mail_received(USER, "alex@example.com", vec![mail(10), mail(49), mail(50)], true).await;
+    assert!(heads(&e.svc).await.is_empty());
+    e.svc.mail_received(USER, "alex@example.com", vec![mail(51)], false).await;
+    let q = heads(&e.svc).await;
+    assert_eq!(q.len(), 1);
+    assert!(String::from_utf8_lossy(&q[0].body).contains("\"uid\":51"));
+}
+
+#[tokio::test]
+async fn an_inbox_first_load_never_announces_its_mail() {
+    let e = env();
+    let (url, _rx) = receiver().await;
+    let id = add_hook(&e.svc, &url, "whsec_abc", None).await;
+    e.svc.mail_received(USER, "alex@example.com", (1..=30).map(mail).collect(), true).await;
+    assert!(heads(&e.svc).await.is_empty());
+    let hid = id.clone();
+    let base = db::pool::with_user_db(&e.svc.pool, USER, move |c| db::webhooks::mail_baseline(c, &hid)).await.unwrap();
+    assert_eq!(base, (1, 30));
+    let log = db::pool::with_user_db(&e.svc.pool, USER, move |c| db::webhooks::attempts(c, &id, 10)).await.unwrap();
+    assert!(log.is_empty(), "no burst row either: it was never news");
 }

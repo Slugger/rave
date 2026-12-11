@@ -20,7 +20,8 @@ version may change configuration or behaviour. Details of each change are in
   its events and making a new secret ask for the password; a password change pauses the hooks.
   Addresses must be public https (no redirects); `WEBHOOK_ALLOWED_PRIVATE_HOSTS` lets through
   hosts on the local network, `WEBHOOKS_ENABLED=false` turns webhooks off; off in the demo. Mail
-  filed by Sieve gives no event. New user migration V112. See [docs/webhooks.md](docs/webhooks.md)
+  filed by Sieve gives no event, nor mail from before the hook was made or turned on, nor the
+  inbox's first load. New user migration V112. See [docs/webhooks.md](docs/webhooks.md)
   and the example [`contrib/webhook-mcp-mail`](contrib/webhook-mcp-mail/), which reads new mail
   over MCP and posts a short summary to a chat room.
 

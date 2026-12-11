@@ -290,6 +290,29 @@ pub struct MailMeta {
     pub account: Option<String>,
 }
 
+/// Which of a batch of new inbox mail a hook gets, and the hook's baseline
+/// after it (`Some` when it changes). Only mail newer than the baseline
+/// (UIDVALIDITY, highest UID when the hook was created or turned on) counts:
+/// hooks never fire for mail that was there before. An unknown baseline (the
+/// inbox was not synced yet) is set by the folder's first load, which gives no
+/// events; a new UIDVALIDITY (the folder was rebuilt) is a new baseline too.
+pub fn mail_after_baseline(baseline: (u32, u32), first_load: bool, batch: &[MailMeta]) -> (Vec<usize>, Option<(u32, u32)>) {
+    let Some(validity) = batch.iter().map(|m| m.uid_validity).find(|v| *v != 0).or(batch.first().map(|m| m.uid_validity)) else {
+        return (Vec::new(), None);
+    };
+    let top = batch.iter().map(|m| m.uid).max().unwrap_or(0);
+    let (base_validity, base_uid) = baseline;
+    if base_validity == 0 && first_load {
+        return (Vec::new(), Some((validity, top.max(base_uid))));
+    }
+    if base_validity != 0 && validity != 0 && validity != base_validity {
+        return (Vec::new(), Some((validity, top)));
+    }
+    let picked: Vec<usize> = batch.iter().enumerate().filter(|(_, m)| m.uid > base_uid).map(|(i, _)| i).collect();
+    let moved = (base_validity == 0 && validity != 0).then_some((validity, top.max(base_uid)));
+    (picked, moved)
+}
+
 pub fn mail_payload(id: &str, sent_at: i64, login: &str, hook: &str, m: &MailMeta) -> Value {
     json!({
         "event": EVENT_MAIL,
@@ -722,17 +745,25 @@ impl Webhooks {
 
     /// New mail in the inbox, after Rave's filter rules (the survivors that
     /// notifications count as new mail): one event per message and hook.
-    pub async fn mail_received(&self, user: &str, login: &str, messages: Vec<MailMeta>) {
+    /// `first_load`: the inbox had nothing cached before this batch.
+    pub async fn mail_received(&self, user: &str, login: &str, messages: Vec<MailMeta>, first_load: bool) {
         if messages.is_empty() || !self.wants_mail(user).await {
             return;
         }
         let login = login.to_string();
-        let n = messages.len();
         let res = db::pool::with_user_db(&self.pool, user, move |c| {
             let hooks = db::webhooks::enabled_for(c, EVENT_MAIL)?;
             let at = now();
-            if n > MAX_BURST {
-                for h in &hooks {
+            // One event id per message, the same for every hook that gets it.
+            let ids: Vec<String> = messages.iter().map(|_| new_event_id()).collect();
+            let mut queued = 0usize;
+            let mut bursts = Vec::new();
+            for h in &hooks {
+                let (picked, moved) = mail_after_baseline(db::webhooks::mail_baseline(c, &h.id)?, first_load, &messages);
+                if let Some(b) = moved {
+                    db::webhooks::set_mail_baseline(c, &h.id, b)?;
+                }
+                if picked.len() > MAX_BURST {
                     db::webhooks::record_attempt(
                         c,
                         &h.id,
@@ -742,23 +773,21 @@ impl Webhooks {
                             at,
                             attempt: 0,
                             status: None,
-                            error: Some(format!("burst:{n}")),
+                            error: Some(format!("burst:{}", picked.len())),
                             duration_ms: 0,
                         },
                     )?;
+                    bursts.push(picked.len());
+                    continue;
                 }
-                return Ok(0usize);
-            }
-            let mut queued = 0;
-            for m in &messages {
-                let id = new_event_id();
-                let dedupe = format!("mail:INBOX:{}:{}", m.uid_validity, m.uid);
-                for h in &hooks {
-                    let body = mail_payload(&id, at, &login, &h.id, m).to_string();
+                for i in picked {
+                    let m = &messages[i];
+                    let dedupe = format!("mail:INBOX:{}:{}", m.uid_validity, m.uid);
+                    let body = mail_payload(&ids[i], at, &login, &h.id, m).to_string();
                     let delivery = new_event_id();
                     let e = db::webhooks::NewEvent {
                         hook_id: &h.id,
-                        event_id: &id,
+                        event_id: &ids[i],
                         delivery_id: &delivery,
                         event_type: EVENT_MAIL,
                         dedupe_key: &dedupe,
@@ -770,15 +799,18 @@ impl Webhooks {
                     }
                 }
             }
-            Ok(queued)
+            Ok((queued, bursts))
         })
         .await;
         match res {
-            Ok(0) if n > MAX_BURST => tracing::info!(messages = n, "Webhooks: too many new messages at once, not announced"),
-            Ok(0) => {}
-            Ok(_) => {
-                self.pending.lock().unwrap().insert(user.to_string());
-                self.wake.notify_one();
+            Ok((queued, bursts)) => {
+                for n in bursts {
+                    tracing::info!(messages = n, "Webhooks: too many new messages at once, not announced");
+                }
+                if queued > 0 {
+                    self.pending.lock().unwrap().insert(user.to_string());
+                    self.wake.notify_one();
+                }
             }
             Err(e) => tracing::warn!(error = %e, "Webhooks: could not queue new mail"),
         }

@@ -261,9 +261,16 @@ pub async fn create(
         updated_at: at,
     };
     let row = hook.clone();
-    let added = db::pool::with_user_db(&pool, &session.user_hash, move |c| db::webhooks::insert(c, &row, hooks::MAX_PER_USER))
-        .await
-        .map_err(db_error)?;
+    let added = db::pool::with_user_db(&pool, &session.user_hash, move |c| {
+        let added = db::webhooks::insert(c, &row, hooks::MAX_PER_USER)?;
+        if added {
+            // Only mail that arrives from now on (docs/webhooks.md, Events).
+            db::webhooks::set_mail_baseline(c, &row.id, db::webhooks::inbox_baseline(c)?)?;
+        }
+        Ok(added)
+    })
+    .await
+    .map_err(db_error)?;
     if !added {
         return Err(AppError::BadRequest(format!("At most {} webhooks; delete one first", hooks::MAX_PER_USER)).with_code(codes::WEBHOOK_LIMIT));
     }
@@ -365,7 +372,19 @@ pub async fn update(
     }
     h.updated_at = now();
     let row = h.clone();
-    let saved = db::pool::with_user_db(&pool, &user, move |c| db::webhooks::save(c, &row)).await.map_err(db_error)?;
+    // Turned on, or given new-mail events: mail from before does not count.
+    let rebase = h.enabled
+        && h.has_event(hooks::EVENT_MAIL)
+        && (!old.enabled || !old.has_event(hooks::EVENT_MAIL));
+    let saved = db::pool::with_user_db(&pool, &user, move |c| {
+        let saved = db::webhooks::save(c, &row)?;
+        if saved && rebase {
+            db::webhooks::set_mail_baseline(c, &row.id, db::webhooks::inbox_baseline(c)?)?;
+        }
+        Ok(saved)
+    })
+    .await
+    .map_err(db_error)?;
     if !saved {
         return Err(AppError::NotFound("No such webhook".into()));
     }

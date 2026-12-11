@@ -99,6 +99,32 @@ pub fn enabled_for(conn: &Connection, event: &str) -> Result<Vec<Hook>, String> 
     Ok(list(conn)?.into_iter().filter(|h| h.enabled && h.has_event(event)).collect())
 }
 
+/// The INBOX's UIDVALIDITY and highest cached UID now: a hook's mail baseline.
+pub fn inbox_baseline(conn: &Connection) -> Result<(u32, u32), String> {
+    let validity = crate::db::folders::get_folder(conn, "INBOX")?.map_or(0, |f| f.uid_validity);
+    let uid = crate::db::messages::max_uid(conn, "INBOX")?;
+    Ok((validity, uid))
+}
+
+/// A hook's mail baseline (UIDVALIDITY, UID): only newer inbox mail gives events.
+pub fn mail_baseline(conn: &Connection, hook_id: &str) -> Result<(u32, u32), String> {
+    conn.query_row("SELECT mail_uid_validity, mail_after_uid FROM webhooks WHERE id = ?1", params![hook_id], |r| {
+        Ok((r.get::<_, i64>(0)? as u32, r.get::<_, i64>(1)? as u32))
+    })
+    .optional()
+    .map_err(sql)
+    .map(Option::unwrap_or_default)
+}
+
+pub fn set_mail_baseline(conn: &Connection, hook_id: &str, baseline: (u32, u32)) -> Result<(), String> {
+    conn.execute(
+        "UPDATE webhooks SET mail_uid_validity = ?2, mail_after_uid = ?3 WHERE id = ?1",
+        params![hook_id, i64::from(baseline.0), i64::from(baseline.1)],
+    )
+    .map_err(sql)?;
+    Ok(())
+}
+
 /// Insert a new hook, unless the user has `max` already. Returns whether it was added.
 pub fn insert(conn: &Connection, h: &Hook, max: i64) -> Result<bool, String> {
     let n: i64 = conn.query_row("SELECT COUNT(*) FROM webhooks", [], |r| r.get(0)).map_err(sql)?;

@@ -160,3 +160,40 @@ fn demo_mode_turns_webhooks_off() {
     config.apply_demo_mode();
     assert!(!config.webhooks_enabled);
 }
+
+fn seed_inbox(conn: &rusqlite::Connection, uids: &[u32]) {
+    use crate::db::folders::{UpsertFolderParams, upsert_folder};
+    upsert_folder(conn, UpsertFolderParams { name: "INBOX", delimiter: None, parent: None, flags_csv: "", is_subscribed: true, total_count: uids.len() as u32, unread_count: 0, uid_validity: 7, highest_modseq: 0 }).unwrap();
+    for &uid in uids {
+        let mid = format!("<m{uid}@example.com>");
+        crate::db::messages::upsert_message(conn, "INBOX", uid, crate::db::messages::UpsertMessageParams { message_id: Some(&mid), in_reply_to: None, references_header: None, subject: "s", from_address: "a@example.com", from_name: "", to_json: "[]", cc_json: "[]", date: "", date_epoch: 1, flags_csv: "", size: 1, has_attachments: false, snippet: "", reaction: None }).unwrap();
+    }
+}
+
+#[tokio::test]
+async fn mail_from_before_a_hook_is_made_or_turned_on_never_counts() {
+    crate::webhooks::install_for_tests();
+    let env = Env::new().await;
+    let auth = env.session(USER);
+    seed_inbox(&env.db(USER), &[40, 41]);
+    let (status, body) = env.send("POST", "/api/webhooks", Some(&auth), Some(create_body("https://hooks.example.com/in"))).await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    let id = body["webhook"]["id"].as_str().unwrap().to_string();
+    let baseline = |env: &Env| crate::db::webhooks::mail_baseline(&env.db(USER), &id).unwrap();
+    assert_eq!(baseline(&env), (7, 41), "the inbox's newest message when the hook was made");
+
+    // Off while more mail comes; on again: that mail does not count either.
+    let path = format!("/api/webhooks/{id}");
+    let (status, _) = env.send("PATCH", &path, Some(&auth), Some(json!({ "enabled": false }))).await;
+    assert_eq!(status, StatusCode::OK);
+    seed_inbox(&env.db(USER), &[40, 41, 42, 43]);
+    assert_eq!(baseline(&env), (7, 41));
+    let (status, _) = env.send("PATCH", &path, Some(&auth), Some(json!({ "enabled": true }))).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(baseline(&env), (7, 43));
+    // A rename leaves it alone.
+    seed_inbox(&env.db(USER), &[40, 41, 42, 43, 44]);
+    let (status, _) = env.send("PATCH", &path, Some(&auth), Some(json!({ "name": "Renamed" }))).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(baseline(&env), (7, 43));
+}
