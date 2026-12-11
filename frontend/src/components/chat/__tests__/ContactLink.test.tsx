@@ -58,6 +58,7 @@ function setup(r: ChatRoom, links: ChatLink[], contacts: Contact[] = []) {
     },
     [`GET /contacts?limit=20&q=`]: () => json(200, { contacts, total_count: contacts.length }),
     [`GET /contacts?limit=20&q=Anna`]: () => json(200, { contacts, total_count: contacts.length }),
+    [`GET /contacts?limit=20&q=Anna%20Lind`]: () => json(200, { contacts, total_count: contacts.length }),
     "POST /contacts": (body) => json(200, contact({ id: "new1", name: (body as { name: string }).name })),
   });
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -102,6 +103,14 @@ describe("Link to contact", () => {
     expect(JSON.parse(String(callsTo(fetchMock, "POST", "/contacts")[0][1]?.body))).toEqual({ name: "Anna", email: "" });
   });
 
+  it("no New contact for a name a listed contact has", async () => {
+    setup(room({ name: "Anna Lind" }), [], [contact({ id: "c1", name: "Anna Lind" })]);
+    fireEvent.click(await within(openMenu()).findByRole("menuitem", { name: "Link to contact…" }));
+    const dialog = await screen.findByTestId("chat-link-contact");
+    await within(dialog).findByText("Anna Lind", { selector: "span" });
+    expect(within(dialog).queryByTestId("chat-link-create")).toBeNull();
+  });
+
   it("when linked: the contact's name, Send mail and Unlink", async () => {
     const { puts } = setup(room(), [ANNA]);
     const menu = openMenu();
@@ -129,7 +138,7 @@ describe("helpers", () => {
   it("contactLabel: name, else address, else phone", () => {
     expect(contactLabel({ name: "Anna", email: "a@example.com", phones: [] })).toBe("Anna");
     expect(contactLabel({ name: " ", email: "a@example.com", phones: [] })).toBe("a@example.com");
-    expect(contactLabel({ name: "", email: "", phones: [{ value: "+46 70 000 00 02", kind: { types: [], label: "" } }] })).toBe("+46 70 000 00 02");
+    expect(contactLabel({ name: "", email: "", phones: [{ value: "+46 70 000 00 02", types: [], label: "" }] })).toBe("+46 70 000 00 02");
   });
 
   it("chatOfLinks: the most recent chat with one of the linked people", () => {

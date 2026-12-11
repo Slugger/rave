@@ -71,6 +71,9 @@ export function LinkContactDialog({ userId, name, onClose }: { userId: string; n
     }
   };
   const list = (found.data ?? []).filter((c) => contactLabel(c));
+  // No "New contact" for a name a listed contact already has.
+  const typed = query.trim();
+  const offerNew = !!typed && !list.some((c) => c.name.trim().toLowerCase() === typed.toLowerCase());
   return (
     <Dialog.Root open onOpenChange={(o) => !o && onClose()}>
       <Dialog.Portal>
@@ -121,10 +124,10 @@ export function LinkContactDialog({ userId, name, onClose }: { userId: string; n
             {!found.isLoading && list.length === 0 && <li className="px-2 py-2 text-sm text-muted-foreground">{t("linkNoContacts")}</li>}
           </ul>
           <div className="mt-3 flex flex-wrap items-center gap-2">
-            {query.trim() && (
+            {offerNew && (
               <Button variant="outline" size="sm" disabled={busy} onClick={create} data-testid="chat-link-create">
                 <UserPlus className="size-4" aria-hidden />
-                {t("linkCreate", { name: query.trim() })}
+                {t("linkCreate", { name: typed })}
               </Button>
             )}
             {current && (
