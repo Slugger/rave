@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useId, useMemo, useState } from "react";
 import { Bookmark, BookmarkCheck, BookmarkPlus, Loader2, MoreVertical, Search, X } from "lucide-react";
 import { useDebouncedValue } from "@/hooks/useDebouncedValue";
 import { useChatBridges, useChatState } from "@/hooks/useChat";
@@ -29,7 +29,7 @@ import { useShownLabel } from "./useShownLabel";
 import { NotifyMark, useRoomNotifyMenu } from "./RoomNotifyMenu";
 import { notifyMark } from "@/lib/chatNotify";
 import { SavedList } from "./SavedList";
-import { ChatFilterHelp } from "./ChatFilterHelp";
+import { useChatFilterHelp } from "./ChatFilterHelp";
 import { SavedFilterChip, SavedFilterEditor } from "./SavedFilters";
 
 /** The room's network; for the user's own Matrix account also its homeserver. */
@@ -224,6 +224,7 @@ export function RoomList({
     setSaved(false);
     setQuery(query.trim() ? `${query.trim()} ${example}` : example);
   };
+  const help = useChatFilterHelp({ onInsert: insert, searchable: messageSearch, id: useId() });
   const searchNetwork = filter?.startsWith("net:") ? filter.slice(4) : (activeNetwork ?? filterNetwork(parsed));
 
   return (
@@ -339,8 +340,9 @@ export function RoomList({
                 <X className="size-3.5" />
               </button>
             )}
-            <ChatFilterHelp onInsert={insert} searchable={messageSearch} />
+            {help.helpButton}
           </div>
+          {help.panel}
         </div>
         {messageSearch && <ChatSearchIndexing />}
       </div>
