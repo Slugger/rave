@@ -429,7 +429,28 @@ impl RoomMeta {
             return Some(n);
         }
         let name = room.cached_display_name()?.to_string();
-        Some(self.contact_name(name, None).await)
+        // A phone-number name becomes a contact name only through the one
+        // person the room is a chat with (see [`super::names`]): never on
+        // the name's say-so alone.
+        let who = self.chat_partner(room).await;
+        Some(self.contact_name(name, who.as_ref().map(|u| u.as_str())).await)
+    }
+
+    /// The one other person (not the user, not a bridge bot) of a direct
+    /// chat: its direct target, else its only hero. `None` for groups.
+    async fn chat_partner(&self, room: &Room) -> Option<matrix_sdk::ruma::OwnedUserId> {
+        let bots = self.bots_of(room).await;
+        let skip = |u: &UserId| self.is_own(u.as_str()) || bots.iter().any(|b| b == u.as_str());
+        let targets: Vec<_> = room.direct_targets().into_iter().filter_map(|t| t.into_user_id()).filter(|u| !skip(u)).collect();
+        let people = if targets.is_empty() {
+            room.heroes().await.into_iter().map(|h| h.user_id).filter(|u| !skip(u)).collect()
+        } else {
+            targets
+        };
+        match people.as_slice() {
+            [one] => Some(one.clone()),
+            _ => None,
+        }
     }
 
     /// A person's name in a room for a room title: `hint` (their membership's

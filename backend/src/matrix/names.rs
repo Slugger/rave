@@ -104,21 +104,24 @@ impl ContactNames {
     }
 
     /// `name`, or the user's contact name for it when it is a phone number.
-    /// `who` is the Matrix ID the name belongs to, when known: a bridge ghost
-    /// named after a phone number (`@whatsapp_46701234567:…`) gets a contact
-    /// name only when its display name is that same number, as the display
-    /// name is the sender's own choice (a stranger naming themselves after
-    /// a contact's number must not show as that contact). Ghosts not named
-    /// after a number (WhatsApp LIDs, Signal UUIDs) are taken by their name.
+    /// `who` is the Matrix ID the name belongs to. Only a bridge ghost named
+    /// after that same number (`@whatsapp_46701234567:…` called
+    /// "+46 70 123 45 67") gets a contact name: a display name is the
+    /// sender's own choice, so a stranger (or a WhatsApp LID, Signal UUID,
+    /// Telegram or Slack ghost) naming themselves after a contact's number
+    /// must not show as that contact. Without `who` the name is kept.
     pub async fn resolve(&self, name: String, who: Option<&str>) -> String {
         let Some(n) = number(&name) else { return name };
-        if let Some(id) = who.and_then(ghost_number)
-            && !same(&id, &n)
-        {
+        if !carries(who, &n) {
             return name;
         }
         lookup(&self.contacts().await, &name).unwrap_or(name)
     }
+}
+
+/// Whether `who` is a ghost whose ID carries the number `n`.
+fn carries(who: Option<&str>, n: &Number) -> bool {
+    who.and_then(ghost_number).is_some_and(|id| same(&id, n))
 }
 
 #[cfg(test)]
@@ -161,5 +164,18 @@ mod tests {
         assert!(ghost_number("@whatsapp_lid-123456789012:chat.example.com").is_none());
         assert!(ghost_number("@signal_0f0e7a3c-1b2d-4e5f-8a9b-0c1d2e3f4a5b:chat.example.com").is_none());
         assert!(ghost_number("@anna:example.com").is_none());
+    }
+
+    #[test]
+    fn only_a_ghost_carrying_the_number_gets_a_contact_name() {
+        let n = number("+46 70 000 00 01").unwrap();
+        assert!(carries(Some("@whatsapp_46700000001:chat.example.com"), &n));
+        assert!(!carries(Some("@whatsapp_46700000009:chat.example.com"), &n));
+        // Not named after a number: a self-chosen name, never resolved.
+        assert!(!carries(Some("@whatsapp_lid-123456789012:chat.example.com"), &n));
+        assert!(!carries(Some("@signal_0f0e7a3c-1b2d-4e5f-8a9b-0c1d2e3f4a5b:chat.example.com"), &n));
+        assert!(!carries(Some("@slack_t0000-u0000:chat.example.com"), &n));
+        // Unknown owner (a room name): never resolved.
+        assert!(!carries(None, &n));
     }
 }
