@@ -323,7 +323,7 @@ export function RoomList({
                 aria-label={savedMatch ? t("removeSavedFilter") : t("saveFilter")}
                 title={savedMatch ? t("savedFilterAs", { name: savedMatch.name }) : t("saveFilter")}
                 data-testid="chat-save-filter"
-                className="touch-expand rounded p-1 text-muted-foreground hover:bg-accent hover:text-foreground"
+                className="rounded p-1 text-muted-foreground hover:bg-accent hover:text-foreground"
               >
                 {savedMatch ? <BookmarkCheck className="size-3.5 text-primary" /> : <BookmarkPlus className="size-3.5" />}
               </button>
@@ -334,7 +334,7 @@ export function RoomList({
                 onClick={() => setQuery("")}
                 aria-label={t("clearSearch")}
                 title={t("clearSearch")}
-                className="touch-expand rounded p-1 text-muted-foreground hover:bg-accent hover:text-foreground"
+                className="rounded p-1 text-muted-foreground hover:bg-accent hover:text-foreground"
               >
                 <X className="size-3.5" />
               </button>

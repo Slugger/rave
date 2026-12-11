@@ -53,7 +53,7 @@ export function ChatFilterHelp({ onInsert, searchable }: { onInsert: (example: s
         aria-label={t("filterHelp")}
         title={t("filterHelp")}
         data-testid="chat-filter-help"
-        className="touch-expand rounded p-1 text-muted-foreground hover:bg-accent hover:text-foreground"
+        className="rounded p-1 text-muted-foreground hover:bg-accent hover:text-foreground"
       >
         <HelpCircle className="size-3.5" />
       </button>
