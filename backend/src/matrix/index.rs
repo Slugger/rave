@@ -815,8 +815,8 @@ impl Indexer {
         let Some(source) = super::media::source(&v["content"]) else { return FileOutcome::Done };
         // `info.size` is the sender's word: ask the homeserver before
         // downloading a file larger than Tika takes.
-        match tokio::time::timeout(REQUEST_TIMEOUT, super::media::served_size(&self.client, &source)).await {
-            Ok(Ok(Some(n))) if tika.allows(&ct, n) => {}
+        match tokio::time::timeout(DOWNLOAD_TIMEOUT, super::media::served_size(&self.client, &source, super::media::max_serve_bytes())).await {
+            Ok(Ok(n)) if tika.allows(&ct, n) => {}
             Ok(Ok(_)) => return FileOutcome::Done,
             Ok(Err(e)) => {
                 tracing::info!(user = %short(&self.user), error = %e, "Chat index: could not check a file's size");

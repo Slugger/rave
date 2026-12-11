@@ -282,10 +282,12 @@ pub async fn fetch_preview_image(client: &Client, content: &Value, index: usize)
     Ok(data)
 }
 
-/// The size of a file as its homeserver serves it (`Content-Length`), from
-/// the response headers only (the body is not read); `None` when it does
-/// not say. The sender's `info.size` is only their word.
-pub async fn served_size(client: &Client, source: &MediaSource) -> Result<Option<u64>, String> {
+/// The size of a file as its homeserver serves it, at most `max + 1`: the
+/// `Content-Length` when it gives one (the body is then not read), else the
+/// body is read and counted (not kept), stopping past `max` (Continuwuity
+/// streams media without a length). The sender's `info.size` is only their
+/// word.
+pub async fn served_size(client: &Client, source: &MediaSource, max: u64) -> Result<u64, String> {
     use matrix_sdk::ruma::api::client::authenticated_media;
     use matrix_sdk::ruma::api::Metadata;
     let uri = match source {
@@ -307,11 +309,21 @@ pub async fn served_size(client: &Client, source: &MediaSource) -> Result<Option
         .extend(path.split('/'))
         .push(server.as_str())
         .push(media_id);
-    let resp = client.http_client().raw().get(url).bearer_auth(token).send().await.map_err(|e| e.to_string())?;
+    let mut resp = client.http_client().raw().get(url).bearer_auth(token).send().await.map_err(|e| e.to_string())?;
     if !resp.status().is_success() {
         return Err(format!("status {}", resp.status()));
     }
-    Ok(resp.content_length())
+    if let Some(n) = resp.content_length() {
+        return Ok(n);
+    }
+    let mut n: u64 = 0;
+    while let Some(chunk) = resp.chunk().await.map_err(|e| e.without_url().to_string())? {
+        n += chunk.len() as u64;
+        if n > max {
+            break;
+        }
+    }
+    Ok(n)
 }
 
 /// Downloads of files larger than the media cache keeps, at once.
@@ -327,10 +339,9 @@ fn source_uri(source: &MediaSource) -> String {
     }
 }
 
-/// Whether a served size passes `max`: a size the homeserver does not give
-/// does not (a stream of unknown length could be anything).
-fn size_allowed(served: Option<u64>, max: u64) -> bool {
-    served.is_some_and(|n| n <= max)
+/// Whether a served size passes `max`.
+fn size_allowed(served: u64, max: u64) -> bool {
+    served <= max
 }
 
 /// A whole file (not a thumbnail the homeserver makes) through the media
@@ -341,7 +352,7 @@ async fn file_capped(client: &Client, source: MediaSource, max: u64) -> Result<V
     let key = source_uri(&source);
     let mut size = SIZE_CHECKED.lock().unwrap().get(&key).filter(|(at, size)| at.elapsed() < SIZE_CHECKED_TTL && *size <= max).map(|(_, size)| *size);
     if size.is_none() {
-        let served = tokio::time::timeout(Duration::from_secs(30), served_size(client, &source))
+        let served = tokio::time::timeout(Duration::from_secs(60), served_size(client, &source, max))
             .await
             .map_err(|_| FetchError::Failed("size check timed out".into()))?
             .map_err(FetchError::Failed)?;
@@ -355,8 +366,8 @@ async fn file_capped(client: &Client, source: MediaSource, max: u64) -> Result<V
                 checked.clear();
             }
         }
-        checked.insert(key, (Instant::now(), served.unwrap_or(max)));
-        size = served;
+        checked.insert(key, (Instant::now(), served));
+        size = Some(served);
     }
     // Files too large for the media cache are downloaded whole each time (a
     // player's range requests too): only a few at once, to bound memory.
@@ -559,9 +570,8 @@ mod tests {
 
     #[test]
     fn only_a_known_size_within_the_limit_is_downloaded() {
-        assert!(size_allowed(Some(1000), 1000));
-        assert!(!size_allowed(Some(1001), 1000), "the sender's info.size does not count, the served size does");
-        assert!(!size_allowed(None, 1000), "a stream of unknown length");
+        assert!(size_allowed(1000, 1000));
+        assert!(!size_allowed(1001, 1000), "the sender's info.size does not count, the served size does");
     }
 
     #[test]
