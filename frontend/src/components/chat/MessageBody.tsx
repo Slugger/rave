@@ -46,7 +46,7 @@ export function mentionClick(e: MouseEvent, onMention: ((userId: string, label: 
  */
 export function MessageBody({ body, formatted }: { body: string; formatted?: string | null }) {
   const onMention = useContext(MentionContext);
-  const html = useMemo(() => (formatted ? sanitizeChatHtml(formatted) : null), [formatted]);
+  const html = useMemo(() => (formatted ? linkifyHtml(sanitizeChatHtml(formatted)) : null), [formatted]);
   const linked = useMemo(() => (html !== null && html.trim() !== "" ? null : linkify(body)), [html, body]);
   const onClick = (e: MouseEvent) => mentionClick(e, onMention);
   if (linked === null && html !== null) {
@@ -65,9 +65,9 @@ const URL_RE = /\bhttps?:\/\/[^\s<>"]+/gi;
 /** Punctuation that ends a sentence rather than the address. */
 const TRAILING = /[.,;:!?)\]}'"]$/;
 
-/** A plain body with its web addresses as links. */
-export function linkify(text: string): ReactNode[] {
-  const out: ReactNode[] = [];
+/** A text's web addresses: plain strings and the addresses found, in order. */
+function urlPieces(text: string): (string | { url: string })[] {
+  const out: (string | { url: string })[] = [];
   let last = 0;
   for (const m of text.matchAll(URL_RE)) {
     let url = m[0];
@@ -89,13 +89,61 @@ export function linkify(text: string): ReactNode[] {
     }
     const start = m.index;
     if (start > last) out.push(text.slice(last, start));
-    out.push(
-      <a key={start} href={url} target="_blank" rel="noopener noreferrer" className={LINK_CLASS}>
-        {url}
-      </a>,
-    );
+    out.push({ url });
     last = start + url.length;
   }
   if (last < text.length) out.push(text.slice(last));
   return out;
+}
+
+/** A plain body with its web addresses as links. */
+export function linkify(text: string): ReactNode[] {
+  let at = 0;
+  return urlPieces(text).map((p) => {
+    const key = at;
+    if (typeof p === "string") {
+      at += p.length;
+      return p;
+    }
+    at += p.url.length;
+    return (
+      <a key={key} href={p.url} target="_blank" rel="noopener noreferrer" className={LINK_CLASS}>
+        {p.url}
+      </a>
+    );
+  });
+}
+
+/**
+ * Sanitized chat HTML with the web addresses in its text as links too (a
+ * formatted message, one with a list, say, often has them as plain text).
+ * Text already in a link or in code stays as it is.
+ */
+export function linkifyHtml(html: string): string {
+  if (!/https?:\/\//i.test(html) || typeof DOMParser === "undefined") return html;
+  const doc = new DOMParser().parseFromString(`<body>${html}</body>`, "text/html");
+  const walker = doc.createTreeWalker(doc.body, NodeFilter.SHOW_TEXT);
+  const texts: Text[] = [];
+  for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+    if (!(n.parentElement?.closest("a, code, pre")) && /https?:\/\//i.test(n.nodeValue ?? "")) texts.push(n as Text);
+  }
+  if (!texts.length) return html;
+  for (const t of texts) {
+    const pieces = urlPieces(t.nodeValue ?? "");
+    if (!pieces.some((p) => typeof p !== "string")) continue;
+    const frag = doc.createDocumentFragment();
+    for (const p of pieces) {
+      if (typeof p === "string") frag.append(p);
+      else {
+        const a = doc.createElement("a");
+        a.href = p.url;
+        a.target = "_blank";
+        a.rel = "noopener noreferrer";
+        a.textContent = p.url;
+        frag.append(a);
+      }
+    }
+    t.replaceWith(frag);
+  }
+  return doc.body.innerHTML;
 }

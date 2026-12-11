@@ -10,6 +10,7 @@ version may change configuration or behaviour. Details of each change are in
 
 - **Blank lines between paragraphs disappeared in sent HTML mail.** An empty paragraph was sent without content, which has no height, and a quoted Outlook message brought its own `P {margin:0}` style along for the whole reply. Empty paragraphs now carry a line break, and a quoted or forwarded message goes in without its `<head>` (and the styles there).
 - **Quoted inline images kept a wrong type.** A picture in a quoted or forwarded message was sent with the type it came with (Outlook labels a JPEG signature `image/png`); it now goes out with the type of its bytes.
+- **Links in formatted chat messages.** A web address in a message with formatting (a list, bold text) stayed plain text; it is now a link, as in plain messages. Addresses inside links and code are left as they are.
 - **Copying from chat:** a right-click on selected text in a chat shows the browser's menu (with Copy) instead of the message's actions.
 
 ## [0.13.0] – 2026-12-11

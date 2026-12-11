@@ -53,6 +53,19 @@ describe("MessageBody", () => {
     expect(onMention).toHaveBeenCalledWith("@bo:example.com", "@bo");
   });
 
+  it("links web addresses in formatted messages too, but not inside links or code", () => {
+    render(
+      <MessageBody
+        body="x"
+        formatted={'<p>Updated https://example.com/roadmap.</p><ul><li>One <a href="https://example.org/a">here</a></li><li><code>https://example.net/c</code></li></ul>'}
+      />,
+    );
+    const links = screen.getAllByRole("link");
+    expect(links.map((a) => a.getAttribute("href"))).toEqual(["https://example.com/roadmap", "https://example.org/a"]);
+    expect(links[0].getAttribute("target")).toBe("_blank");
+    expect(links[0].getAttribute("rel")).toBe("noopener noreferrer");
+    expect(screen.getByText("https://example.net/c").tagName).toBe("CODE");
+  });
   it("leaves mention links alone without a handler", () => {
     render(<MessageBody body="Hi" formatted={'<a href="https://matrix.to/#/@bo:example.com">Bo</a>'} />);
     expect(fireEvent.click(screen.getByRole("link", { name: "Bo" }))).toBe(true);
