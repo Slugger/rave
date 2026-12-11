@@ -10,10 +10,13 @@ const OUTLOOK = `<html>
 </html>`;
 
 describe("outgoing HTML", () => {
-  it("gives empty paragraphs a line break, so blank lines survive", () => {
-    expect(outgoingHtml("<p>One</p><p></p><p>Two</p>")).toBe("<p>One</p><p><br></p><p>Two</p>");
-    expect(outgoingHtml('<p style="text-align:center"></p>')).toBe('<p style="text-align:center"><br></p>');
-    expect(outgoingHtml("<p>Kept</p><pre></pre>")).toBe("<p>Kept</p><pre></pre>");
+  it("sends paragraphs as editor lines (no margin) and blank lines with a <br>", () => {
+    const m = 'style="margin:0"';
+    expect(outgoingHtml("<p>One</p><p></p><p>Two</p>")).toBe(`<p ${m}>One</p><p ${m}><br></p><p ${m}>Two</p>`);
+    expect(outgoingHtml('<p style="text-align:center"></p>')).toBe('<p style="margin:0;text-align:center"><br></p>');
+    expect(outgoingHtml('<p style="margin: 4px">x</p>')).toBe('<p style="margin: 4px">x</p>');
+    expect(outgoingHtml("<p>Kept</p><pre></pre>")).toBe(`<p ${m}>Kept</p><pre></pre>`);
+    expect(outgoingHtml("<pre>x</pre><param>")).toBe("<pre>x</pre><param>");
   });
 
   it("quotes another message's body without its document shell and styles", () => {

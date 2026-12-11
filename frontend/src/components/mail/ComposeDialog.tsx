@@ -469,7 +469,8 @@ export function ComposeDialog() {
     let plainText: string;
     let sendHtml: string | null;
     if (isHtml) {
-      const fullHtml = outgoingHtml(quotedHtml ? body + quotedHtml : body);
+      // Only the user's own part as in the editor; the quote keeps its own look.
+      const fullHtml = outgoingHtml(body) + (quotedHtml ?? "");
       plainText = stripHtml(body) + (quotedText ? "\n" + quotedText : "");
       // Convert preview URLs back to cid: references for the email MIME body
       sendHtml = fullHtml.replace(

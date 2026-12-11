@@ -158,12 +158,21 @@ export function buildForwardBodyHtml(
 }
 
 /**
- * The HTML to send: an empty paragraph (a blank line in the editor) gets a
- * <br>, or it has no height in the recipient's mail program and paragraphs
- * run together.
+ * The user's own HTML to send, looking as it did in the editor: a paragraph
+ * there is a line (no space around it), so each gets `margin:0` (mail
+ * programs and browsers give <p> a line's margin by default), and an empty
+ * paragraph (a blank line) gets a <br>, or it has no height at all.
  */
 export function outgoingHtml(html: string): string {
-  return html.replace(/<p(\s[^>]*)?><\/p>/gi, (_m, attrs: string | undefined) => `<p${attrs ?? ""}><br></p>`);
+  return html
+    .replace(/<p(\s[^>]*)?>/gi, (_m, attrs: string | undefined) => {
+      const a = attrs ?? "";
+      const style = /\sstyle\s*=\s*"([^"]*)"/i.exec(a);
+      if (!style) return `<p${a} style="margin:0">`;
+      if (/(^|;)\s*margin\s*:/i.test(style[1])) return `<p${a}>`;
+      return `<p${a.replace(style[0], ` style="margin:0;${style[1]}"`)}>`;
+    })
+    .replace(/<p(\s[^>]*)?><\/p>/gi, (_m, attrs: string | undefined) => `<p${attrs ?? ""}><br></p>`);
 }
 
 /**
