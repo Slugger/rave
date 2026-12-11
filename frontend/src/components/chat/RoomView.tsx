@@ -326,7 +326,7 @@ function MessageRow({
   const canAct = !!m.event_id && !m.event_id.startsWith("~");
   const h = actions.handlersFor(m);
   const onThread = h.thread;
-  if (actions.editing === m.event_id) {
+  if (m.event_id && actions.editing === m.event_id) {
     return (
       <div data-event-id={m.event_id} className="py-0.5">
         <InlineEditor m={m} room={room} actions={actions} />
@@ -878,7 +878,7 @@ export function RoomView({ room, onBack }: { room: ChatRoom; onBack?: () => void
                       room={room}
                       layout={layout}
                       replies={Math.max(m.thread_replies ?? 0, threadReplies.get(m.event_id)?.length ?? 0)}
-                      actionsOpen={actionsFor === m.event_id}
+                      actionsOpen={!!m.event_id && actionsFor === m.event_id}
                       onActions={setActionsFor}
                       actions={actions}
                       mobile={mobile}

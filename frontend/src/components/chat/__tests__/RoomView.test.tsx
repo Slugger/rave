@@ -117,6 +117,12 @@ describe("RoomView", () => {
     expect(within(card).getByText("Example")).toBeTruthy();
   });
 
+  it("shows a message still being sent (no event id yet) as a message, not in the editor", async () => {
+    setup([msg(1, {}), msg(2, { event_id: null as unknown as string, own: true, sender: "@alice:chat.example.com", body: "on its way" })]);
+    expect(await screen.findByText("on its way")).toBeTruthy();
+    expect(screen.queryByTestId("chat-inline-editor")).toBeNull();
+  });
+
   it("renders formatted messages sanitized, plain ones with their line breaks", async () => {
     setup([
       msg(1, { body: "x", formatted: '<pre><code>let a = 1;</code></pre><img src=x onerror="alert(1)"><script>alert(2)</script>' }),
