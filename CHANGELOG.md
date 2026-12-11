@@ -73,7 +73,9 @@ These come from a security review of chat (beta).
   before any other `docker compose up`, no longer leaves the homeserver restarting over and over
   ("Username is not available"). Its first-start setup command was run again on every plain restart
   and stopped the server when the admin account was already there.
-
+- Chat: a message on its way no longer opens in the edit box until the server has it.
+- Chat: the thread panel has each message's toolbar and menu (edit, delete, copy, forward, task…);
+  before, only reactions worked there.
 
 ## [0.12.1] – 2026-12-10
 
