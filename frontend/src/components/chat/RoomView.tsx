@@ -309,6 +309,7 @@ function MessageRow({
   onActions,
   actions,
   mobile,
+  inThread = false,
 }: {
   m: ChatMessage;
   prev: ChatMessage | undefined;
@@ -319,12 +320,15 @@ function MessageRow({
   onActions: (id: string | null) => void;
   actions: Actions;
   mobile: boolean;
+  /** In the thread panel: no "reply" or "reply in thread" (the panel's composer answers). */
+  inThread?: boolean;
 }) {
   const t = useTranslations("chat");
   const newDay = !prev || dayKey(prev.ts) !== dayKey(m.ts);
   const newRun = newDay || !sameRun(prev, m) || m.ts - prev.ts > RUN_GAP;
   const canAct = !!m.event_id && !m.event_id.startsWith("~");
-  const h = actions.handlersFor(m);
+  const all = actions.handlersFor(m);
+  const h = inThread ? { ...all, thread: null, reply: null } : all;
   const onThread = h.thread;
   if (m.event_id && actions.editing === m.event_id) {
     return (
@@ -470,7 +474,9 @@ function ThreadPanel({
   onVoice,
   onDismissFile,
   accept,
-  onReact,
+  actions,
+  actionsFor,
+  onActions,
 }: {
   room: ChatRoom;
   root: ChatMessage;
@@ -483,7 +489,9 @@ function ThreadPanel({
   onVoice: (clip: VoiceClip, target: SendTarget) => void;
   onDismissFile: (key: number) => void;
   accept: (files: File[]) => File[];
-  onReact: (m: ChatMessage, key: string) => void;
+  actions: Actions;
+  actionsFor: string | null;
+  onActions: (id: string | null) => void;
 }) {
   const t = useTranslations("chat");
   const mobile = useIsMobile();
@@ -520,24 +528,18 @@ function ThreadPanel({
         <div className="flex flex-col gap-1.5">
           {list.map((m, i) => (
             <Fragment key={m.event_id}>
-              <div data-event-id={m.event_id} className="rounded-md">
-                {layout === "bubbles" ? (
-                  <Bubble
-                    m={m}
-                    room={room.id}
-                    group={room.is_group}
-                    showSender={!sameRun(list[i - 1], m)}
-                    below={<ReactionsUnder m={m} features={room.features} align={m.own ? "end" : "start"} onToggle={(k) => onReact(m, k)} />}
-                  />
-                ) : (
-                  <CompactRow
-                    m={m}
-                    room={room.id}
-                    header={!sameRun(list[i - 1], m) || m.ts - list[i - 1].ts > RUN_GAP}
-                    below={<ReactionsUnder m={m} features={room.features} align="start" onToggle={(k) => onReact(m, k)} />}
-                  />
-                )}
-              </div>
+              <MessageRow
+                m={m}
+                prev={list[i - 1]}
+                room={room}
+                layout={layout}
+                replies={0}
+                actionsOpen={!!m.event_id && actionsFor === m.event_id}
+                onActions={onActions}
+                actions={actions}
+                mobile={mobile}
+                inThread
+              />
               {i === 0 && (
                 <div className="my-1 flex items-center gap-2 text-xs text-muted-foreground" aria-hidden>
                   <span className="h-px flex-1 bg-border" />
@@ -936,7 +938,9 @@ export function RoomView({ room, onBack }: { room: ChatRoom; onBack?: () => void
           onVoice={sendVoice}
           onDismissFile={files.dismiss}
           accept={files.accept}
-          onReact={(m, k) => actions.toggleReaction(m, k)}
+          actions={actions}
+          actionsFor={actionsFor}
+          onActions={setActionsFor}
         />
       )}
       {actions.dialogs}

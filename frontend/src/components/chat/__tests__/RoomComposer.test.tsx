@@ -255,6 +255,19 @@ describe("chat composer", () => {
     expect(screen.queryByTestId("chat-reply-preview")).toBeNull();
   });
 
+  it("offers the message actions (edit an own answer) in the thread panel too", async () => {
+    setup([
+      msg(1, { body: "plan for friday" }),
+      msg(2, { body: "my answer", thread_root: "$e1", own: true, sender: "@alice:chat.example.com", editable: true }),
+    ]);
+    await screen.findByText("plan for friday");
+    fireEvent.click(screen.getByTestId("chat-thread-summary"));
+    const panel = screen.getByTestId("chat-thread");
+    const edit = within(panel).getByTestId("chat-action-edit");
+    fireEvent.click(edit);
+    expect(within(panel).getByTestId("chat-inline-editor")).toBeTruthy();
+  });
+
   it("keeps thread answers in the thread panel and answers there, also to the room when asked", async () => {
     const { sent } = setup([
       msg(1, { body: "plan for friday" }),
