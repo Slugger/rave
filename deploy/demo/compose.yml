@@ -243,7 +243,9 @@ services:
     mem_limit: ${MATRIX_MEMORY:-256m}
     memswap_limit: ${MATRIX_MEMORY:-256m}
     cpus: ${MATRIX_CPUS:-0.5}
-    pids_limit: 128
+    # 128 was too few on the Oracle ARM host: Continuwuity stopped at start with
+    # "Resource temporarily unavailable" (no thread could be made).
+    pids_limit: 512
     blkio_config:
       weight: 100
     networks:
