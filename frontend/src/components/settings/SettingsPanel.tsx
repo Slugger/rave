@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { AnimatePresence } from "framer-motion";
-import { ChevronLeft } from "lucide-react";
+import { ChevronLeft, LogOut } from "lucide-react";
 import { useUiStore } from "@/stores/useUiStore";
 import { AnimatedDiv } from "@/lib/motion/AnimatedDiv";
 import { createFadeSlideVariants } from "@/lib/motion/variants";
@@ -43,6 +43,7 @@ import { AgentsSettings } from "./AgentsSettings";
 import { WebhooksSettings } from "./WebhooksSettings";
 import { ChatSettings } from "./ChatSettings";
 import { useChatAvailable } from "@/hooks/useChat";
+import { useSignOut } from "@/hooks/useSignOut";
 
 const TAB_CONTENT: Record<SettingsTabId, () => ReactNode> = {
   appearance: () => <AppearanceSettings />,
@@ -161,12 +162,16 @@ export function SettingsPanel() {
   const nav = (variant: "sidebar" | "page") => (
     <SettingsNav variant={variant} activeTab={shownTab} has={has} onSelectTab={setSettingsTab} onChoose={choose} />
   );
+  // Sign out at the bottom of the list too: "Sign-in" alone does not read as
+  // the place to sign out (#30). Not in the demo, whose sign-in is fixed.
+  const signOutButton = demo ? null : <SignOutButton />;
 
   return (
     <div className="flex min-w-0 flex-1 overflow-hidden">
       <aside className="hidden w-60 shrink-0 flex-col border-r border-border md:flex lg:w-64">
         <h1 className="px-5 pb-3 pt-5 text-lg font-semibold">{t("title")}</h1>
         <div className="min-h-0 flex-1 overflow-y-auto px-3 pb-6">{nav("sidebar")}</div>
+        {signOutButton && <div className="border-t border-border p-3">{signOutButton}</div>}
       </aside>
 
       <main className="flex min-w-0 flex-1 flex-col overflow-hidden">
@@ -184,7 +189,12 @@ export function SettingsPanel() {
         </div>
 
         <div data-settings-scroll className="flex-1 overflow-y-auto px-4 pb-24 pt-5 md:px-8 md:pb-16 md:pt-8">
-          {!openTab && <div className="md:hidden">{nav("page")}</div>}
+          {!openTab && (
+            <div className="md:hidden">
+              {nav("page")}
+              {signOutButton && <div className="mt-6 border-t border-border pt-4">{signOutButton}</div>}
+            </div>
+          )}
           <div className={openTab ? undefined : "hidden md:block"}>
             <AnimatePresence mode="wait" initial={false}>
               <AnimatedDiv
@@ -208,5 +218,24 @@ export function SettingsPanel() {
         </div>
       </main>
     </div>
+  );
+}
+
+/** Sign out of every mailbox in this browser, as Settings → Sign-in does. */
+function SignOutButton() {
+  const accounts = useAuthStore((s) => s.accounts);
+  const t = useTranslations("settings.account");
+  const { signOut, signingOut } = useSignOut();
+  return (
+    <button
+      type="button"
+      onClick={signOut}
+      disabled={signingOut}
+      data-testid="settings-sign-out"
+      className="flex w-full items-center gap-3 rounded-md px-3 py-2 text-sm text-muted-foreground hover:bg-accent hover:text-foreground disabled:opacity-50"
+    >
+      <LogOut className="size-4" />
+      {accounts.length > 1 ? t("signOutAll") : t("signOut")}
+    </button>
   );
 }

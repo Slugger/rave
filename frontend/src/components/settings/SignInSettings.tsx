@@ -1,14 +1,11 @@
 "use client";
 
 import { useState } from "react";
-import { useRouter } from "next/navigation";
-import { useQueryClient } from "@tanstack/react-query";
 import { LogOut, Plus } from "lucide-react";
-import { apiPost } from "@/lib/api";
 import { useAuthStore } from "@/stores/useAuthStore";
 import { AddAccountModal } from "@/components/accounts/AddAccountModal";
 import { Button } from "@/components/ui/button";
-import { pushEndpointHeader, unsubscribeThisBrowser } from "@/lib/pushSignOut";
+import { useSignOut } from "@/hooks/useSignOut";
 import { useTranslations } from "@/lib/i18n";
 import { SettingsPage, SettingsRow, SettingsSection, StatusBadge } from "./SettingsUi";
 
@@ -21,25 +18,9 @@ import { SettingsPage, SettingsRow, SettingsSection, StatusBadge } from "./Setti
 export function SignInSettings() {
   const accounts = useAuthStore((s) => s.accounts);
   const activeAccountId = useAuthStore((s) => s.activeAccountId);
-  const setAccounts = useAuthStore((s) => s.setAccounts);
-  const queryClient = useQueryClient();
-  const router = useRouter();
   const [showAdd, setShowAdd] = useState(false);
-  const [signingOut, setSigningOut] = useState(false);
+  const { signOut, signingOut } = useSignOut();
   const t = useTranslations("settings.account");
-
-  const signOut = async () => {
-    setSigningOut(true);
-    try {
-      await apiPost("/auth/logout", {}, await pushEndpointHeader());
-      await unsubscribeThisBrowser();
-    } catch {
-      // Even if the call fails, go to the login page.
-    }
-    setAccounts([]);
-    queryClient.clear();
-    router.push("/");
-  };
 
   return (
     <SettingsPage title={t("title")} description={t("description")}>

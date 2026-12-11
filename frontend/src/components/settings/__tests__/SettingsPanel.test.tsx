@@ -14,6 +14,10 @@ vi.mock("../AppearanceSettings", () => ({ AppearanceSettings: () => <div id="set
 vi.mock("../SecuritySettings", () => ({ SecuritySettings: () => <div id="setting-authenticator">Security tab</div> }));
 vi.mock("../VacationSettings", () => ({ VacationSettings: () => <div id="setting-vacation">Vacation tab</div> }));
 vi.mock("../admin/UsersSettings", () => ({ UsersSettings: () => <div id="setting-admin-users">Users tab</div> }));
+const signOut = vi.hoisted(() => ({ push: vi.fn(), logout: vi.fn(), unsubscribe: vi.fn() }));
+vi.mock("next/navigation", () => ({ useRouter: () => ({ push: signOut.push }) }));
+vi.mock("@/lib/pushSignOut", () => ({ pushEndpointHeader: async () => ({ "X-Push-Endpoint": "https://push.example.com/e" }), unsubscribeThisBrowser: signOut.unsubscribe }));
+vi.mock("@/lib/api", async (orig) => ({ ...(await orig<typeof import("@/lib/api")>()), apiPost: signOut.logout }));
 vi.mock("../AgentsSettings", () => ({ AgentsSettings: () => <div id="setting-mcp">Agents tab</div> }));
 
 function renderPanel() {
@@ -35,6 +39,24 @@ describe("SettingsPanel", () => {
     Element.prototype.scrollIntoView = vi.fn();
     caps.on = new Set(["pgp"]);
     useAuthStore.setState({ accounts: [], activeAccountId: null });
+  });
+
+  it("signs out from the bottom of the list, this browser's push included, but not in the demo", async () => {
+    useAuthStore.setState({ accounts: [{ id: "a", email: "anna@example.com" }] as never, activeAccountId: "a" });
+    signOut.logout.mockResolvedValue({});
+    const { unmount } = renderPanel();
+    const buttons = screen.getAllByTestId("settings-sign-out");
+    expect(buttons[0].textContent).toBe("Sign out");
+    fireEvent.click(buttons[0]);
+    await waitFor(() => expect(signOut.push).toHaveBeenCalledWith("/"));
+    expect(signOut.logout).toHaveBeenCalledWith("/auth/logout", {}, { "X-Push-Endpoint": "https://push.example.com/e" });
+    expect(signOut.unsubscribe).toHaveBeenCalled();
+    expect(useAuthStore.getState().accounts).toEqual([]);
+    unmount();
+
+    caps.on = new Set(["pgp", "demo"]);
+    renderPanel();
+    expect(screen.queryByTestId("settings-sign-out")).toBeNull();
   });
 
   it("groups the tabs and opens the first one on a wide screen", () => {

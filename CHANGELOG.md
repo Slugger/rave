@@ -6,6 +6,10 @@ version may change configuration or behaviour. Details of each change are in
 
 ## [Unreleased]
 
+### Added
+
+- **Sign out at the bottom of Settings** (the sidebar, and the list of settings on a phone), the same as Settings → Sign-in: it also stops push to this browser. Not in the demo. ([#30](https://github.com/henrikekblad/rave/issues/30))
+
 ### Fixed
 
 - **Blank lines between paragraphs disappeared in sent HTML mail.** An empty paragraph was sent without content, which has no height, and a quoted Outlook message brought its own `P {margin:0}` style along for the whole reply. Empty paragraphs now carry a line break, and a quoted or forwarded message goes in without its `<head>` (and the styles there).
