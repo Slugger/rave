@@ -12,7 +12,9 @@
 //! `created`: the room is new to the user (the list gets it through
 //! `ChatRoomUpdate`); `joined`: the user is in it already (a bridge's room
 //! may take a moment). Errors: 400 `CHAT_DIRECT_OWN` (the user, or one of
-//! their ghosts), 422 `CHAT_DIRECT_UNSUPPORTED` (a bridge's bot, or someone
+//! their ghosts), 422 `CHAT_DIRECT_NOT_IN_ROOM` (the person is not, and was
+//! not, a member of `room`: a link in a message can name anyone),
+//! 422 `CHAT_DIRECT_UNSUPPORTED` (a bridge's bot, or someone
 //! on a bridge Rave cannot ask), `CHAT_BRIDGE_FAILED` (400 when the bridge
 //! refused, else 502), 502 `CHAT_DIRECT_FAILED` (the homeserver refused).
 
@@ -35,6 +37,7 @@ use crate::matrix::{self, Account, UserClient};
 use super::chat::{joined, login_error};
 
 const CHAT_DIRECT_OWN: &str = "CHAT_DIRECT_OWN";
+const CHAT_DIRECT_NOT_IN_ROOM: &str = "CHAT_DIRECT_NOT_IN_ROOM";
 const CHAT_DIRECT_UNSUPPORTED: &str = "CHAT_DIRECT_UNSUPPORTED";
 const CHAT_DIRECT_FAILED: &str = "CHAT_DIRECT_FAILED";
 
@@ -59,6 +62,9 @@ pub async fn direct(Extension(session): Extension<SessionState>, Json(b): Json<D
     let target = UserId::parse(b.user_id.as_str()).map_err(|_| AppError::BadRequest("bad user id".to_string()))?;
     if c.meta.is_own(target.as_str()) {
         return Err(refused(StatusCode::BAD_REQUEST, CHAT_DIRECT_OWN, "This is you"));
+    }
+    if !seen_in(&room, &target).await {
+        return Err(refused(StatusCode::UNPROCESSABLE_ENTITY, CHAT_DIRECT_NOT_IN_ROOM, "This person is not in this chat"));
     }
     let bridges = matrix::global().and_then(|m| m.bridges());
     let bot = c.meta.bots_of(&room).await.iter().any(|b| b == target.as_str())
@@ -100,6 +106,19 @@ pub async fn direct(Extension(session): Extension<SessionState>, Json(b): Json<D
         .await
         .map_err(|e| refused(StatusCode::BAD_GATEWAY, CHAT_DIRECT_FAILED, &e.to_string()))?;
     Ok(answer(dm.room_id(), true, true))
+}
+
+/// Whether `target` is or was a member of `room` (any membership the room
+/// knows of: someone who wrote there and left counts), asking the
+/// homeserver when the store has no member list yet.
+async fn seen_in(room: &Room, target: &UserId) -> bool {
+    if let Ok(Some(_)) = room.get_member_no_sync(target).await {
+        return true;
+    }
+    if room.heroes().await.iter().any(|h| h.user_id == *target) {
+        return true;
+    }
+    matches!(room.get_member(target).await, Ok(Some(_)))
 }
 
 fn answer(room: &RoomId, created: bool, joined: bool) -> Response {
