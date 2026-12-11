@@ -113,7 +113,28 @@ block above the mail. `from:`, `after:`, `before:` and `filename:` work as in ma
 
 Chat search has its own index next to the mail index. New messages are added as they arrive, and
 older history is read in the background, newest chats first; Settings → Chat shows how far it has
-come. Edited messages are found by their new text, deleted ones no longer.
+come. Edited messages are found by their new text, deleted ones no longer (unless you keep them,
+below).
+
+### Messages others delete
+
+When someone deletes a message for everyone, or a disappearing-message timer runs out, the bridge
+deletes it in Matrix too, and the homeserver drops its text. Settings → Chat → **Keep messages
+others delete** (off unless you turn it on, for every network at once) keeps Rave's own copy
+instead:
+
+- The message stays in the chat, greyed, with *Deleted by the sender* or *Disappeared* and when.
+  Search still finds it, marked. Agents using the [MCP server](mcp.md) get it with `deleted` set.
+- What is kept is the copy in the chat search index (the text, who and when), so it only works
+  for messages Rave saw before they were deleted, and only from when the setting is on. For
+  pictures and files Rave notes where the file is when it arrives; whether it can still be
+  opened depends on the homeserver keeping the file after the message is gone.
+- Your own deletions, and messages you sent, are never kept. Leaving or deleting a chat, or
+  disconnecting a chat account, removes its kept messages with the rest.
+- Turning it off stops keeping new ones. *Delete kept messages now* removes those kept so far.
+
+Others deleted these messages on purpose. As with the rest of your chats, whoever runs this server
+can read what is kept.
 
 ## Notifications
 
