@@ -26,7 +26,8 @@
 //!   threads, edits, reactions, read markers and per-room notification
 //!   settings, counted as [`Class::Chat`]. Refused: uploads (pictures, voice,
 //!   files, custom-emoji reactions), joining, leaving and new chats with
-//!   anyone (`chat/direct`), turning chat off, every bridge route, an
+//!   anyone (`chat/direct`, `chat/new`, `chat/people`, `chat/address`),
+//!   turning chat off, every bridge route, an
 //!   external Matrix account (and `MATRIX_EXTERNAL` stops the start, see
 //!   [`chat_env_problem`]), key recovery and verification, and pictures
 //!   from any other homeserver.
@@ -1061,6 +1062,12 @@ mod tests {
         for (m, p) in [
             (Method::POST, "chat/rooms/!r/attachments"),
             (Method::POST, "chat/direct"),
+            (Method::POST, "chat/new"),
+            (Method::POST, "chat/people"),
+            (Method::POST, "chat/address"),
+            (Method::POST, "chat/address/join"),
+            (Method::POST, "chat/bridges/whatsapp/people"),
+            (Method::POST, "chat/bridges/whatsapp/chats"),
             (Method::POST, "chat/rooms/!r/join"),
             (Method::POST, "chat/rooms/!r/leave"),
             (Method::DELETE, "chat/connect"),
@@ -1083,7 +1090,7 @@ mod tests {
         ] {
             assert_eq!(write_class(&m, &seg(p)), None, "{m} {p}");
         }
-        for p in ["chat/bridges", "chat/bridges/whatsapp/login", "chat/connect/device-code", "chat/connect/oauth/callback"] {
+        for p in ["chat/bridges", "chat/bridges/whatsapp/login", "chat/bridges/whatsapp/capabilities", "chat/connect/device-code", "chat/connect/oauth/callback"] {
             assert!(read_refused(&seg(p)), "{p}");
         }
     }

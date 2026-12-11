@@ -108,7 +108,7 @@ fn answer(room: &RoomId, created: bool, joined: bool) -> Response {
 
 /// The user's existing one-to-one chat with `target` on this account, see
 /// [`dm_with`] and [`pick_dm`].
-async fn existing(c: &UserClient, target: &UserId, logins: &[String]) -> Option<OwnedRoomId> {
+pub(crate) async fn existing(c: &UserClient, target: &UserId, logins: &[String]) -> Option<OwnedRoomId> {
     let mut found = Vec::new();
     for room in c.client.joined_rooms() {
         let targets: Vec<String> = room.direct_targets().into_iter().filter_map(|t| t.into_user_id()).map(|u| u.to_string()).collect();
@@ -136,7 +136,7 @@ async fn is_member(room: &Room, user: &UserId) -> bool {
 
 /// Wait (at most [`JOIN_WAIT`]) until the user is in a room a bridge opened,
 /// accepting its invite here rather than at the next invite sweep.
-async fn wait_joined(client: &Client, id: &RoomId) -> bool {
+pub(crate) async fn wait_joined(client: &Client, id: &RoomId) -> bool {
     let start = Instant::now();
     let mut asked = false;
     loop {
