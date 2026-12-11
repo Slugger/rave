@@ -843,7 +843,8 @@ export function RoomView({ room, onBack }: { room: ChatRoom; onBack?: () => void
         <div
           ref={scroller}
           onScroll={onScroll}
-          className="min-h-0 flex-1 overflow-y-auto px-3 py-3"
+          // Room at the bottom for the typing line (TypingLine), which lies over it.
+          className="min-h-0 flex-1 overflow-y-auto px-3 pb-6 pt-3"
           data-testid="chat-timeline"
           data-layout={layout}
         >

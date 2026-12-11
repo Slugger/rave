@@ -16,8 +16,8 @@ function Dots() {
 
 /**
  * "Anna is typing…" above the composer, while someone in the room is. It lies
- * over the bottom of the timeline, so the messages do not move when it comes
- * and goes.
+ * over the timeline's bottom padding (RoomView), so the messages do not move
+ * when it comes and goes.
  */
 export function TypingLine({ room }: { room: string }) {
   const t = useTranslations("chat");
@@ -27,7 +27,7 @@ export function TypingLine({ room }: { room: string }) {
     <div className="relative h-0">
       <div aria-live="polite" className="absolute inset-x-0 bottom-0 text-xs text-muted-foreground" data-testid="chat-typing">
         {text && (
-          <div className="flex items-center gap-1.5 truncate bg-background/90 px-4 py-1">
+          <div className="flex items-center gap-1.5 truncate bg-background px-4 py-1">
             <Dots />
             <span className="truncate">{text}</span>
           </div>
