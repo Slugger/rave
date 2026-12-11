@@ -1416,6 +1416,11 @@
         "label": "Índice de búsqueda del chat",
         "description": "Cuánto de tu historial de chat está indexado para buscar",
         "keywords": "chat, buscar, índice, historial, mensajes, encontrar, cifrado, privacidad"
+      },
+      "chatKeepDeleted": {
+        "label": "Conservar mensajes eliminados",
+        "description": "Guardar una copia de los mensajes que otros eliminan",
+        "keywords": "chat, eliminado, eliminar, temporal, conservar, archivo, whatsapp, signal"
       }
     },
     "mailbox": {
@@ -2057,7 +2062,15 @@
       "mutedDescription": "Chats que configuraste para solo menciones y respuestas, desactivaste o silenciaste un tiempo (desde el menú del chat: clic derecho o pulsación larga). Otras apps de Matrix ven los mismos ajustes.",
       "mutedNone": "No hay chats silenciados.",
       "unmute": "Reactivar",
-      "unmuteNamed": "Reactivar {name}"
+      "unmuteNamed": "Reactivar {name}",
+      "keepDeleted": "Conservar los mensajes que otros eliminan",
+      "keepDeletedDescription": "Cuando alguien elimina un mensaje para todos, o vence un mensaje temporal, Rave guarda su propia copia, atenuada y marcada, en todas las redes. Solo desde que lo activas. Otras personas los eliminaron a propósito, y quien gestiona este servidor puede leerlos, como el resto de tus chats.",
+      "keepDeletedCount": "{count, plural, one {# mensaje eliminado conservado} other {# mensajes eliminados conservados}}",
+      "keepDeletedPurge": "Eliminar ahora los mensajes conservados",
+      "keepDeletedPurgeConfirm": "{count, plural, one {¿Eliminar para siempre el mensaje conservado?} other {¿Eliminar para siempre los # mensajes conservados?}}",
+      "keepDeletedPurged": "{count, plural, one {# mensaje conservado eliminado} other {# mensajes conservados eliminados}}",
+      "keepDeletedSaveFailed": "No se pudo guardar el ajuste: {error}",
+      "keepDeletedPurgeFailed": "No se pudieron eliminar los mensajes conservados: {error}"
     },
     "chatMatrix": {
       "title": "Tu cuenta de Matrix",
@@ -3822,6 +3835,10 @@
     "notifyMentionsLabel": "Solo menciones y respuestas",
     "notifySnoozedLabel": "Silenciado un tiempo",
     "savedMessages": "Mensajes guardados",
-    "chatSettings": "Ajustes del chat"
+    "chatSettings": "Ajustes del chat",
+    "keptDeleted": "Eliminado por el remitente · {when}",
+    "keptDisappeared": "Desapareció · {when}",
+    "keptDeletedShort": "eliminado",
+    "keptDisappearedShort": "desapareció"
   }
 }

@@ -155,6 +155,16 @@ describe("chat search in the chat list", () => {
     expect(screen.getByTestId("chat-search-hit-text").textContent).toContain("<img src=x onerror=alert(1)>");
   });
 
+  it("marks a hit someone else deleted that the user keeps", async () => {
+    stubServer({ search: () => answer([hit({ deleted: "disappeared" }), hit({ event_id: "$other" })]) });
+    wrap(<SearchList />);
+    type("offer");
+    await screen.findByTestId("chat-search-hits");
+    const marks = screen.getAllByTestId("chat-search-hit-deleted");
+    expect(marks).toHaveLength(1);
+    expect(marks[0].textContent).toBe("disappeared");
+  });
+
   it("lists the chats whose name matches above the messages", async () => {
     stubServer({ search: () => answer([hit({})]) });
     wrap(<SearchList />);

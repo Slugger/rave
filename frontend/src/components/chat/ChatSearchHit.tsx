@@ -53,6 +53,11 @@ export function ChatSearchHitRow({
           <span className="min-w-0 truncate text-sm font-medium" data-testid="chat-search-hit-room">
             {hit.room_name || hit.room}
           </span>
+          {hit.deleted && (
+            <span className="shrink-0 text-[11px] italic text-muted-foreground" data-testid="chat-search-hit-deleted">
+              {hit.deleted === "disappeared" ? t("keptDisappearedShort") : t("keptDeletedShort")}
+            </span>
+          )}
           <span className="ml-auto shrink-0 text-xs text-muted-foreground">{hit.ts ? formatListDate(new Date(hit.ts)) : ""}</span>
         </span>
         <span className={cn("min-w-0 text-xs", clamp)} data-testid="chat-search-hit-text">

@@ -1416,6 +1416,11 @@
         "label": "Index de recherche des conversations",
         "description": "Où en est l'indexation de votre historique de conversations",
         "keywords": "discussion, chat, recherche, index, historique, messages, trouver, chiffré, confidentialité"
+      },
+      "chatKeepDeleted": {
+        "label": "Garder les messages supprimés",
+        "description": "Garder une copie des messages que d’autres suppriment",
+        "keywords": "discussion, supprimé, supprimer, éphémère, garder, archive, whatsapp, signal"
       }
     },
     "mailbox": {
@@ -2057,7 +2062,15 @@
       "mutedDescription": "Les discussions réglées sur mentions et réponses uniquement, désactivées ou coupées temporairement (depuis le menu de la discussion : clic droit ou appui long). Les autres applications Matrix voient les mêmes réglages.",
       "mutedNone": "Aucune discussion en sourdine.",
       "unmute": "Réactiver",
-      "unmuteNamed": "Réactiver {name}"
+      "unmuteNamed": "Réactiver {name}",
+      "keepDeleted": "Garder les messages que d’autres suppriment",
+      "keepDeletedDescription": "Quand quelqu’un supprime un message pour tout le monde, ou qu’un message éphémère expire, Rave en garde sa propre copie, grisée et signalée, sur tous les réseaux. Seulement à partir du moment où vous l’activez. D’autres les ont supprimés exprès, et la personne qui gère ce serveur peut les lire, comme le reste de vos discussions.",
+      "keepDeletedCount": "{count, plural, one {# message supprimé gardé} other {# messages supprimés gardés}}",
+      "keepDeletedPurge": "Supprimer les messages gardés maintenant",
+      "keepDeletedPurgeConfirm": "{count, plural, one {Supprimer définitivement le message gardé ?} other {Supprimer définitivement les # messages gardés ?}}",
+      "keepDeletedPurged": "{count, plural, one {# message gardé supprimé} other {# messages gardés supprimés}}",
+      "keepDeletedSaveFailed": "Impossible d’enregistrer le réglage : {error}",
+      "keepDeletedPurgeFailed": "Impossible de supprimer les messages gardés : {error}"
     },
     "chatMatrix": {
       "title": "Votre compte Matrix",
@@ -3822,6 +3835,10 @@
     "notifyMentionsLabel": "Mentions et réponses uniquement",
     "notifySnoozedLabel": "Coupé temporairement",
     "savedMessages": "Messages enregistrés",
-    "chatSettings": "Paramètres du chat"
+    "chatSettings": "Paramètres du chat",
+    "keptDeleted": "Supprimé par l’expéditeur · {when}",
+    "keptDisappeared": "Disparu · {when}",
+    "keptDeletedShort": "supprimé",
+    "keptDisappearedShort": "disparu"
   }
 }

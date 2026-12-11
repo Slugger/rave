@@ -1416,6 +1416,11 @@
         "label": "Índice de pesquisa do chat",
         "description": "Quanto do seu histórico de chat está indexado para pesquisa",
         "keywords": "chat, conversa, pesquisa, índice, histórico, mensagens, encontrar, criptografado, privacidade"
+      },
+      "chatKeepDeleted": {
+        "label": "Manter mensagens apagadas",
+        "description": "Guardar uma cópia das mensagens que outros apagam",
+        "keywords": "conversa, apagada, apagar, temporária, manter, arquivo, whatsapp, signal"
       }
     },
     "mailbox": {
@@ -2057,7 +2062,15 @@
       "mutedDescription": "Chats que definiu para apenas menções e respostas, desativou ou silenciou por algum tempo (no menu do chat: clique direito ou toque longo). Outras apps Matrix veem as mesmas definições.",
       "mutedNone": "Nenhum chat silenciado.",
       "unmute": "Reativar",
-      "unmuteNamed": "Reativar {name}"
+      "unmuteNamed": "Reativar {name}",
+      "keepDeleted": "Manter as mensagens que outros apagam",
+      "keepDeletedDescription": "Quando alguém apaga uma mensagem para todos, ou uma mensagem temporária expira, o Rave guarda a sua própria cópia, esbatida e marcada, em todas as redes. Só a partir do momento em que ativa isto. Outras pessoas apagaram-nas de propósito, e quem gere este servidor pode lê-las, como o resto das suas conversas.",
+      "keepDeletedCount": "{count, plural, one {# mensagem apagada mantida} other {# mensagens apagadas mantidas}}",
+      "keepDeletedPurge": "Apagar agora as mensagens mantidas",
+      "keepDeletedPurgeConfirm": "{count, plural, one {Apagar definitivamente a mensagem mantida?} other {Apagar definitivamente as # mensagens mantidas?}}",
+      "keepDeletedPurged": "{count, plural, one {# mensagem mantida apagada} other {# mensagens mantidas apagadas}}",
+      "keepDeletedSaveFailed": "Não foi possível guardar a definição: {error}",
+      "keepDeletedPurgeFailed": "Não foi possível apagar as mensagens mantidas: {error}"
     },
     "chatMatrix": {
       "title": "A sua conta Matrix",
@@ -3822,6 +3835,10 @@
     "notifyMentionsLabel": "Apenas menções e respostas",
     "notifySnoozedLabel": "Silenciado por algum tempo",
     "savedMessages": "Mensagens guardadas",
-    "chatSettings": "Definições do chat"
+    "chatSettings": "Definições do chat",
+    "keptDeleted": "Apagada pelo remetente · {when}",
+    "keptDisappeared": "Desapareceu · {when}",
+    "keptDeletedShort": "apagada",
+    "keptDisappearedShort": "desapareceu"
   }
 }

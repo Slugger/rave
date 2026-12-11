@@ -1416,6 +1416,11 @@
         "label": "Chat-Suchindex",
         "description": "Wie weit dein Chatverlauf für die Suche indexiert ist",
         "keywords": "chat, suche, index, verlauf, nachrichten, finden, verschlüsselt, datenschutz"
+      },
+      "chatKeepDeleted": {
+        "label": "Gelöschte Chatnachrichten behalten",
+        "description": "Eine Kopie von Chatnachrichten behalten, die andere löschen",
+        "keywords": "chat, gelöscht, löschen, selbstlöschend, behalten, archiv, whatsapp, signal"
       }
     },
     "mailbox": {
@@ -2057,7 +2062,15 @@
       "mutedDescription": "Chats, die du auf Erwähnungen und Antworten beschränkt, ausgeschaltet oder vorübergehend stummgeschaltet hast (im Menü des Chats: Rechtsklick oder langes Drücken). Andere Matrix-Apps sehen dieselben Einstellungen.",
       "mutedNone": "Keine stummgeschalteten Chats.",
       "unmute": "Einschalten",
-      "unmuteNamed": "{name} wieder einschalten"
+      "unmuteNamed": "{name} wieder einschalten",
+      "keepDeleted": "Von anderen gelöschte Nachrichten behalten",
+      "keepDeletedDescription": "Wenn jemand eine Nachricht für alle löscht oder eine selbstlöschende Nachricht abläuft, behält Rave eine eigene Kopie, ausgegraut und markiert, in allen Netzwerken. Erst ab dem Einschalten. Andere haben diese Nachrichten absichtlich gelöscht, und wer diesen Server betreibt, kann sie lesen, wie Ihre übrigen Chats.",
+      "keepDeletedCount": "{count, plural, one {# gelöschte Nachricht behalten} other {# gelöschte Nachrichten behalten}}",
+      "keepDeletedPurge": "Behaltene Nachrichten jetzt löschen",
+      "keepDeletedPurgeConfirm": "{count, plural, one {Die behaltene Nachricht endgültig löschen?} other {Die # behaltenen Nachrichten endgültig löschen?}}",
+      "keepDeletedPurged": "{count, plural, one {# behaltene Nachricht gelöscht} other {# behaltene Nachrichten gelöscht}}",
+      "keepDeletedSaveFailed": "Die Einstellung konnte nicht gespeichert werden: {error}",
+      "keepDeletedPurgeFailed": "Die behaltenen Nachrichten konnten nicht gelöscht werden: {error}"
     },
     "chatMatrix": {
       "title": "Ihr Matrix-Konto",
@@ -3822,6 +3835,10 @@
     "notifyMentionsLabel": "Nur Erwähnungen und Antworten",
     "notifySnoozedLabel": "Vorübergehend stumm",
     "savedMessages": "Gespeicherte Nachrichten",
-    "chatSettings": "Chat-Einstellungen"
+    "chatSettings": "Chat-Einstellungen",
+    "keptDeleted": "Vom Absender gelöscht · {when}",
+    "keptDisappeared": "Verschwunden · {when}",
+    "keptDeletedShort": "gelöscht",
+    "keptDisappearedShort": "verschwunden"
   }
 }

@@ -30,6 +30,7 @@ import { useSetRoomNotify } from "@/hooks/useChatNotify";
 import { roomNotify } from "@/lib/chatBadge";
 import { isSnoozed, mutedRooms } from "@/lib/chatNotify";
 import { BridgeLoginDialog, NetworkWarning } from "./BridgeLoginDialog";
+import { ChatKeepDeletedSetting } from "./ChatKeepDeleted";
 import { ChatSearchIndexSetting } from "./ChatSearchIndex";
 import { announceChatConnect, MatrixAccountSection } from "./MatrixAccount";
 import { SegmentedControl, SettingsLoading, SettingsPage, SettingsRow, SettingsSection } from "./SettingsUi";
@@ -410,6 +411,7 @@ export function ChatSettings() {
       {chatIsOn(state) && <LayoutSetting />}
       {chatIsOn(state) && <NotifySetting bridgesAvailable={state.connected && state.bridges_available} />}
       {chatIsOn(state) && <ChatSearchIndexSetting />}
+      {chatIsOn(state) && <ChatKeepDeletedSetting />}
       {chatIsOn(state) && <MutedChats />}
     </SettingsPage>
   );

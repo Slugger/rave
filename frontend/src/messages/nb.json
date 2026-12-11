@@ -1416,6 +1416,11 @@
         "label": "Søkeindeks for chat",
         "description": "Hvor langt chathistorikken din er indeksert for søk",
         "keywords": "chat, søk, indeks, historikk, meldinger, finn, kryptert, personvern"
+      },
+      "chatKeepDeleted": {
+        "label": "Behold slettede chatmeldinger",
+        "description": "Behold en kopi av chatmeldinger andre sletter",
+        "keywords": "chat, slettet, slett, forsvinnende, behold, arkiv, whatsapp, signal"
       }
     },
     "mailbox": {
@@ -2057,7 +2062,15 @@
       "mutedDescription": "Chatter du har satt til bare omtaler og svar, slått av eller dempet en stund (fra chattens meny: høyreklikk eller langt trykk). Andre Matrix-apper ser de samme innstillingene.",
       "mutedNone": "Ingen dempede chatter.",
       "unmute": "Slå på lyden",
-      "unmuteNamed": "Slå på lyden for {name}"
+      "unmuteNamed": "Slå på lyden for {name}",
+      "keepDeleted": "Behold meldinger andre sletter",
+      "keepDeletedDescription": "Når noen sletter en melding for alle, eller tiden for en forsvinnende melding går ut, beholder Rave en egen kopi, nedtonet og merket, på alle nettverk. Bare fra du slår dette på. Andre har slettet dem med vilje, og den som driver serveren kan lese dem, som resten av chattene dine.",
+      "keepDeletedCount": "{count, plural, one {# slettet melding beholdt} other {# slettede meldinger beholdt}}",
+      "keepDeletedPurge": "Slett beholdte meldinger nå",
+      "keepDeletedPurgeConfirm": "{count, plural, one {Slette den beholdte meldingen for godt?} other {Slette de # beholdte meldingene for godt?}}",
+      "keepDeletedPurged": "{count, plural, one {# beholdt melding slettet} other {# beholdte meldinger slettet}}",
+      "keepDeletedSaveFailed": "Kunne ikke lagre innstillingen: {error}",
+      "keepDeletedPurgeFailed": "Kunne ikke slette de beholdte meldingene: {error}"
     },
     "chatMatrix": {
       "title": "Din Matrix-konto",
@@ -3822,6 +3835,10 @@
     "notifyMentionsLabel": "Bare omtaler og svar",
     "notifySnoozedLabel": "Dempet en stund",
     "savedMessages": "Lagrede meldinger",
-    "chatSettings": "Chatinnstillinger"
+    "chatSettings": "Chatinnstillinger",
+    "keptDeleted": "Slettet av avsenderen · {when}",
+    "keptDisappeared": "Forsvant · {when}",
+    "keptDeletedShort": "slettet",
+    "keptDisappearedShort": "forsvant"
   }
 }

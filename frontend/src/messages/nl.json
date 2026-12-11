@@ -1416,6 +1416,11 @@
         "label": "Zoekindex voor chat",
         "description": "Hoe ver je chatgeschiedenis is geïndexeerd om te zoeken",
         "keywords": "chat, zoeken, index, geschiedenis, berichten, vinden, versleuteld, privacy"
+      },
+      "chatKeepDeleted": {
+        "label": "Verwijderde chatberichten bewaren",
+        "description": "Een kopie bewaren van chatberichten die anderen verwijderen",
+        "keywords": "chat, verwijderd, verwijderen, verdwijnend, bewaren, archief, whatsapp, signal"
       }
     },
     "mailbox": {
@@ -2057,7 +2062,15 @@
       "mutedDescription": "Chats die je op alleen vermeldingen en antwoorden hebt gezet, hebt uitgezet of tijdelijk hebt gedempt (via het menu van de chat: rechtsklik of lang drukken). Andere Matrix-apps zien dezelfde instellingen.",
       "mutedNone": "Geen gedempte chats.",
       "unmute": "Aanzetten",
-      "unmuteNamed": "{name} aanzetten"
+      "unmuteNamed": "{name} aanzetten",
+      "keepDeleted": "Berichten bewaren die anderen verwijderen",
+      "keepDeletedDescription": "Als iemand een bericht voor iedereen verwijdert, of een verdwijnend bericht verloopt, bewaart Rave een eigen kopie, gedimd en gemarkeerd, op alle netwerken. Pas vanaf het moment dat je dit aanzet. Anderen hebben ze met opzet verwijderd, en wie deze server beheert kan ze lezen, net als de rest van je chats.",
+      "keepDeletedCount": "{count, plural, one {# verwijderd bericht bewaard} other {# verwijderde berichten bewaard}}",
+      "keepDeletedPurge": "Bewaarde berichten nu verwijderen",
+      "keepDeletedPurgeConfirm": "{count, plural, one {Het bewaarde bericht definitief verwijderen?} other {De # bewaarde berichten definitief verwijderen?}}",
+      "keepDeletedPurged": "{count, plural, one {# bewaard bericht verwijderd} other {# bewaarde berichten verwijderd}}",
+      "keepDeletedSaveFailed": "Kon de instelling niet opslaan: {error}",
+      "keepDeletedPurgeFailed": "Kon de bewaarde berichten niet verwijderen: {error}"
     },
     "chatMatrix": {
       "title": "Je Matrix-account",
@@ -3822,6 +3835,10 @@
     "notifyMentionsLabel": "Alleen vermeldingen en antwoorden",
     "notifySnoozedLabel": "Tijdelijk gedempt",
     "savedMessages": "Opgeslagen berichten",
-    "chatSettings": "Chatinstellingen"
+    "chatSettings": "Chatinstellingen",
+    "keptDeleted": "Verwijderd door de afzender · {when}",
+    "keptDisappeared": "Verdwenen · {when}",
+    "keptDeletedShort": "verwijderd",
+    "keptDisappearedShort": "verdwenen"
   }
 }

@@ -1416,6 +1416,11 @@
         "label": "Søgeindeks for chat",
         "description": "Hvor langt din chathistorik er indekseret til søgning",
         "keywords": "chat, søg, indeks, historik, beskeder, find, krypteret, privatliv"
+      },
+      "chatKeepDeleted": {
+        "label": "Behold slettede chatbeskeder",
+        "description": "Behold en kopi af chatbeskeder, som andre sletter",
+        "keywords": "chat, slettet, slet, forsvindende, behold, arkiv, whatsapp, signal"
       }
     },
     "mailbox": {
@@ -2057,7 +2062,15 @@
       "mutedDescription": "Chats, du har sat til kun omtaler og svar, slået fra eller gjort lydløse et stykke tid (fra chattens menu: højreklik eller langt tryk). Andre Matrix-apps ser de samme indstillinger.",
       "mutedNone": "Ingen chats uden lyd.",
       "unmute": "Slå lyden til",
-      "unmuteNamed": "Slå lyden til for {name}"
+      "unmuteNamed": "Slå lyden til for {name}",
+      "keepDeleted": "Behold beskeder, som andre sletter",
+      "keepDeletedDescription": "Når nogen sletter en besked for alle, eller tiden for en forsvindende besked løber ud, beholder Rave sin egen kopi, nedtonet og markeret, på alle netværk. Kun fra du slår det til. Andre har slettet dem med vilje, og den, der driver serveren, kan læse dem, ligesom resten af dine chats.",
+      "keepDeletedCount": "{count, plural, one {# slettet besked beholdt} other {# slettede beskeder beholdt}}",
+      "keepDeletedPurge": "Slet beholdte beskeder nu",
+      "keepDeletedPurgeConfirm": "{count, plural, one {Slet den beholdte besked for altid?} other {Slet de # beholdte beskeder for altid?}}",
+      "keepDeletedPurged": "{count, plural, one {# beholdt besked slettet} other {# beholdte beskeder slettet}}",
+      "keepDeletedSaveFailed": "Kunne ikke gemme indstillingen: {error}",
+      "keepDeletedPurgeFailed": "Kunne ikke slette de beholdte beskeder: {error}"
     },
     "chatMatrix": {
       "title": "Din Matrix-konto",
@@ -3822,6 +3835,10 @@
     "notifyMentionsLabel": "Kun omtaler og svar",
     "notifySnoozedLabel": "Lyden er slået fra et stykke tid",
     "savedMessages": "Gemte beskeder",
-    "chatSettings": "Chatindstillinger"
+    "chatSettings": "Chatindstillinger",
+    "keptDeleted": "Slettet af afsenderen · {when}",
+    "keptDisappeared": "Forsvandt · {when}",
+    "keptDeletedShort": "slettet",
+    "keptDisappearedShort": "forsvandt"
   }
 }

@@ -18,6 +18,7 @@ import {
   Pin,
   ShieldAlert,
   Timer,
+  Trash2,
   UserPlus,
   UserRound,
   Video,
@@ -31,7 +32,8 @@ import { apiFile, apiGet } from "@/lib/api";
 import { contactInput, MAX_VCARD, parseVCards, vcardFileName, type VCardContact } from "@/lib/chatSpecial";
 import { useTranslations } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
-import type { ChatEventSource, ChatMessage, ChatSystemIcon } from "@/types/chat";
+import type { ChatDeleted, ChatEventSource, ChatMessage, ChatSystemIcon } from "@/types/chat";
+import { formatDateTime } from "@/lib/i18n/format";
 
 const SYSTEM_ICONS: Record<ChatSystemIcon, typeof Info> = {
   timer: Timer,
@@ -229,6 +231,21 @@ export function ForwardedLabel() {
     <span className="mb-0.5 flex items-center gap-1 text-[11px] italic text-muted-foreground" data-testid="chat-forwarded">
       <Forward className="size-3" aria-hidden />
       {t("forwardedLabel")}
+    </span>
+  );
+}
+
+/**
+ * Over a message someone else deleted that the user keeps (Settings → Chat):
+ * deleted by its sender, or gone by a disappearing-message timer, and when.
+ */
+export function DeletedLabel({ deleted }: { deleted: ChatDeleted }) {
+  const t = useTranslations("chat");
+  const when = formatDateTime(deleted.at);
+  return (
+    <span className="mb-0.5 flex items-center gap-1 text-[11px] italic text-muted-foreground" data-testid="chat-kept-deleted" data-kind={deleted.kind}>
+      {deleted.kind === "disappeared" ? <Hourglass className="size-3" aria-hidden /> : <Trash2 className="size-3" aria-hidden />}
+      {deleted.kind === "disappeared" ? t("keptDisappeared", { when }) : t("keptDeleted", { when })}
     </span>
   );
 }

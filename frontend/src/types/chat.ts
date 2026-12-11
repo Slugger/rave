@@ -262,6 +262,17 @@ export interface ChatMessage extends ChatShown {
   /** The user may edit / delete it (their own); the room's features may still say no (lib/chatActions). */
   editable?: boolean;
   redactable?: boolean;
+  /**
+   * Someone else deleted it and the user keeps such messages (Settings → Chat):
+   * the kept copy is shown, marked. `kind`: "deleted" (by its sender or a
+   * moderator) or "disappeared" (a disappearing-message timer); `at` in ms.
+   */
+  deleted?: ChatDeleted | null;
+}
+
+export interface ChatDeleted {
+  kind: "deleted" | "disappeared";
+  at: number;
 }
 
 /** One reaction key on a message and who reacted with it. */
