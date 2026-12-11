@@ -52,8 +52,9 @@ and search covers encrypted chats too. The other side of that is in
 The ☰ above the chat list (the **+** beside *Chat* on a wide screen) has two entries:
 
 - **New chat**: choose where (Matrix, or one of your network accounts, such as WhatsApp with
-  your number), then find the people. Matrix searches the server's user directory, and a full
-  Matrix ID (`@name:example.org`) can always be typed. On a network, Rave uses what the bridge
+  your number), then find the people. Matrix searches the homeserver's user directory (people you
+  share a room with), finds someone on your own server by their whole user name (`bo` for
+  `@bo:example.org`), and takes a full Matrix ID (`@name:example.org`). On a network, Rave uses what the bridge
   offers: a search by name (Slack, Telegram), your contacts (WhatsApp, Signal), and a phone number,
   email address or user name typed in full. One person opens your chat with them (the existing one
   if you have it); two or more start a group, with a name where the network wants one. A network

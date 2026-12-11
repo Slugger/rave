@@ -13,7 +13,8 @@ export interface AddressPreview {
   name: string | null;
   topic: string | null;
   avatar: string | null;
-  members: number;
+  /** null: not known (no summary of the room to be had). */
+  members: number | null;
   /** "public", "invite", "knock", "restricted", … (null: unknown). */
   join_rule: string | null;
   /** The user's membership: "joined", "invited", "left", … (null: none). */

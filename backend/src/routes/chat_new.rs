@@ -239,7 +239,7 @@ pub async fn address_preview(Extension(session): Extension<SessionState>, Json(b
             let state = c.client.get_room(&rid).map(|r| state_name(r.state()));
             let alias = <&RoomAliasId>::try_from(&*id).ok().map(|a| a.as_str().to_string());
             return Ok(Json(json!({
-                "room": rid.as_str(), "alias": alias, "name": null, "topic": null, "avatar": null, "members": 0,
+                "room": rid.as_str(), "alias": alias, "name": null, "topic": null, "avatar": null, "members": null,
                 "join_rule": null, "state": state, "is_space": false, "account": c.account.as_str(),
             }))
             .into_response());
@@ -296,6 +296,17 @@ fn bridge_user(mxid: &str) -> bool {
     matrix::global().and_then(|m| m.bridges()).is_some_and(|b| b.configs().any(|cfg| cfg.is_bridge_user(mxid)))
 }
 
+/// `@query:server` when `query` is a whole user name (Matrix's local part
+/// characters, in lower case), else `None`.
+pub fn local_user(query: &str, server: &str) -> Option<OwnedUserId> {
+    let q = query.trim().to_lowercase();
+    let ok = !q.is_empty() && q.len() <= 64 && q.chars().all(|ch| ch.is_ascii_lowercase() || ch.is_ascii_digit() || "._=-/".contains(ch));
+    if !ok {
+        return None;
+    }
+    UserId::parse(format!("@{q}:{server}")).ok()
+}
+
 /// `POST /api/chat/people`: people on Matrix for a new chat.
 pub async fn people(Extension(session): Extension<SessionState>, Json(b): Json<PeopleBody>) -> Result<Response, AppError> {
     too_long(&b.query)?;
@@ -308,6 +319,22 @@ pub async fn people(Extension(session): Extension<SessionState>, Json(b): Json<P
         && !bridge_user(uid.as_str())
     {
         out.push(json!({ "id": uid.as_str(), "mxid": uid.as_str(), "name": null, "avatar": null }));
+    }
+    // A user name on the account's own server, typed in full: the user
+    // directory only lists people who share a room with the user, so
+    // someone on the same server they have never talked to is found by
+    // their exact name (`bo` for @bo:server), never by a part of it.
+    if let Some(uid) = own_server(&c).and_then(|s| local_user(query, &s))
+        && !c.meta.is_own(uid.as_str())
+        && !bridge_user(uid.as_str())
+        && let Ok(p) = c.client.account().fetch_user_profile_of(&uid).await
+    {
+        out.push(json!({
+            "id": uid.as_str(),
+            "mxid": uid.as_str(),
+            "name": p.get("displayname").and_then(|v| v.as_str()),
+            "avatar": p.get("avatar_url").and_then(|v| v.as_str()).filter(|u| crate::matrix::rooms::valid_mxc(u)),
+        }));
     }
     if !query.is_empty() {
         match c.client.search_users(query, MAX_RESULTS as u64).await {
@@ -762,6 +789,17 @@ mod tests {
         assert_eq!(parse_address("").unwrap_err(), AddressError::Invalid);
         assert_eq!(parse_address("no server").unwrap_err(), AddressError::Invalid);
         assert_eq!(parse_address(&"x".repeat(300)).unwrap_err(), AddressError::Invalid);
+    }
+
+    #[test]
+    fn whole_user_names() {
+        assert_eq!(local_user(" Bo ", "chat.example.com").map(|u| u.to_string()).as_deref(), Some("@bo:chat.example.com"));
+        assert_eq!(local_user("bo.ek_1", "chat.example.com").map(|u| u.to_string()).as_deref(), Some("@bo.ek_1:chat.example.com"));
+        assert!(local_user("Bo Example", "chat.example.com").is_none());
+        assert!(local_user("bo@example.com", "chat.example.com").is_none());
+        assert!(local_user("@bo:chat.example.com", "chat.example.com").is_none());
+        assert!(local_user("", "chat.example.com").is_none());
+        assert!(local_user("åsa", "chat.example.com").is_none());
     }
 
     #[test]

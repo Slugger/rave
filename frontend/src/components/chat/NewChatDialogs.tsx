@@ -201,11 +201,6 @@ export function JoinAddressDialog({ onClose }: { onClose: () => void }) {
           </div>
         )}
       </form>
-      {error && (
-        <p role="alert" className="mt-2 text-sm text-destructive" data-testid="chat-join-error">
-          {newChatError(t, error)}
-        </p>
-      )}
       {shown && (
         <div className="mt-3 space-y-3" data-testid="chat-join-preview">
           <div className="flex items-center gap-3">
@@ -213,7 +208,9 @@ export function JoinAddressDialog({ onClose }: { onClose: () => void }) {
             <div className="min-w-0 flex-1">
               <div className="truncate font-medium">{shown.name ?? shown.alias ?? shown.room}</div>
               <div className="truncate text-xs text-muted-foreground">
-                {[shown.alias, t("joinMembers", { count: shown.members })].filter(Boolean).join(" · ")}
+                {[shown.alias !== (shown.name ?? shown.alias) ? shown.alias : null, shown.members != null ? t("joinMembers", { count: shown.members }) : null]
+                  .filter(Boolean)
+                  .join(" · ")}
               </div>
             </div>
           </div>
@@ -230,6 +227,11 @@ export function JoinAddressDialog({ onClose }: { onClose: () => void }) {
             </Button>
           </div>
         </div>
+      )}
+      {error && (
+        <p role="alert" className="mt-2 text-sm text-destructive" data-testid="chat-join-error">
+          {newChatError(t, error)}
+        </p>
       )}
     </Shell>
   );
