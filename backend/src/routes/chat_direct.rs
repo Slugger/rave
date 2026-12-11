@@ -244,7 +244,8 @@ pub fn pick_dm(found: Vec<Candidate>, logins: &[String]) -> Option<String> {
 /// target) → (when, room). A new room is only marked direct, and so found
 /// by [`existing`], after the next sync; a second request before that
 /// would make another one.
-static RECENT_DM: LazyLock<Mutex<HashMap<(String, String), (Instant, String)>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
+type RecentDms = HashMap<(String, String), (Instant, String)>;
+static RECENT_DM: LazyLock<Mutex<RecentDms>> = LazyLock::new(|| Mutex::new(HashMap::new()));
 const RECENT_DM_TTL: Duration = Duration::from_secs(10 * 60);
 
 /// Per own user ID: one new one-to-one chat made at a time.
@@ -276,7 +277,7 @@ fn recent_dm(c: &UserClient, target: &UserId) -> Option<OwnedRoomId> {
     c.client.get_room(&rid).filter(|r| matches!(r.state(), RoomState::Joined | RoomState::Invited)).map(|_| rid)
 }
 
-fn recent_lookup(recent: &HashMap<(String, String), (Instant, String)>, own: &str, target: &str) -> Option<String> {
+fn recent_lookup(recent: &RecentDms, own: &str, target: &str) -> Option<String> {
     recent.get(&(own.to_string(), target.to_string())).filter(|(at, _)| at.elapsed() < RECENT_DM_TTL).map(|(_, room)| room.clone())
 }
 
