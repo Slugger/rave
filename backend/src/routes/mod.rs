@@ -15,6 +15,8 @@ pub mod chat_links;
 #[cfg(feature = "matrix")]
 pub mod chat_media;
 #[cfg(feature = "matrix")]
+pub mod chat_new;
+#[cfg(feature = "matrix")]
 pub mod chat_search;
 #[cfg(feature = "matrix")]
 pub mod chat_source;
@@ -1167,6 +1169,13 @@ pub fn create_router(svc: AppServices) -> Router {
             .route("/chat/rooms/{id}/notify", put(chat_notify::set))
             .route("/chat/direct", post(chat_direct::direct))
             .route("/chat/links", get(chat_links::list).put(chat_links::set))
+            .route("/chat/address", post(chat_new::address_preview))
+            .route("/chat/address/join", post(chat_new::address_join))
+            .route("/chat/people", post(chat_new::people))
+            .route("/chat/new", post(chat_new::new_chat))
+            .route("/chat/bridges/{id}/capabilities", get(chat_new::bridge_capabilities))
+            .route("/chat/bridges/{id}/people", post(chat_new::bridge_people))
+            .route("/chat/bridges/{id}/chats", post(chat_new::bridge_chat))
             .layer(middleware::from_fn(auth_guard))
             .layer(middleware::from_fn(csrf_protection)),
     );

@@ -11,6 +11,7 @@ import { ResizeHandle } from "@/components/shared/ResizeHandle";
 import { Invites } from "./Invites";
 import { RoomList } from "./RoomList";
 import { ChatTabMenu } from "./ChatTabMenu";
+import { NewChatButton, NewChatDialogs } from "./NewChatDialogs";
 import { RoomView } from "./RoomView";
 
 /** The chat list's width limits, and the least left for the open chat. */
@@ -84,6 +85,11 @@ export function ChatPanel() {
             query={searchQuery}
             onQueryChange={setSearchQuery}
             menu={(showSaved) => <ChatTabMenu invites={data?.invite_list?.length ?? 0} onSaved={showSaved} />}
+            actions={
+              <div className="ml-auto hidden lg:flex">
+                <NewChatButton />
+              </div>
+            }
           />
         </div>
       )}
@@ -97,6 +103,7 @@ export function ChatPanel() {
             <p className="text-sm">{t("selectRoom")}</p>
           </div>
         ))}
+      <NewChatDialogs />
     </div>
   );
 }

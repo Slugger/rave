@@ -8918,6 +8918,13 @@ exit 0
                 // Chat: uploads, new chats, joining and leaving, turning it off
                 ("POST", "/api/chat/rooms/!r:chat.internal/attachments"),
                 ("POST", "/api/chat/direct"),
+                ("POST", "/api/chat/new"),
+                ("POST", "/api/chat/people"),
+                ("POST", "/api/chat/address"),
+                ("POST", "/api/chat/address/join"),
+                ("GET", "/api/chat/bridges/whatsapp/capabilities"),
+                ("POST", "/api/chat/bridges/whatsapp/people"),
+                ("POST", "/api/chat/bridges/whatsapp/chats"),
                 ("POST", "/api/chat/rooms/!r:chat.internal/join"),
                 ("POST", "/api/chat/rooms/!r:chat.internal/leave"),
                 ("DELETE", "/api/chat/connect"),

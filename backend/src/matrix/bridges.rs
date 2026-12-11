@@ -312,11 +312,55 @@ impl Provisioner {
     /// `provisionutil.ResolveIdentifier`). The reply's `dm_room_mxid` is the
     /// chat's room.
     pub async fn create_dm(&self, mxid: &str, identifier: &str, login_id: Option<&str>) -> Result<Value, ProvisionError> {
-        let mut url = self.url(&["v3", "create_dm", identifier], mxid);
+        let url = self.login_url(&["v3", "create_dm", identifier], mxid, login_id);
+        self.call_url(reqwest::Method::POST, url, None, Some(CALL_TIMEOUT)).await
+    }
+
+    /// A URL for one of the user's logins (`None`: the bridge's default).
+    fn login_url(&self, segments: &[&str], mxid: &str, login_id: Option<&str>) -> url::Url {
+        let mut url = self.url(segments, mxid);
         if let Some(l) = login_id {
             url.query_pairs_mut().append_pair("login_id", l);
         }
-        self.call_url(reqwest::Method::POST, url, None, Some(CALL_TIMEOUT)).await
+        url
+    }
+
+    /// What the network offers for starting chats (`/v3/capabilities`):
+    /// `resolve_identifier` (`create_dm`, `lookup_phone`, `lookup_email`,
+    /// `lookup_username`, `contact_list`, `search`) and `group_creation`
+    /// (by group type: `participants`, `name`, … with `allowed`,
+    /// `required`, `min_length`, `max_length`).
+    pub async fn capabilities(&self, mxid: &str) -> Result<Value, ProvisionError> {
+        self.call(reqwest::Method::GET, &["v3", "capabilities"], mxid, None, Some(CALL_TIMEOUT)).await
+    }
+
+    /// People on the network by name (`search_users`): `{results: [person]}`,
+    /// a person being `{id, name, avatar_url, identifiers, mxid, dm_room_mxid}`.
+    pub async fn search_users(&self, mxid: &str, login_id: Option<&str>, query: &str) -> Result<Value, ProvisionError> {
+        let url = self.login_url(&["v3", "search_users"], mxid, login_id);
+        self.call_url(reqwest::Method::POST, url, Some(&json!({ "query": query })), Some(CALL_TIMEOUT)).await
+    }
+
+    /// The login's contacts (`contacts`): `{contacts: [person]}`.
+    pub async fn contacts(&self, mxid: &str, login_id: Option<&str>) -> Result<Value, ProvisionError> {
+        let url = self.login_url(&["v3", "contacts"], mxid, login_id);
+        self.call_url(reqwest::Method::GET, url, None, Some(CALL_TIMEOUT)).await
+    }
+
+    /// One person by a phone number, address or user name
+    /// (`resolve_identifier`, without opening a chat): a person, or a 404.
+    pub async fn resolve_identifier(&self, mxid: &str, identifier: &str, login_id: Option<&str>) -> Result<Value, ProvisionError> {
+        let url = self.login_url(&["v3", "resolve_identifier", identifier], mxid, login_id);
+        self.call_url(reqwest::Method::GET, url, None, Some(CALL_TIMEOUT)).await
+    }
+
+    /// A new group of type `kind` (a key of the capabilities'
+    /// `group_creation`) with `params` (`participants`: network user IDs or
+    /// ghost Matrix IDs, `name: {name}`, …): `{id, mxid,
+    /// failed_participants}`.
+    pub async fn create_group(&self, mxid: &str, kind: &str, login_id: Option<&str>, params: &Value) -> Result<Value, ProvisionError> {
+        let url = self.login_url(&["v3", "create_group", kind], mxid, login_id);
+        self.call_url(reqwest::Method::POST, url, Some(params), Some(CALL_TIMEOUT)).await
     }
 }
 
@@ -770,6 +814,8 @@ pub(crate) mod tests {
         cancels: AtomicUsize,
         pub(crate) logouts: Mutex<Vec<String>>,
         inputs: Mutex<Vec<Value>>,
+        /// create_group calls: (type, login_id, body).
+        pub(crate) groups: Mutex<Vec<(String, Option<String>, Value)>>,
         /// Answer the long poll after this long (refresh), this many times,
         /// then hang.
         refreshes: usize,
@@ -880,6 +926,39 @@ pub(crate) mod tests {
                 }
                 Ok((StatusCode::CREATED, Json(json!({"id": "46700000002", "mxid": identifier, "dm_room_mxid": "!dm:chat.example.com", "login": q.login_id}))))
             }))
+            .route("/_matrix/provision/v3/capabilities", get(|h: HeaderMap, Query(q): Query<UserQ>| async move {
+                authorised(&h, &q)?;
+                Ok::<_, (StatusCode, Json<Value>)>(Json(json!({
+                    "resolve_identifier": {"create_dm": true, "lookup_phone": true, "contact_list": true, "search": false},
+                    "group_creation": {"group": {"type_description": "group", "participants": {"allowed": true, "required": true, "min_length": 1, "max_length": 255}, "name": {"allowed": true}}}
+                })))
+            }))
+            .route("/_matrix/provision/v3/contacts", get(|h: HeaderMap, Query(q): Query<DmQ>| async move {
+                authorised(&h, &UserQ { user_id: q.user_id })?;
+                Ok::<_, (StatusCode, Json<Value>)>(Json(json!({"contacts": [
+                    {"id": "46700000002", "name": "Bo Example", "identifiers": ["tel:+46700000002"], "mxid": "@whatsapp_46700000002:chat.example.com"},
+                    {"id": "46700000003", "name": "Cy Example", "identifiers": ["tel:+46700000003"], "login": q.login_id}
+                ]})))
+            }))
+            .route("/_matrix/provision/v3/search_users", post(|h: HeaderMap, Query(q): Query<DmQ>, Json(b): Json<Value>| async move {
+                authorised(&h, &UserQ { user_id: q.user_id })?;
+                Ok::<_, (StatusCode, Json<Value>)>(Json(json!({"results": [{"id": "u1", "name": format!("found {}", b["query"].as_str().unwrap_or_default())}]})))
+            }))
+            .route("/_matrix/provision/v3/resolve_identifier/{identifier}", get(|h: HeaderMap, Query(q): Query<DmQ>, Path(identifier): Path<String>| async move {
+                authorised(&h, &UserQ { user_id: q.user_id })?;
+                if identifier != "+46700000004" {
+                    return Err((StatusCode::NOT_FOUND, Json(json!({"errcode": "M_NOT_FOUND", "error": "Identifier not found"}))));
+                }
+                Ok(Json(json!({"id": "46700000004", "name": "Di Example", "mxid": "@whatsapp_46700000004:chat.example.com"})))
+            }))
+            .route("/_matrix/provision/v3/create_group/{kind}", post(|State(m): State<Arc<Mock>>, h: HeaderMap, Query(q): Query<DmQ>, Path(kind): Path<String>, Json(b): Json<Value>| async move {
+                authorised(&h, &UserQ { user_id: q.user_id })?;
+                if kind != "group" {
+                    return Err((StatusCode::BAD_REQUEST, Json(json!({"errcode": "M_UNRECOGNIZED", "error": "Unrecognized group type"}))));
+                }
+                m.groups.lock().unwrap().push((kind, q.login_id, b));
+                Ok(Json(json!({"id": "g1", "mxid": "!group:chat.example.com"})))
+            }))
             .route("/_matrix/provision/v3/logout/{id}", post(|State(m): State<Arc<Mock>>, h: HeaderMap, Query(q): Query<UserQ>, Path(id): Path<String>| async move {
                 authorised(&h, &q)?;
                 m.logouts.lock().unwrap().push(id);
@@ -922,6 +1001,23 @@ pub(crate) mod tests {
         assert!(dm["login"].is_null());
         let e = p.create_dm(ALICE, "@whatsapp_1:chat.example.com", None).await.unwrap_err();
         assert_eq!(e.status, Some(404));
+        // Starting chats: what the network offers, its people, a group.
+        let caps = p.capabilities(ALICE).await.unwrap();
+        assert_eq!(caps["resolve_identifier"]["contact_list"], true);
+        let contacts = p.contacts(ALICE, Some("46700000000")).await.unwrap();
+        assert_eq!(contacts["contacts"][1]["login"], "46700000000");
+        let found = p.search_users(ALICE, None, "bo ex").await.unwrap();
+        assert_eq!(found["results"][0]["name"], "found bo ex");
+        let one = p.resolve_identifier(ALICE, "+46700000004", None).await.unwrap();
+        assert_eq!(one["mxid"], "@whatsapp_46700000004:chat.example.com");
+        assert_eq!(p.resolve_identifier(ALICE, "+1", None).await.unwrap_err().status, Some(404));
+        // An identifier with a slash stays one path segment.
+        assert_eq!(p.resolve_identifier(ALICE, "a/b", None).await.unwrap_err().status, Some(404));
+        let params = json!({"participants": ["@whatsapp_46700000002:chat.example.com", "46700000003"], "name": {"name": "Trip"}});
+        let g = p.create_group(ALICE, "group", Some("46700000000"), &params).await.unwrap();
+        assert_eq!(g["mxid"], "!group:chat.example.com");
+        assert_eq!(*m.groups.lock().unwrap(), vec![("group".to_string(), Some("46700000000".to_string()), params.clone())]);
+        assert_eq!(p.create_group(ALICE, "channel", None, &params).await.unwrap_err().status, Some(400));
 
         // A wrong secret is refused, and the error does not echo it.
         let mut cfg = parse_bridges(&bridges_json(p.base.as_str())).unwrap().remove(0);
