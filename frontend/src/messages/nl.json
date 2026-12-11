@@ -2990,7 +2990,8 @@
       "source": "{source, select, manual {Door jou toegevoegd} imported {Geïmporteerd} auto {Uit e-mail} carddav {Uit een adresboek} google {Van Google} other {{source}}}",
       "call": "{phone} bellen",
       "fromBook": "Uit adresboek {book} ({account})",
-      "callKind": "{phone} bellen ({kind})"
+      "callKind": "{phone} bellen ({kind})",
+      "openChat": "Chat openen"
     },
     "dialog": {
       "namePlaceholder": "Jan Jansen",
@@ -3822,6 +3823,18 @@
     "notifyMentionsLabel": "Alleen vermeldingen en antwoorden",
     "notifySnoozedLabel": "Tijdelijk gedempt",
     "savedMessages": "Opgeslagen berichten",
-    "chatSettings": "Chatinstellingen"
+    "chatSettings": "Chatinstellingen",
+    "linkToContact": "Koppelen aan contact…",
+    "linkedTo": "Gekoppeld aan {name}…",
+    "unlinkContact": "Koppeling verwijderen",
+    "sendMailTo": "Mail naar {name} sturen",
+    "linkTitle": "{name} aan een contact koppelen",
+    "linkDescription": "De chat toont overal de naam van het contact voor deze persoon. Alleen jij ziet dit.",
+    "linkSearch": "Contacten zoeken",
+    "linkNoContacts": "Geen contacten gevonden",
+    "linkCreate": "Nieuw contact ‘{name}’",
+    "linkCancel": "Annuleren",
+    "linkFailed": "Kon het contact niet koppelen: {error}",
+    "linkNoChat": "Nog geen chat met dit contact"
   }
 }

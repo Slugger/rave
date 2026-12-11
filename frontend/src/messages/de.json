@@ -2990,7 +2990,8 @@
       "source": "{source, select, manual {Von dir hinzugefügt} imported {Importiert} auto {Aus E-Mails} carddav {Aus einem Adressbuch} google {Von Google} other {{source}}}",
       "call": "{phone} anrufen",
       "fromBook": "Aus Adressbuch {book} ({account})",
-      "callKind": "{phone} anrufen ({kind})"
+      "callKind": "{phone} anrufen ({kind})",
+      "openChat": "Chat öffnen"
     },
     "dialog": {
       "namePlaceholder": "Max Mustermann",
@@ -3822,6 +3823,18 @@
     "notifyMentionsLabel": "Nur Erwähnungen und Antworten",
     "notifySnoozedLabel": "Vorübergehend stumm",
     "savedMessages": "Gespeicherte Nachrichten",
-    "chatSettings": "Chat-Einstellungen"
+    "chatSettings": "Chat-Einstellungen",
+    "linkToContact": "Mit Kontakt verknüpfen…",
+    "linkedTo": "Verknüpft mit {name}…",
+    "unlinkContact": "Verknüpfung aufheben",
+    "sendMailTo": "E-Mail an {name} senden",
+    "linkTitle": "{name} mit einem Kontakt verknüpfen",
+    "linkDescription": "Der Chat zeigt für diese Person überall den Namen des Kontakts. Nur du siehst das.",
+    "linkSearch": "Kontakte durchsuchen",
+    "linkNoContacts": "Keine Kontakte gefunden",
+    "linkCreate": "Neuer Kontakt „{name}“",
+    "linkCancel": "Abbrechen",
+    "linkFailed": "Kontakt konnte nicht verknüpft werden: {error}",
+    "linkNoChat": "Noch kein Chat mit diesem Kontakt"
   }
 }

@@ -2990,7 +2990,8 @@
       "source": "{source, select, manual {Aggiunto da te} imported {Importato} auto {Dalle email} carddav {Da una rubrica} google {Da Google} other {{source}}}",
       "call": "Chiama {phone}",
       "fromBook": "Dalla rubrica {book} ({account})",
-      "callKind": "Chiama {phone} ({kind})"
+      "callKind": "Chiama {phone} ({kind})",
+      "openChat": "Apri chat"
     },
     "dialog": {
       "namePlaceholder": "Mario Rossi",
@@ -3822,6 +3823,18 @@
     "notifyMentionsLabel": "Solo menzioni e risposte",
     "notifySnoozedLabel": "Silenziato per un po’",
     "savedMessages": "Messaggi salvati",
-    "chatSettings": "Impostazioni chat"
+    "chatSettings": "Impostazioni chat",
+    "linkToContact": "Collega a un contatto…",
+    "linkedTo": "Collegato a {name}…",
+    "unlinkContact": "Scollega contatto",
+    "sendMailTo": "Invia e-mail a {name}",
+    "linkTitle": "Collega {name} a un contatto",
+    "linkDescription": "La chat mostra ovunque il nome del contatto per questa persona. Lo vedi solo tu.",
+    "linkSearch": "Cerca contatti",
+    "linkNoContacts": "Nessun contatto trovato",
+    "linkCreate": "Nuovo contatto «{name}»",
+    "linkCancel": "Annulla",
+    "linkFailed": "Impossibile collegare il contatto: {error}",
+    "linkNoChat": "Ancora nessuna chat con questo contatto"
   }
 }

@@ -26,6 +26,7 @@ import { displayName, hasAddress } from "@/hooks/useAllContacts";
 import { contactPhotoUrl } from "@/hooks/useContactPhotos";
 import { PhotoFill } from "@/components/shared/PhotoFill";
 import { SenderImageFill } from "@/components/mail/SenderAvatar";
+import { ContactChatButton } from "@/components/contacts/ContactChatButton";
 
 /** The icon of an entry's kind (`plain`, the entry's own, when it has none). */
 function KindIcon({ types, plain, className }: { types: string[] | undefined; plain: LucideIcon; className: string }) {
@@ -247,6 +248,7 @@ export function ContactCard({
               >
                 <Pencil className="size-4" />
               </Button>
+              <ContactChatButton contactId={contact.id} />
               {/* Nothing to write to without an address. */}
               {canWrite && (
                 <Button

@@ -2990,7 +2990,8 @@
       "source": "{source, select, manual {Ajouté par vous} imported {Importé} auto {Depuis un e-mail} carddav {D'un carnet d'adresses} google {De Google} other {{source}}}",
       "call": "Appeler le {phone}",
       "fromBook": "Du carnet d'adresses {book} ({account})",
-      "callKind": "Appeler {phone} ({kind})"
+      "callKind": "Appeler {phone} ({kind})",
+      "openChat": "Ouvrir le chat"
     },
     "dialog": {
       "namePlaceholder": "Jean Dupont",
@@ -3822,6 +3823,18 @@
     "notifyMentionsLabel": "Mentions et réponses uniquement",
     "notifySnoozedLabel": "Coupé temporairement",
     "savedMessages": "Messages enregistrés",
-    "chatSettings": "Paramètres du chat"
+    "chatSettings": "Paramètres du chat",
+    "linkToContact": "Associer à un contact…",
+    "linkedTo": "Associé à {name}…",
+    "unlinkContact": "Dissocier le contact",
+    "sendMailTo": "Envoyer un e-mail à {name}",
+    "linkTitle": "Associer {name} à un contact",
+    "linkDescription": "Le chat affiche partout le nom du contact pour cette personne. Vous seul le voyez.",
+    "linkSearch": "Rechercher des contacts",
+    "linkNoContacts": "Aucun contact trouvé",
+    "linkCreate": "Nouveau contact « {name} »",
+    "linkCancel": "Annuler",
+    "linkFailed": "Impossible d'associer le contact : {error}",
+    "linkNoChat": "Pas encore de chat avec ce contact"
   }
 }

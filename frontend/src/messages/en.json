@@ -2990,7 +2990,8 @@
       "source": "{source, select, manual {Added by you} imported {Imported} auto {From email} carddav {From an address book} google {From Google} other {{source}}}",
       "call": "Call {phone}",
       "fromBook": "From address book {book} ({account})",
-      "callKind": "Call {phone} ({kind})"
+      "callKind": "Call {phone} ({kind})",
+      "openChat": "Open chat"
     },
     "dialog": {
       "namePlaceholder": "John Doe",
@@ -3822,6 +3823,18 @@
     "notifyMentionsLabel": "Mentions and replies only",
     "notifySnoozedLabel": "Muted for a while",
     "savedMessages": "Saved messages",
-    "chatSettings": "Chat settings"
+    "chatSettings": "Chat settings",
+    "linkToContact": "Link to contact…",
+    "linkedTo": "Linked to {name}…",
+    "unlinkContact": "Unlink contact",
+    "sendMailTo": "Send mail to {name}",
+    "linkTitle": "Link {name} to a contact",
+    "linkDescription": "Chat shows the contact's name for this person everywhere. Only you see it.",
+    "linkSearch": "Search contacts",
+    "linkNoContacts": "No contacts found",
+    "linkCreate": "New contact “{name}”",
+    "linkCancel": "Cancel",
+    "linkFailed": "Could not link the contact: {error}",
+    "linkNoChat": "No chat with this contact yet"
   }
 }

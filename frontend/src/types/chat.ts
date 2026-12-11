@@ -141,6 +141,8 @@ export interface ChatRoom {
   network: string | null;
   is_group: boolean;
   direct: boolean;
+  /** The one other person of a chat with one (their Matrix ID); null in groups (older servers leave it out). */
+  partner?: string | null;
   unread: number;
   notifications: number;
   /** Muted in Matrix (push rules), or snoozed: left out of the Chat icon's count (older servers leave it out). */
@@ -467,4 +469,15 @@ export interface ChatEventSource {
   /** Its latest edit, or null. */
   edit: unknown;
   encrypted: boolean;
+}
+
+/** A person in chats linked to one of the user's contacts (GET /api/chat/links). */
+export interface ChatLink {
+  /** The person's Matrix ID. */
+  user_id: string;
+  contact_id: string;
+  /** What chat shows for them: the contact's name, else its address or phone. */
+  name: string;
+  /** The contact's address, "" without one. */
+  email: string;
 }

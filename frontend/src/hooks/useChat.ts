@@ -228,7 +228,7 @@ export function useDisconnectChat() {
   });
 }
 
-const fetchRooms = () => apiGet<ChatRoomsResponse>("/chat/rooms").then((r) => ({ ...r, rooms: sortRooms(r.rooms) }));
+export const fetchRooms = () => apiGet<ChatRoomsResponse>("/chat/rooms").then((r) => ({ ...r, rooms: sortRooms(r.rooms) }));
 
 export function useChatRooms(enabled = true) {
   return useQuery({

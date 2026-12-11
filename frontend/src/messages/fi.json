@@ -2990,7 +2990,8 @@
       "source": "{source, select, manual {Lisätty itse} imported {Tuotu} auto {Sähköpostista} carddav {Osoitekirjasta} google {Googlesta} other {{source}}}",
       "call": "Soita numeroon {phone}",
       "fromBook": "Osoitekirjasta {book} ({account})",
-      "callKind": "Soita numeroon {phone} ({kind})"
+      "callKind": "Soita numeroon {phone} ({kind})",
+      "openChat": "Avaa chat"
     },
     "dialog": {
       "namePlaceholder": "Matti Meikäläinen",
@@ -3822,6 +3823,18 @@
     "notifyMentionsLabel": "Vain maininnat ja vastaukset",
     "notifySnoozedLabel": "Mykistetty hetkeksi",
     "savedMessages": "Tallennetut viestit",
-    "chatSettings": "Chatin asetukset"
+    "chatSettings": "Chatin asetukset",
+    "linkToContact": "Yhdistä yhteystietoon…",
+    "linkedTo": "Yhdistetty: {name}…",
+    "unlinkContact": "Poista yhdistäminen",
+    "sendMailTo": "Lähetä sähköpostia: {name}",
+    "linkTitle": "Yhdistä {name} yhteystietoon",
+    "linkDescription": "Chat näyttää tälle henkilölle kaikkialla yhteystiedon nimen. Vain sinä näet sen.",
+    "linkSearch": "Hae yhteystietoja",
+    "linkNoContacts": "Yhteystietoja ei löytynyt",
+    "linkCreate": "Uusi yhteystieto ”{name}”",
+    "linkCancel": "Peruuta",
+    "linkFailed": "Yhteystiedon yhdistäminen epäonnistui: {error}",
+    "linkNoChat": "Ei vielä chattia tämän yhteystiedon kanssa"
   }
 }

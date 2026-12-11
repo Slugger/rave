@@ -2990,7 +2990,8 @@
       "source": "{source, select, manual {Añadido por ti} imported {Importado} auto {Desde el correo} carddav {De una libreta de direcciones} google {De Google} other {{source}}}",
       "call": "Llamar al {phone}",
       "fromBook": "De la libreta de direcciones {book} ({account})",
-      "callKind": "Llamar a {phone} ({kind})"
+      "callKind": "Llamar a {phone} ({kind})",
+      "openChat": "Abrir chat"
     },
     "dialog": {
       "namePlaceholder": "Juan Pérez",
@@ -3822,6 +3823,18 @@
     "notifyMentionsLabel": "Solo menciones y respuestas",
     "notifySnoozedLabel": "Silenciado un tiempo",
     "savedMessages": "Mensajes guardados",
-    "chatSettings": "Ajustes del chat"
+    "chatSettings": "Ajustes del chat",
+    "linkToContact": "Vincular a un contacto…",
+    "linkedTo": "Vinculado a {name}…",
+    "unlinkContact": "Desvincular contacto",
+    "sendMailTo": "Enviar correo a {name}",
+    "linkTitle": "Vincular {name} a un contacto",
+    "linkDescription": "El chat muestra el nombre del contacto para esta persona en todas partes. Solo tú lo ves.",
+    "linkSearch": "Buscar contactos",
+    "linkNoContacts": "No se encontraron contactos",
+    "linkCreate": "Nuevo contacto «{name}»",
+    "linkCancel": "Cancelar",
+    "linkFailed": "No se pudo vincular el contacto: {error}",
+    "linkNoChat": "Aún no hay chat con este contacto"
   }
 }

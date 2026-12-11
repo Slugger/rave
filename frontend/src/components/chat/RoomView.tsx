@@ -36,6 +36,8 @@ import { MentionContext, MessageBody } from "./MessageBody";
 import { NetworkBadge, RoomAvatar } from "./RoomList";
 import { useShownLabel } from "./useShownLabel";
 import { useRoomNotifyMenu } from "./RoomNotifyMenu";
+import { useNavItemMenu } from "@/components/shared/NavBadge";
+import { usePersonLinkItems } from "./ContactLink";
 import { isSnoozed, notifyMark } from "@/lib/chatNotify";
 import { MessageReactions } from "./MessageReactions";
 import { MessageActionSheet, MessageToolbar } from "./MessageToolbar";
@@ -173,18 +175,39 @@ function MessageInner({ m, room }: { m: ChatMessage; room: string }) {
  * (as a click on a mention does); plain for the user's own messages.
  */
 function SenderLink({ m, children, className }: { m: ChatMessage; children: ReactNode; className?: string }) {
+  if (m.own) return <>{children}</>;
+  return (
+    <SenderButton m={m} className={className}>
+      {children}
+    </SenderButton>
+  );
+}
+
+/** SenderLink for someone else: a click opens the chat with them, right-click or a long press Link to contact…. */
+function SenderButton({ m, children, className }: { m: ChatMessage; children: ReactNode; className?: string }) {
   const t = useTranslations("chat");
   const onOpen = useContext(MentionContext);
-  if (m.own || !onOpen) return <>{children}</>;
+  const name = m.sender_name || m.sender;
+  const person = usePersonLinkItems(m.sender, name);
+  const menu = useNavItemMenu(person.items);
   return (
-    <button
-      type="button"
-      className={cn("shrink-0 cursor-pointer rounded-full text-left hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring", className)}
-      aria-label={t("openChatWith", { name: m.sender_name || m.sender })}
-      onClick={() => onOpen(m.sender, m.sender_name || m.sender)}
-    >
-      {children}
-    </button>
+    <>
+      <button
+        type="button"
+        className={cn("shrink-0 cursor-pointer rounded-full text-left hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring", className)}
+        aria-label={onOpen ? t("openChatWith", { name }) : name}
+        data-testid="chat-sender"
+        {...menu.triggerProps}
+        onClick={() => {
+          if (menu.consumeLongPress()) return;
+          onOpen?.(m.sender, name);
+        }}
+      >
+        {children}
+      </button>
+      {menu.menu}
+      {person.dialog}
+    </>
   );
 }
 

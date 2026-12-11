@@ -2990,7 +2990,8 @@
       "source": "{source, select, manual {Tillagd av dig} imported {Importerad} auto {Från e-post} carddav {Från en adressbok} google {Från Google} other {{source}}}",
       "call": "Ring {phone}",
       "fromBook": "Från adressboken {book} ({account})",
-      "callKind": "Ring {phone} ({kind})"
+      "callKind": "Ring {phone} ({kind})",
+      "openChat": "Öppna chatt"
     },
     "dialog": {
       "namePlaceholder": "Anna Andersson",
@@ -3822,6 +3823,18 @@
     "notifyMentionsLabel": "Bara omnämnanden och svar",
     "notifySnoozedLabel": "Tystad en stund",
     "savedMessages": "Sparade meddelanden",
-    "chatSettings": "Chattinställningar"
+    "chatSettings": "Chattinställningar",
+    "linkToContact": "Koppla till kontakt…",
+    "linkedTo": "Kopplad till {name}…",
+    "unlinkContact": "Ta bort kopplingen",
+    "sendMailTo": "Skicka mejl till {name}",
+    "linkTitle": "Koppla {name} till en kontakt",
+    "linkDescription": "Chatten visar kontaktens namn för den här personen överallt. Bara du ser det.",
+    "linkSearch": "Sök kontakter",
+    "linkNoContacts": "Inga kontakter hittades",
+    "linkCreate": "Ny kontakt ”{name}”",
+    "linkCancel": "Avbryt",
+    "linkFailed": "Kunde inte koppla kontakten: {error}",
+    "linkNoChat": "Ingen chatt med den här kontakten än"
   }
 }
