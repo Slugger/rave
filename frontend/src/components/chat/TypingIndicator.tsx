@@ -14,19 +14,25 @@ function Dots() {
   );
 }
 
-/** "Anna is typing…" above the composer, while someone in the room is. */
+/**
+ * "Anna is typing…" above the composer, while someone in the room is. It lies
+ * over the bottom of the timeline, so the messages do not move when it comes
+ * and goes.
+ */
 export function TypingLine({ room }: { room: string }) {
   const t = useTranslations("chat");
   const users = useTypingUsers(room);
   const text = typingText(users, (key, values) => t(key, values));
   return (
-    <div aria-live="polite" className="px-4 text-xs text-muted-foreground" data-testid="chat-typing">
-      {text && (
-        <div className="flex items-center gap-1.5 truncate pb-0.5">
-          <Dots />
-          <span className="truncate">{text}</span>
-        </div>
-      )}
+    <div className="relative h-0">
+      <div aria-live="polite" className="absolute inset-x-0 bottom-0 text-xs text-muted-foreground" data-testid="chat-typing">
+        {text && (
+          <div className="flex items-center gap-1.5 truncate bg-background/90 px-4 py-1">
+            <Dots />
+            <span className="truncate">{text}</span>
+          </div>
+        )}
+      </div>
     </div>
   );
 }
