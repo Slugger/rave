@@ -114,7 +114,7 @@ fn doc_key(account: &str, event_id: &str) -> String {
 /// What to search for.
 #[derive(Debug, Clone, Default)]
 pub struct ChatQuery {
-    /// As typed (free text, `from:`, `after:`, `before:`, `filename:`).
+    /// As typed (free text, `from:`, `after:`, `before:`, `filename:`, `has:`).
     pub text: String,
     pub account: Option<String>,
     pub room: Option<String>,
@@ -165,8 +165,26 @@ pub struct ParsedQuery {
     pub filename: Option<String>,
     pub after: Option<i64>,
     pub before: Option<i64>,
+    /// `has:file`, `has:image`, ...: the message types wanted (any of them).
+    pub msgtypes: Vec<&'static str>,
+    /// `-has:...`: message types left out.
+    pub not_msgtypes: Vec<&'static str>,
     /// A mail-only operator was used.
     pub mail_only: bool,
+}
+
+/// The message types a chat `has:` value stands for; None for one chat does
+/// not know (`has:invite` is mail's).
+fn has_msgtypes(value: &str) -> Option<&'static [&'static str]> {
+    Some(match value.to_ascii_lowercase().as_str() {
+        "file" | "files" | "document" => &["m.file"],
+        "image" | "images" | "photo" | "photos" | "picture" | "pictures" => &["m.image"],
+        "video" | "videos" => &["m.video"],
+        "audio" | "voice" => &["m.audio"],
+        "media" => &["m.image", "m.video"],
+        "attachment" | "attachments" => &["m.file", "m.image", "m.video", "m.audio"],
+        _ => return None,
+    })
 }
 
 /// `YYYY-MM-DD` (or with `/`) as ms at the start of that day (UTC).
@@ -199,6 +217,7 @@ pub fn parse_query(q: &str) -> ParsedQuery {
         words.push(cur);
     }
     for w in words {
+        let negated = w.starts_with(['-', '!']);
         let bare = w.trim_start_matches(['-', '!', '+']);
         if let Some((op, value)) = bare.split_once(':')
             && !op.is_empty()
@@ -211,6 +230,15 @@ pub fn parse_query(q: &str) -> ParsedQuery {
                 "filename" if !value.is_empty() => out.filename = Some(value),
                 "after" => out.after = day_ms(&value),
                 "before" => out.before = day_ms(&value),
+                "has" if has_msgtypes(&value).is_some() => {
+                    let types = has_msgtypes(&value).unwrap_or_default();
+                    let into = if negated { &mut out.not_msgtypes } else { &mut out.msgtypes };
+                    for t in types {
+                        if !into.contains(t) {
+                            into.push(t);
+                        }
+                    }
+                }
                 _ if MAIL_ONLY.contains(&op.as_str()) => out.mail_only = true,
                 // Anything else (a time, a URL): text.
                 _ => text.push(w.replace(':', " ")),
@@ -590,6 +618,13 @@ impl ChatIndex {
                 let parser = QueryParser::for_index(&self.index, vec![f.sender_name]);
                 clauses.push((Occur::Must, parser.parse_query_lenient(sender).0));
             }
+        }
+        if !parsed.msgtypes.is_empty() {
+            let any: Vec<(Occur, Box<dyn Query>)> = parsed.msgtypes.iter().map(|t| (Occur::Should, term(f.msgtype, t))).collect();
+            clauses.push((Occur::Must, Box::new(BooleanQuery::new(any))));
+        }
+        for t in &parsed.not_msgtypes {
+            clauses.push((Occur::MustNot, term(f.msgtype, t)));
         }
         let after = [q.after, parsed.after].into_iter().flatten().max();
         let before = [q.before, parsed.before].into_iter().flatten().min();
@@ -982,8 +1017,34 @@ mod tests {
         assert_eq!(p.after, Some(1_767_312_000_000));
         assert_eq!(p.before, Some(1_769_904_000_000));
         assert!(!p.mail_only);
-        assert!(parse_query("has:attachment").mail_only);
+        assert!(parse_query("has:invite").mail_only);
         assert!(parse_query("hello -in:spam").mail_only);
+        let h = parse_query("has:media -has:video hello");
+        assert!(!h.mail_only);
+        assert_eq!(h.msgtypes, ["m.image", "m.video"]);
+        assert_eq!(h.not_msgtypes, ["m.video"]);
+        assert_eq!(h.text, "hello");
+        assert_eq!(parse_query("has:attachment").msgtypes, ["m.file", "m.image", "m.video", "m.audio"]);
+    }
+
+    #[test]
+    fn has_finds_messages_by_kind() {
+        let (_d, ix) = setup();
+        let mut file = msg("$file", 1, "the offer");
+        file.msgtype = "m.file".into();
+        let mut image = msg("$image", 2, "the garden");
+        image.msgtype = "m.image".into();
+        ix.apply(vec![msg("$text", 3, "the text"), file, image], &[]).unwrap();
+        let found = |query: &str| {
+            let mut v = ids(&ix, &q(query));
+            v.sort();
+            v
+        };
+        assert_eq!(found("has:file"), ["$file"]);
+        assert_eq!(found("has:image"), ["$image"]);
+        assert_eq!(found("has:attachment"), ["$file", "$image"]);
+        assert_eq!(found("the -has:attachment"), ["$text"]);
+        assert_eq!(found("garden has:photo"), ["$image"]);
     }
 
     #[test]

@@ -210,6 +210,26 @@ describe("chat search in the chat list", () => {
     expect(searchCalls(fetchMock).at(-1)!.get("network")).toBe("whatsapp");
   });
 
+  it("sends the message search only the words and search operators, with the network and chat filters as parameters", async () => {
+    const fetchMock = stubServer({ search: () => answer([hit({})]) });
+    wrap(<SearchList />);
+    type('offer is:group network:signal in:"house" has:file');
+    await screen.findByTestId("chat-search-hits");
+    const p = searchCalls(fetchMock).at(-1)!;
+    expect(p.get("q")).toBe("offer has:file");
+    expect(p.get("network")).toBe("signal");
+    expect(p.get("room")).toBe("!house:example.com");
+    // A search operator alone searches too; a list filter alone does not.
+    type("from:bob");
+    await waitFor(() => expect(searchCalls(fetchMock).at(-1)!.get("q")).toBe("from:bob"));
+    // ...and lists only the messages, not every chat.
+    expect(screen.queryByRole("region", { name: "Chats" })).toBeNull();
+    const before = searchCalls(fetchMock).length;
+    type("is:unread");
+    await waitFor(() => expect(screen.queryByTestId("chat-search-results")).toBeNull());
+    expect(searchCalls(fetchMock)).toHaveLength(before);
+  });
+
   it("says when nothing is found, and when the search fails", async () => {
     let fail = false;
     stubServer({ search: () => (fail ? json(503, { error: { code: "CHAT_UNAVAILABLE", message: "x" } }) : answer([])) });

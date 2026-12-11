@@ -11,37 +11,41 @@ export interface SavedSearch {
   query: string;
 }
 
-const KEY = ["saved-searches"];
+/** Mail's saved searches (the folder list) or the chat list's saved filters (chips). */
+export type SavedSearchKind = "mail" | "chat";
 
-/** Searches kept under a name in the folder list (stored on the server). */
-export function useSavedSearches() {
-  return useQuery({ queryKey: KEY, queryFn: () => apiGet<SavedSearch[]>("/search/saved"), staleTime: 60_000 });
+const keyOf = (kind: SavedSearchKind) => (kind === "mail" ? ["saved-searches"] : ["saved-searches", kind]);
+const suffix = (kind: SavedSearchKind) => (kind === "mail" ? "" : `?kind=${kind}`);
+
+/** Searches kept under a name in the folder list, or chat filters as chips (stored on the server). */
+export function useSavedSearches(kind: SavedSearchKind = "mail") {
+  return useQuery({ queryKey: keyOf(kind), queryFn: () => apiGet<SavedSearch[]>(`/search/saved${suffix(kind)}`), staleTime: 60_000 });
 }
 
-export function useSaveSearch() {
+export function useSaveSearch(kind: SavedSearchKind = "mail") {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: (s: { name?: string; query: string }) => apiPost<SavedSearch[]>("/search/saved", s),
-    onSuccess: (list) => queryClient.setQueryData(KEY, list),
+    mutationFn: (s: { name?: string; query: string }) => apiPost<SavedSearch[]>(`/search/saved${suffix(kind)}`, s),
+    onSuccess: (list) => queryClient.setQueryData(keyOf(kind), list),
   });
 }
 
-export function useUpdateSavedSearch() {
+export function useUpdateSavedSearch(kind: SavedSearchKind = "mail") {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: ({ id, ...body }: { id: number; name?: string; query?: string }) =>
-      apiPut<SavedSearch[]>(`/search/saved/${id}`, body),
-    onSuccess: (list) => queryClient.setQueryData(KEY, list),
+      apiPut<SavedSearch[]>(`/search/saved/${id}${suffix(kind)}`, body),
+    onSuccess: (list) => queryClient.setQueryData(keyOf(kind), list),
   });
 }
 
-export function useDeleteSavedSearch() {
+export function useDeleteSavedSearch(kind: SavedSearchKind = "mail") {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: (id: number) => apiDelete<SavedSearch[]>(`/search/saved/${id}`),
+    mutationFn: (id: number) => apiDelete<SavedSearch[]>(`/search/saved/${id}${suffix(kind)}`),
     onMutate: (id) =>
-      queryClient.setQueryData<SavedSearch[]>(KEY, (old) => (old ?? []).filter((s) => s.id !== id)),
-    onSuccess: (list) => queryClient.setQueryData(KEY, list),
+      queryClient.setQueryData<SavedSearch[]>(keyOf(kind), (old) => (old ?? []).filter((s) => s.id !== id)),
+    onSuccess: (list) => queryClient.setQueryData(keyOf(kind), list),
   });
 }
 

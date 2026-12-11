@@ -3906,6 +3906,31 @@
     "keptDeleted": "Raderat av avsändaren · {when}",
     "keptDisappeared": "Försvann · {when}",
     "keptDeletedShort": "raderat",
-    "keptDisappearedShort": "försvann"
+    "keptDisappearedShort": "försvann",
+    "filterHelp": "Hjälp med filter",
+    "filterHelpTitle": "Filter",
+    "filterHelpFooter": "Kombinera dem: network:whatsapp is:unread anna. Samma filter två gånger betyder antingen; - framför utesluter.",
+    "filterTipMessages": "meddelanden",
+    "filterAccounts": "{network}-konton",
+    "saveFilter": "Spara filter",
+    "removeSavedFilter": "Ta bort sparat filter",
+    "savedFilterAs": "Sparat som \"{name}\" (klicka för att ta bort)",
+    "savedFilterEditHint": "dubbelklicka eller håll in för att ändra",
+    "savedFilterQuery": "Filter",
+    "filterTip": {
+      "network": "Chattar på ett nätverk",
+      "account": "Chattar i ett av dina konton (namn eller nummer)",
+      "unread": "Chattar med olästa meddelanden",
+      "group": "Gruppchattar, eller chattar med en person",
+      "muted": "Tystade eller pausade chattar",
+      "snoozed": "Pausade chattar",
+      "lowpriority": "Chattar med låg prioritet",
+      "in": "En chatt efter namn; med ord söks bara där",
+      "from": "Meddelanden från någon",
+      "has": "Meddelanden med fil, bild, video, ljud, media eller bilaga",
+      "filename": "Filer efter namn",
+      "date": "Meddelanden efter eller före en dag (ÅÅÅÅ-MM-DD)",
+      "negate": "Utesluter det ett filter träffar"
+    }
   }
 }

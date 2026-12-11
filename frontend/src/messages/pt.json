@@ -3906,6 +3906,31 @@
     "keptDeleted": "Apagada pelo remetente · {when}",
     "keptDisappeared": "Desapareceu · {when}",
     "keptDeletedShort": "apagada",
-    "keptDisappearedShort": "desapareceu"
+    "keptDisappearedShort": "desapareceu",
+    "filterHelp": "Ajuda dos filtros",
+    "filterHelpTitle": "Filtros",
+    "filterHelpFooter": "Combine-os: network:whatsapp is:unread anna. O mesmo filtro duas vezes significa um ou outro; um - à frente exclui.",
+    "filterTipMessages": "mensagens",
+    "filterAccounts": "Contas de {network}",
+    "saveFilter": "Guardar filtro",
+    "removeSavedFilter": "Remover filtro guardado",
+    "savedFilterAs": "Guardado como «{name}» (clique para remover)",
+    "savedFilterEditHint": "duplo clique ou toque longo para editar",
+    "savedFilterQuery": "Filtro",
+    "filterTip": {
+      "network": "Conversas de uma rede",
+      "account": "Conversas de uma das suas contas (nome ou número)",
+      "unread": "Conversas com mensagens não lidas",
+      "group": "Conversas de grupo, ou com uma pessoa",
+      "muted": "Conversas silenciadas ou adiadas",
+      "snoozed": "Conversas adiadas",
+      "lowpriority": "Conversas de baixa prioridade",
+      "in": "Uma conversa pelo nome; com palavras, pesquisa só aí",
+      "from": "Mensagens de alguém",
+      "has": "Mensagens com ficheiro, imagem, vídeo, áudio, multimédia ou anexo",
+      "filename": "Ficheiros por nome",
+      "date": "Mensagens depois ou antes de um dia (AAAA-MM-DD)",
+      "negate": "Exclui o que um filtro encontra"
+    }
   }
 }
