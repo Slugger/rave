@@ -200,6 +200,21 @@ describe("RoomView", () => {
     expect(own[0].textContent).toContain("hello");
   });
 
+  it("does not bring a sent message back as pending after it is edited", async () => {
+    const { client, timeline } = setup([msg(1, {})]);
+    await screen.findByText("message 1");
+    const box = screen.getByLabelText("Write a message");
+    fireEvent.change(box, { target: { value: "first draft" } });
+    fireEvent.keyDown(box, { key: "Enter" });
+    await waitFor(() => expect(screen.queryByTestId("chat-pending")).toBeNull());
+    // The edit replaces the body in the timeline.
+    timeline[timeline.length - 1] = { ...timeline[timeline.length - 1], body: "second draft" };
+    await act(() => client.invalidateQueries());
+    await screen.findByText("second draft");
+    expect(screen.queryByTestId("chat-pending")).toBeNull();
+    expect(screen.queryByText("first draft")).toBeNull();
+  });
+
   it("loads older messages and follows live messages from the WebSocket", async () => {
     const { client, timeline } = setup([msg(5, {})], [msg(1, { body: "the very first" })]);
     await screen.findByText("message 5");

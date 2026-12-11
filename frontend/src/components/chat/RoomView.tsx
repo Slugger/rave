@@ -815,6 +815,14 @@ export function RoomView({ room, onBack }: { room: ChatRoom; onBack?: () => void
   // A sent message shows as pending until the timeline has it.
   const ownBodies = all.filter((m) => m.own).map((m) => m.body);
   const shownPending = pending.filter((p) => p.failed || !ownBodies.includes(p.body));
+  // Once the timeline has it, it is gone for good: an edit changes the body,
+  // and matching on the text alone would bring the old copy back.
+  const arrived = pending.length - shownPending.length;
+  useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- drop what the timeline now has
+    if (arrived > 0) setPending((p) => p.filter((x) => x.failed || !ownBodies.includes(x.body)));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [arrived]);
 
   const sendText = (msg: ChatSendText, thread: string | null) => {
     const key = nextKey.current++;
