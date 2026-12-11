@@ -149,16 +149,49 @@ export function useFloatingWindow(key: string, width: number, height: number) {
     style: { cursor: maximized ? "default" : "move" } as React.CSSProperties,
   };
 
+  // Every edge and corner resizes, as desktop windows do. Left and top edges
+  // keep the opposite edge still (the window's width is held at its minimum
+  // instead of the window sliding).
+  const edge = (e: React.PointerEvent, dir: string) =>
+    track(e, (dx, dy, s) => {
+      let { x, y, w, h } = s;
+      if (dir.includes("e")) w = s.w + dx;
+      if (dir.includes("s")) h = s.h + dy;
+      if (dir.includes("w")) {
+        w = Math.max(MIN_W, s.w - dx);
+        x = s.x + (s.w - w);
+      }
+      if (dir.includes("n")) {
+        h = Math.max(MIN_H, s.h - dy);
+        y = s.y + (s.h - h);
+      }
+      return { x, y, w, h };
+    });
+  const EDGES: [string, string][] = [
+    ["n", "left-2 right-2 top-0 h-1.5 cursor-n-resize"],
+    ["s", "bottom-0 left-2 right-2 h-1.5 cursor-s-resize"],
+    ["w", "bottom-2 left-0 top-2 w-1.5 cursor-w-resize"],
+    ["e", "bottom-2 right-0 top-2 w-1.5 cursor-e-resize"],
+    ["nw", "left-0 top-0 size-3 cursor-nw-resize"],
+    ["ne", "right-0 top-0 size-3 cursor-ne-resize"],
+    ["sw", "bottom-0 left-0 size-3 cursor-sw-resize"],
+  ];
   const resizeHandle = (
-    <div
-      aria-hidden
-      onPointerDown={(e) => track(e, (dx, dy, s) => ({ ...s, w: s.w + dx, h: s.h + dy }))}
-      className="absolute bottom-0 right-0 z-30 size-4 cursor-se-resize"
-      style={{
-        background:
-          "linear-gradient(135deg, transparent 50%, var(--border) 50%, var(--border) 60%, transparent 60%, transparent 75%, var(--border) 75%, var(--border) 85%, transparent 85%)",
-      }}
-    />
+    <>
+      {EDGES.map(([dir, cls]) => (
+        <div key={dir} aria-hidden data-resize={dir} onPointerDown={(e) => edge(e, dir)} className={`absolute z-30 ${cls}`} />
+      ))}
+      <div
+        aria-hidden
+        data-resize="se"
+        onPointerDown={(e) => edge(e, "se")}
+        className="absolute bottom-0 right-0 z-30 size-4 cursor-se-resize"
+        style={{
+          background:
+            "linear-gradient(135deg, transparent 50%, var(--border) 50%, var(--border) 60%, transparent 60%, transparent 75%, var(--border) 75%, var(--border) 85%, transparent 85%)",
+        }}
+      />
+    </>
   );
 
   const style: React.CSSProperties = maximized
