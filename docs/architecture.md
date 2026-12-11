@@ -14,6 +14,10 @@ flowchart LR
     SMTP["SMTP submission server<br/>Default, connected account or custom"]
     Data["Rave data directory<br/>SQLite and Tantivy"]
     subgraph Optional["Optional integrations"]
+        Groupware["Calendar, contacts, tasks<br/>CalDAV and CardDAV servers<br/>Google Calendar, People and Tasks APIs via OAuth"]
+        WebPush["Browser / PWA"]
+        Relay["Push relay"]
+        Android["Android app"]
         Tika["Apache Tika"]
         Office["Gotenberg"]
         Matrix["Matrix homeserver"]
@@ -27,6 +31,10 @@ flowchart LR
     Rave <-->|IMAP fetch| Providers
     Rave -->|SMTP submission| SMTP
     Rave --- Data
+    Rave <-->|Sync| Groupware
+    Rave -->|Web Push| WebPush
+    Rave -->|Notifications| Relay
+    Relay -->|FCM| Android
     Rave -->|Extract attachment text| Tika
     Rave -->|Render Office previews| Office
     Rave <-->|Matrix client API| Matrix
