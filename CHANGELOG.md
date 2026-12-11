@@ -6,6 +6,10 @@ version may change configuration or behaviour. Details of each change are in
 
 ## [Unreleased]
 
+### Fixed
+
+- **Copying from chat:** a right-click on selected text in a chat shows the browser's menu (with Copy) instead of the message's actions.
+
 ## [0.13.0] – 2026-12-11
 
 ### Added

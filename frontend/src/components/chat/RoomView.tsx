@@ -384,6 +384,8 @@ function MessageRow({
         if (!canAct) return;
         // A long press on a phone (or a right click): the actions, not the browser's menu.
         if ((e.target as HTMLElement).closest("a, img, video, audio")) return;
+        // Selected text: the browser's menu, to copy it.
+        if (!mobile && window.getSelection()?.toString()) return;
         e.preventDefault();
         if (mobile) actions.setSheetFor(m.event_id);
         else onActions(m.event_id);

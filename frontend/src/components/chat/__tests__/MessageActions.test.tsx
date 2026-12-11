@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { createEvent, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { RoomView } from "../RoomView";
@@ -136,6 +136,25 @@ describe("message actions", () => {
     await waitFor(() => expect(bodies["react $e1"]).toEqual([{ key: "👍" }]));
     fireEvent.click(within(rowOf("message 1")).getAllByTestId("chat-reaction").find((c) => c.dataset.key === "🤣") as HTMLElement);
     await waitFor(() => expect(callsTo(fetchMock, "DELETE", `${ev("$e1")}/reactions?key=${encodeURIComponent("🤣")}`)).toHaveLength(1));
+  });
+
+  it("right-click shows the message's actions, but leaves selected text to the browser's menu", async () => {
+    setup([own(1), msg(2)]);
+    await screen.findByText("message 2");
+    const shown = () => !within(rowOf("message 2")).getByTestId("chat-message-toolbar").className.includes("hidden");
+    expect(shown()).toBe(false);
+
+    const sel = vi.spyOn(window, "getSelection").mockReturnValue({ toString: () => "message 2" } as Selection);
+    const withText = createEvent.contextMenu(rowOf("message 2"));
+    fireEvent(rowOf("message 2"), withText);
+    expect(withText.defaultPrevented).toBe(false);
+    expect(shown()).toBe(false);
+    sel.mockRestore();
+
+    const plain = createEvent.contextMenu(rowOf("message 2"));
+    fireEvent(rowOf("message 2"), plain);
+    expect(plain.defaultPrevented).toBe(true);
+    await waitFor(() => expect(shown()).toBe(true));
   });
 
   it("offers the toolbar in Slack's order and the ⋮ menu's entries", async () => {
