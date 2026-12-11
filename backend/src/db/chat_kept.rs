@@ -1,4 +1,4 @@
-//! Chat messages others deleted, kept on the user's request (V112; Settings
+//! Chat messages others deleted, kept on the user's request (V113; Settings
 //! → Chat → "Keep messages others delete"). See `crate::matrix::index`.
 //!
 //! The homeserver prunes a deleted event's content, so what is kept is
