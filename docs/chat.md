@@ -181,7 +181,9 @@ TELEGRAM_API_ID=1234567
 TELEGRAM_API_HASH=0123456789abcdef0123456789abcdef
 ```
 
-Without them the Telegram bridge is left out.
+Without them the Telegram bridge is left out. The id and hash identify the app (the bridge), not
+a Telegram account: one pair serves every user on the server and every account they sign in with.
+To use a second Telegram account, add it under Settings → Chat → Telegram like the first.
 
 **Adding a bridge later**: add it to `CHAT_BRIDGES` (and so to `COMPOSE_PROFILES`) and run
 `docker compose up -d`. That restarts Rave, which reads the list of bridges when it starts. The
