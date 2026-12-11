@@ -6,6 +6,24 @@ version may change configuration or behaviour. Details of each change are in
 
 ## [Unreleased]
 
+### Added
+
+- **Webhooks.** Each user can add up to five webhooks in Settings → Webhooks: Rave POSTs a small
+  JSON notice to an address of theirs when new mail arrives in the inbox (`message.received`) or a
+  chat message comes (`chat.message.received`, filtered like notifications, by direct messages and
+  mentions, or all). The notice says who, where and when, never the content; a receiver reads the
+  message through MCP with its own agent token. Each request is signed (`X-Rave-Signature`,
+  HMAC-SHA256 over the timestamp and body, a 300-second window) with a secret shown once;
+  failed deliveries are retried for up to a day with growing pauses, one at a time per hook and in
+  order; `410 Gone` or a day of failures turns the hook off with a notice. The settings page has a
+  Test button and a delivery log with Send again. Adding a hook, changing its address, widening
+  its events and making a new secret ask for the password; a password change pauses the hooks.
+  Addresses must be public https (no redirects); `WEBHOOK_ALLOWED_PRIVATE_HOSTS` lets through
+  hosts on the local network, `WEBHOOKS_ENABLED=false` turns webhooks off; off in the demo. Mail
+  filed by Sieve gives no event. New user migration V112. See [docs/webhooks.md](docs/webhooks.md)
+  and the example [`contrib/webhook-mcp-mail`](contrib/webhook-mcp-mail/), which reads new mail
+  over MCP and posts a short summary to a chat room.
+
 ## [0.12.1] – 2026-12-10
 
 ### Added

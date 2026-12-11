@@ -194,6 +194,24 @@ branch (search index, sync, sessions, UI and ports of oxi fixes), and two securi
 - **Unread count on the app icon on Linux**: Chrome ignores web app badges there;
   [`contrib/linux-badge`](../contrib/linux-badge) shows it on the icon in Dash to Panel, Dash to
   Dock, Plank or KDE. It asks Rave with an app token (`--rave`), or counts over IMAP (IDLE) itself.
+- **Webhooks** ([webhooks.md](webhooks.md), Settings → Webhooks): per user, at most 5, in the
+  user database (`webhooks`, `webhook_events`, `webhook_attempts`, V112). Events
+  `message.received` (new inbox mail seen by the IDLE watcher, after the same Sieve and dedupe
+  filtering as push; more than 100 at once give one `burst` log row), `chat.message.received`
+  (a matrix event handler; filter `notify`, `direct_or_mention` or `all`, accounts `main` and
+  `external`) and `webhook.test`. Metadata only. The URL and secret are sealed with `webhook.key`
+  (SecretBox, AAD bound to user and hook); the list shows `scheme://host[:port]` only. Each POST
+  carries `X-Rave-Signature: sha256=HMAC(secret, "<ts>.<body>")`, `X-Rave-Timestamp`,
+  `X-Rave-Delivery` (stable across retries) and, for 24 h after a new secret,
+  `X-Rave-Signature-Previous`. A durable queue per hook (one in flight, in order, 8 server-wide)
+  retries 408/425/429/5xx and network errors after 30 s … 12 h (±20 %, `Retry-After` up to 1 h);
+  410 turns the hook off, other 4xx and 3xx give up after 3 attempts; 10 failures with no success
+  in 24 h turn it off with a Web Push notice. Targets go through the calendar fetcher's SSRF policy
+  (resolved and pinned per connection, no redirects, `WEBHOOK_ALLOWED_PRIVATE_HOSTS`). Creating,
+  a new URL, wider events or options, turning on and a new secret need a recent re-authentication;
+  changes are audited with the MCP activity (`webhook_changed`). A password change pauses the
+  user's hooks, `shutdown_user` too; a hook can be tied to an agent token and is turned off when it
+  is revoked. `WEBHOOKS_ENABLED=false` and `DEMO_MODE` turn it off.
 - **App tokens and the badge API** (Settings → Security → App tokens): tokens for the user's own
   programs, `rave_<id>_<secret>` with 32 random bytes of secret, scope `unread:read` only, at most
   10 per user. They live in the server database (`app_tokens`, V010) with the SHA-256 of the secret,
