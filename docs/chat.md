@@ -98,6 +98,11 @@ and search covers encrypted chats too. The other side of that is in
 
 Keyboard shortcuts for these are in [Keyboard shortcuts](keyboard-shortcuts.md#chat).
 
+**Typing**: "Anna is typing…" shows above the composer, and *typing…* in the chat list, while
+someone in the chat is writing, on the networks whose bridge passes it on (WhatsApp, Signal and
+Telegram among them) and on Matrix. The others see the same when you type; Settings → Chat →
+*Show when I'm typing* turns that off.
+
 **Your own messages** appear as yours. When you write on your phone, the bridge posts the
 message as your Matrix account (double puppeting), not as a stranger with your phone number, and
 in a bridged chat Rave shows your name and picture on that network.
@@ -386,7 +391,7 @@ administrators are in the [stack guide](../deploy/stack/README.md#chat-beta).
   only a code or a password is offered.
 - At most 20 chat accounts run per server (`MATRIX_MAX_CLIENTS`); a user's internal account and
   own Matrix account count as two.
-- No calls, presence (online, last seen) or typing indicators on any network.
+- No calls or presence (online, last seen) on any network.
 - The first message in a chat that was just created may come without a push notification.
 - If more than 5 chats (or over half of them) disappear from the server at once, Rave takes it as
   a server error and removes none of them from the list.

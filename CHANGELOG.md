@@ -6,6 +6,14 @@ version may change configuration or behaviour. Details of each change are in
 
 ## [Unreleased]
 
+### Added
+
+- **Typing in chat.** "Anna is typing…" above the composer and *typing…* in the chat list while
+  someone writes, from Matrix and from the bridges that pass it on; the others see the same while
+  you type (sent at most every 3 seconds, and stopped when you send, clear the field or leave it).
+  Settings → Chat → *Show when I'm typing* turns sending off. The public demo's people type
+  before they post.
+
 ## [0.12.1] – 2026-12-10
 
 ### Added
