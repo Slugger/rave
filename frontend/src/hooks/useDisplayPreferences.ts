@@ -65,6 +65,8 @@ export interface DisplayPreferences {
   chat_layout?: ChatLayoutPref;
   /** Days chat media stay in the server's cache after last opened ("30", "90" default, "365") or "forever". */
   chat_media_retention?: ChatMediaRetention;
+  /** The people in a chat see that the user is typing (default on). */
+  chat_send_typing?: boolean;
 }
 
 interface UpdateDisplayPreferences {
@@ -105,6 +107,7 @@ interface UpdateDisplayPreferences {
   reading_pane_buttons?: ReadingPaneButtons;
   chat_layout?: ChatLayoutPref;
   chat_media_retention?: ChatMediaRetention;
+  chat_send_typing?: boolean;
 }
 
 /** Tabs shown next to Mail on phones until the user chooses (Settings › Mobile). */

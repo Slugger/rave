@@ -92,6 +92,14 @@ pub enum MailEvent {
         room: String,
         kind: String,
     },
+    /// Who is typing in a room now (feature `matrix`): the people the
+    /// homeserver lists, without the user and their own network accounts;
+    /// empty when nobody is. Nothing is stored or notified.
+    #[cfg(feature = "matrix")]
+    ChatTyping {
+        room: String,
+        users: Vec<ChatTypingUser>,
+    },
     /// The user is no longer in a room the chat list had (feature
     /// `matrix`): removed by someone, e.g. a bridge that deleted its portal.
     #[cfg(feature = "matrix")]
@@ -108,6 +116,15 @@ pub enum MailEvent {
         login_id: String,
         step: serde_json::Value,
     },
+}
+
+/// Someone typing in a chat ([`MailEvent::ChatTyping`]).
+#[cfg(feature = "matrix")]
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+pub struct ChatTypingUser {
+    pub user_id: String,
+    /// The display name in the room, else the Matrix ID.
+    pub name: String,
 }
 
 /// Fan-out event bus: per-user broadcast channels.

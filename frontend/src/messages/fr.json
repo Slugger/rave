@@ -1407,6 +1407,11 @@
         "description": "Bulles ou messages compacts, selon le réseau ou toujours",
         "keywords": "chat, discussion, disposition, bulles, compact, messages, slack, whatsapp"
       },
+      "chatTyping": {
+        "label": "Saisie en cours",
+        "description": "Montrer aux autres participants que vous écrivez",
+        "keywords": "chat, écrire, saisie, indicateur, confidentialité, typing"
+      },
       "chatNotifications": {
         "label": "Notifications de chat",
         "description": "Notifications des nouveaux messages de chat, par réseau",
@@ -1992,6 +1997,8 @@
       "layoutAuto": "Automatique (selon le réseau)",
       "layoutBubbles": "Bulles",
       "layoutCompact": "Compacte",
+      "sendTyping": "Montrer quand j'écris",
+      "sendTypingDescription": "Les autres participants voient que vous écrivez, sur les réseaux qui l'affichent",
       "mediaRetention": "Conserver les médias",
       "mediaRetentionDescription": "Les images et fichiers ouverts dans le chat sont gardés un moment sur ce serveur pour s'ouvrir plus vite la fois suivante. Ceux qui n'ont pas été ouverts depuis cette durée sont retirés du cache ; la discussion les garde.",
       "retention30": "30 jours",
@@ -3631,6 +3638,10 @@
     "loadingOlder": "Chargement des messages précédents…",
     "beginning": "Début de la conversation",
     "composerPlaceholder": "Écrire un message",
+    "typingOne": "{name} écrit…",
+    "typingTwo": "{first} et {second} écrivent…",
+    "typingMany": "{name} et {count, plural, one {# autre} other {# autres}} écrivent…",
+    "typingShort": "écrit…",
     "send": "Envoyer",
     "sendFailed": "Envoi impossible : {error}",
     "sending": "Envoi…",

@@ -61,6 +61,7 @@ use matrix_sdk::ruma::events::room::member::{MembershipState, StrippedRoomMember
 use matrix_sdk::ruma::events::room::message::OriginalSyncRoomMessageEvent;
 use matrix_sdk::ruma::events::reaction::OriginalSyncReactionEvent;
 use matrix_sdk::ruma::events::room::redaction::OriginalSyncRoomRedactionEvent;
+use matrix_sdk::ruma::events::typing::SyncTypingEvent;
 use matrix_sdk::event_handler::RawEvent;
 use matrix_sdk::ruma::events::{AnySyncMessageLikeEvent, AnySyncTimelineEvent};
 use matrix_sdk::ruma::{MilliSecondsSinceUnixEpoch, OwnedRoomId, RoomId};
@@ -760,6 +761,23 @@ impl MatrixManager {
                         return;
                     }
                     bus.publish(&user, MailEvent::ChatTimelineChange { room: room.room_id().to_string(), kind: "redaction".into() }).await;
+                }
+            });
+        }
+
+        // Who is typing, to the user's WebSocket (an empty list when nobody
+        // is): not the user, nor their own network accounts.
+        {
+            let (bus, user, meta) = (self.event_bus.clone(), user.to_string(), meta.clone());
+            client.add_event_handler(move |ev: SyncTypingEvent, room: Room| {
+                let (bus, user, meta) = (bus.clone(), user.clone(), meta.clone());
+                async move {
+                    let ids = crate::routes::chat_typing::typing_users(ev.content.user_ids.iter().map(|u| u.as_str()), |id| meta.is_own(id));
+                    let mut users = Vec::with_capacity(ids.len());
+                    for id in ids {
+                        users.push(crate::realtime::events::ChatTypingUser { user_id: id.to_string(), name: meta.sender_name(&room, id).await });
+                    }
+                    bus.publish(&user, MailEvent::ChatTyping { room: room.room_id().to_string(), users }).await;
                 }
             });
         }

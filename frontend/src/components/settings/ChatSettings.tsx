@@ -169,8 +169,8 @@ function MoreNetworks({ have }: { have: string[] }) {
 
 /**
  * How messages are laid out: per network (bubbles for phone networks, compact
- * for Slack and Matrix), or always one way; and how long opened media stay in
- * the server's cache.
+ * for Slack and Matrix), or always one way; whether the others see the user
+ * typing; and how long opened media stay in the server's cache.
  */
 function LayoutSetting() {
   const t = useTranslations("settings.chat");
@@ -188,6 +188,13 @@ function LayoutSetting() {
             { value: "compact", label: t("layoutCompact") },
           ]}
           onChange={(chat_layout) => save({ chat_layout })}
+        />
+      </SettingsRow>
+      <SettingsRow id="setting-chat-typing" label={t("sendTyping")} description={t("sendTypingDescription")}>
+        <Switch
+          aria-label={t("sendTyping")}
+          checked={prefs?.chat_send_typing !== false}
+          onChange={(chat_send_typing) => save({ chat_send_typing })}
         />
       </SettingsRow>
       <SettingsRow id="setting-chat-media-retention" label={t("mediaRetention")} description={t("mediaRetentionDescription")}>

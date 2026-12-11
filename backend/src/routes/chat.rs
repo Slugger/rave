@@ -125,7 +125,9 @@
 //!   `ChatRoomUpdate {room: Room}` when what the list shows of a room changed
 //!   (at most one per room and second); `ChatBridgeLogin {bridge, login_id,
 //!   step}`; `ChatTimelineChange {room, kind}` when a reaction came or went
-//!   (`reaction`) or a message was deleted (`redaction`).
+//!   (`reaction`) or a message was deleted (`redaction`); `ChatTyping {room,
+//!   users}` (see [`super::chat_typing`]).
+//! - `PUT /rooms/{id}/typing` `{typing}`: see [`super::chat_typing`].
 //! - Reactions, edits, deletions, forwarding, marked unread and saved
 //!   messages: see [`super::chat_actions`].
 //! - `POST /direct {user_id, room}` → `{room, created, joined}`: the

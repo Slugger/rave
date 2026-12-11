@@ -1407,6 +1407,11 @@
         "description": "Bubbles or compact messages, per network or always",
         "keywords": "chat, layout, bubbles, compact, messages, slack, whatsapp"
       },
+      "chatTyping": {
+        "label": "Typing",
+        "description": "Show the people in a chat that you are typing",
+        "keywords": "chat, typing, indicator, privacy, writing"
+      },
       "chatNotifications": {
         "label": "Chat notifications",
         "description": "Notifications for new chat messages, per network",
@@ -1992,6 +1997,8 @@
       "layoutAuto": "Automatic (per network)",
       "layoutBubbles": "Bubbles",
       "layoutCompact": "Compact",
+      "sendTyping": "Show when I'm typing",
+      "sendTypingDescription": "The people in a chat see that you are typing, on the networks that show it",
       "mediaRetention": "Keep media",
       "mediaRetentionDescription": "Pictures and files you open in chat are kept on this server for a while so they open faster next time. Files not opened for this long are removed from the cache; the chat itself keeps them.",
       "retention30": "30 days",
@@ -3631,6 +3638,10 @@
     "loadingOlder": "Loading older messages…",
     "beginning": "Start of the conversation",
     "composerPlaceholder": "Write a message",
+    "typingOne": "{name} is typing…",
+    "typingTwo": "{first} and {second} are typing…",
+    "typingMany": "{name} and {count, plural, one {# other} other {# others}} are typing…",
+    "typingShort": "typing…",
     "send": "Send",
     "sendFailed": "Could not send: {error}",
     "sending": "Sending…",

@@ -13,6 +13,11 @@ version may change configuration or behaviour. Details of each change are in
   for them everywhere (list, messages, notifications, mentions, search). It works for people a
   network shows without a number, such as WhatsApp contacts with a hidden number. The menu also
   offers Send mail when the contact has an address, and the contact's card gets Open chat.
+- **Typing in chat.** "Anna is typing…" above the composer and *typing…* in the chat list while
+  someone writes, from Matrix and from the bridges that pass it on; the others see the same while
+  you type (sent at most every 3 seconds, and stopped when you send, clear the field or leave it).
+  Settings → Chat → *Show when I'm typing* turns sending off. The public demo's people type
+  before they post.
 
 ### Security
 

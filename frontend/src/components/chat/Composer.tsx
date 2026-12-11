@@ -47,6 +47,7 @@ import {
 import { foldName, mentionMatches, roomTitle } from "@/lib/chat";
 import { formatFileSize } from "@/lib/i18n/format";
 import { useTranslations } from "@/lib/i18n";
+import { useTypingNotice } from "@/hooks/useChatTyping";
 import { cn } from "@/lib/utils";
 import type { ChatMember, ChatMessage, ChatRoom } from "@/types/chat";
 import { ChatAvatar } from "./ChatAvatar";
@@ -457,6 +458,8 @@ export function Composer({
   const allowed = useMemo(() => allowedFormats(room.features), [room.features]);
   const [text, setText] = useState(initialText ?? "");
   const [mentions, setMentions] = useState<Mention[]>(initialMentions ?? []);
+  // "Typing…" for the others in the room (not while editing a message).
+  const typingNotice = useTypingNotice(room.id, text, !editMode);
   const [focused, setFocused] = useState(false);
   const [formatBar, setFormatBarState] = useState(readFormatBar);
   const setFormatBar = (f: (open: boolean) => boolean) =>
@@ -780,6 +783,7 @@ export function Composer({
           onBlur={() => {
             setFocused(false);
             setSelBar(null);
+            typingNotice.stop();
           }}
           rows={1}
           placeholder={placeholder}

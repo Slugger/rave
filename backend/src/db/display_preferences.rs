@@ -51,6 +51,9 @@ pub const CHAT_MEDIA_RETENTION_CHOICES: &[&str] = &["30", "90", "365", "forever"
 pub const DEFAULT_CHAT_MEDIA_RETENTION: &str = "90";
 const META_CHAT_MEDIA_RETENTION: &str = "display.chat_media_retention";
 const META_INBOX_BY_ACCOUNT: &str = "display.inbox_by_account";
+/// Whether the people in a chat see that the user is typing (Settings →
+/// Chat, default on). In `user_meta`.
+const META_CHAT_SEND_TYPING: &str = "display.chat_send_typing";
 
 /// Checks a sender image source list ("" = none) and returns it in canonical order.
 fn normalize_sender_images(value: &str) -> Result<String, String> {
@@ -96,6 +99,7 @@ fn with_meta(conn: &Connection, mut prefs: DisplayPreferences) -> Result<Display
         .unwrap_or_else(|| DEFAULT_CHAT_LAYOUT.to_string());
     prefs.chat_media_retention = chat_media_retention(conn)?;
     prefs.inbox_by_account = meta_get(conn, META_INBOX_BY_ACCOUNT)?.is_none_or(|v| v != "0");
+    prefs.chat_send_typing = chat_send_typing(conn)?;
     Ok(prefs)
 }
 
@@ -104,6 +108,11 @@ pub fn chat_media_retention(conn: &Connection) -> Result<String, String> {
     Ok(meta_get(conn, META_CHAT_MEDIA_RETENTION)?
         .filter(|v| CHAT_MEDIA_RETENTION_CHOICES.contains(&v.as_str()))
         .unwrap_or_else(|| DEFAULT_CHAT_MEDIA_RETENTION.to_string()))
+}
+
+/// Whether the user's typing is shown to the people in a chat (default on).
+pub fn chat_send_typing(conn: &Connection) -> Result<bool, String> {
+    Ok(meta_get(conn, META_CHAT_SEND_TYPING)?.is_none_or(|v| v != "0"))
 }
 
 /// The sender image sources chosen (see SENDER_IMAGE_SOURCES).
@@ -190,6 +199,8 @@ pub struct DisplayPreferences {
     /// The inbox's mail per connected account, as entries under it in the
     /// folder tree (default on).
     pub inbox_by_account: bool,
+    /// The people in a chat see that the user is typing (default on).
+    pub chat_send_typing: bool,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -251,6 +262,8 @@ pub struct UpdateDisplayPreferences {
     pub chat_media_retention: Option<String>,
     #[serde(default)]
     pub inbox_by_account: Option<bool>,
+    #[serde(default)]
+    pub chat_send_typing: Option<bool>,
 }
 
 fn deserialize_animation_mode_field<'de, D>(
@@ -341,6 +354,7 @@ pub fn get_preferences(conn: &Connection) -> Result<DisplayPreferences, String> 
                 chat_layout: String::new(),
                 chat_media_retention: String::new(),
                 inbox_by_account: true,
+                chat_send_typing: true,
             })
         },
     );
@@ -384,6 +398,7 @@ pub fn get_preferences(conn: &Connection) -> Result<DisplayPreferences, String> 
             chat_layout: String::new(),
             chat_media_retention: String::new(),
             inbox_by_account: true,
+            chat_send_typing: true,
         }),
         Err(e) => Err(format!("Failed to get display preferences: {e}")),
     }?;
@@ -616,6 +631,7 @@ pub fn update_preferences(
         (META_LIST_AVATARS_PHONE, data.list_avatars_phone),
         (META_LIST_AVATARS_WIDE, data.list_avatars_wide),
         (META_INBOX_BY_ACCOUNT, data.inbox_by_account),
+        (META_CHAT_SEND_TYPING, data.chat_send_typing),
     ] {
         if let Some(on) = value {
             meta_set(conn, key, if on { "1" } else { "0" })?;
@@ -1451,6 +1467,19 @@ mod tests {
         assert_eq!(get_preferences(&conn).unwrap().chat_layout, "compact", "a rejected value changes nothing");
         assert_eq!(set("bubbles").unwrap().chat_layout, "bubbles");
         assert_eq!(set("auto").unwrap().chat_layout, "auto");
+    }
+
+    #[test]
+    fn chat_send_typing_defaults_to_on_and_is_kept_in_user_meta() {
+        let conn = crate::db::pool::open_test_db();
+        assert!(get_preferences(&conn).unwrap().chat_send_typing, "on by default");
+        assert!(chat_send_typing(&conn).unwrap());
+        let set = |on: bool| update_preferences(&conn, &UpdateDisplayPreferences { chat_send_typing: Some(on), ..Default::default() });
+        assert!(!set(false).unwrap().chat_send_typing);
+        let prefs = update_preferences(&conn, &UpdateDisplayPreferences { theme: Some("dark".into()), ..Default::default() }).unwrap();
+        assert!(!prefs.chat_send_typing, "other updates leave it alone");
+        assert!(!chat_send_typing(&conn).unwrap());
+        assert!(set(true).unwrap().chat_send_typing);
     }
 
     #[test]

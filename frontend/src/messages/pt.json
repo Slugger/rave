@@ -1407,6 +1407,11 @@
         "description": "Balões ou mensagens compactas, por rede ou sempre",
         "keywords": "chat, conversa, layout, balões, compacto, mensagens, slack, whatsapp"
       },
+      "chatTyping": {
+        "label": "A escrever",
+        "description": "Mostrar aos outros no chat que está a escrever",
+        "keywords": "chat, escrever, indicador, privacidade, typing"
+      },
       "chatNotifications": {
         "label": "Notificações de chat",
         "description": "Notificações de novas mensagens de chat, por rede",
@@ -1992,6 +1997,8 @@
       "layoutAuto": "Automático (por rede)",
       "layoutBubbles": "Balões",
       "layoutCompact": "Compacto",
+      "sendTyping": "Mostrar quando estou a escrever",
+      "sendTypingDescription": "Os outros no chat veem que está a escrever, nas redes que o mostram",
       "mediaRetention": "Manter multimédia",
       "mediaRetentionDescription": "As imagens e ficheiros que abre no chat ficam algum tempo neste servidor para abrirem mais depressa da próxima vez. Os que não forem abertos durante este tempo saem da cache; a conversa mantém-nos.",
       "retention30": "30 dias",
@@ -3631,6 +3638,10 @@
     "loadingOlder": "A carregar mensagens anteriores…",
     "beginning": "Início da conversa",
     "composerPlaceholder": "Escreva uma mensagem",
+    "typingOne": "{name} está a escrever…",
+    "typingTwo": "{first} e {second} estão a escrever…",
+    "typingMany": "{name} e {count, plural, one {# outro} other {# outros}} estão a escrever…",
+    "typingShort": "a escrever…",
     "send": "Enviar",
     "sendFailed": "Não foi possível enviar: {error}",
     "sending": "A enviar…",
