@@ -132,7 +132,20 @@ async fn first_connection_fetches_only_new_mail_and_appends_with_internaldate() 
     assert_eq!(appended.len(), 1);
     let (folder, raw, flags, date) = &appended[0];
     assert_eq!(folder, "INBOX");
-    assert!(raw.starts_with(b"X-Rave-Fetched-From: Gmail\r\nFrom: Sender"));
+    // The account's name, then the delivery's trust token, which the ledger keeps.
+    let text = String::from_utf8_lossy(raw).to_string();
+    let token = text.strip_prefix("X-Rave-Fetched-From: Gmail\r\nX-Rave-Fetch-Token: ").and_then(|r| r.split_once("\r\n")).map(|(t, rest)| {
+        assert!(rest.starts_with("From: Sender"), "{text}");
+        t.to_string()
+    });
+    let token = token.unwrap_or_else(|| panic!("{text}"));
+    assert_eq!(token.len(), 32);
+    let stored: Option<String> = db::pool::with_user_db(&svc.db, USER, |c| {
+        Ok(c.query_row("SELECT trust_token FROM fetch_ledger WHERE message_key = '<new@x>'", [], |r| r.get(0)).unwrap())
+    })
+    .await
+    .unwrap();
+    assert_eq!(stored.as_deref(), Some(token.as_str()));
     assert_eq!(flags, &vec!["\\Seen".to_string()], "only \\Seen, \\Flagged and \\Answered carry over");
     let d = date.as_deref().unwrap();
     assert!(d.starts_with('"') && d.ends_with('"') && d.len() == 28, "INTERNALDATE kept: {d}");
@@ -188,7 +201,7 @@ async fn backfill_skips_mail_already_here() {
     let header = crate::imap::client::ImapMessageHeader {
         uid: 1, subject: None, from: vec![crate::imap::client::EmailAddress { name: None, address: from }], to: vec![],
         date: None, date_epoch: date, flags: vec![], has_attachments: false, size, message_id: Some("<searched@x>".into()),
-        in_reply_to: None, references: None, cc: vec![], reaction: None, fetched_from: None, delivered_to: vec![],
+        in_reply_to: None, references: None, cc: vec![], reaction: None, fetched_from: None, delivered_to: vec![], arrived: None,
     };
     let local = Arc::new(MockImapClient::new().with_server_message_id("Archive", "<searched@x>").with_headers(vec![header]));
     let svc = service_with(Arc::clone(&e.db), remote.clone(), None, local.clone());

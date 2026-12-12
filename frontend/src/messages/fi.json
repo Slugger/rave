@@ -2463,7 +2463,11 @@
     "jobDone": "{action}: {done}/{total} valmis",
     "jobStopped": "{action}: pysäytetty, {done}/{total} tehty",
     "jobStop": "Pysäytä",
-    "jobStopping": "Pysäytetään…"
+    "jobStopping": "Pysäytetään…",
+    "setChanged": "{count, plural, one {Valinta on muuttunut: siinä on nyt # viesti. Jatketaanko?} other {Valinta on muuttunut: siinä on nyt # viestiä. Jatketaanko?}}",
+    "goOn": "Jatka",
+    "partlyUndoable": "Kumoa voi siirtää takaisin {count}/{total}",
+    "notUndoable": "Palvelin ei kertonut, minne viestit siirtyivät, joten siirtoa ei voi kumota"
   },
   "snooze": {
     "laterToday": "Myöhemmin tänään",
@@ -3101,6 +3105,8 @@
       "tagJobBusy": "Toinen tunnistetyö on vielä käynnissä. Odota sen valmistumista tai peruuta se kohdassa Asetukset → Tunnisteet.",
       "bulkJobBusy": "Toinen monen viestin toiminto on vielä käynnissä. Odota sitä tai pysäytä se.",
       "deleteNotConfirmed": "Pysyvä poisto vaatii vahvistuksesi ja koskee vain roskakoria.",
+      "bulkSetChanged": "Valinta on muuttunut sen jälkeen, kun valitsit sen: siinä on nyt {detail} viestiä.",
+      "bulkFolderRenumbered": "Sähköpostipalvelin numeroi kansion {detail} viestit uudelleen. Valitse viestit uudelleen.",
       "folderNotArchivable": "”{detail}” on vakiokansio, eikä sitä voi arkistoida tunnisteiksi tai palauttaa siihen",
       "archiveFolderMissing": "Arkistokansiota ei ole",
       "calendarRecurrenceInvalid": "Toistoasetukset hylättiin: {detail}",
@@ -3345,6 +3351,7 @@
       "picked": "{count}/{total} valittu",
       "pickAll": "Valitse kaikki",
       "pickNone": "Poista valinnat",
+      "mergeNote": "Kortti, jonka yhteystieto on jo täällä, täydentää vain puuttuvat tiedot; mitään ei korvata.",
       "add": "{count, plural, =0 {Lisää} one {Lisää # yhteystieto} other {Lisää # yhteystietoa}}",
       "added": "{count, plural, one {# yhteystieto lisätty} other {# yhteystietoa lisätty}}",
       "someFailed": "{count, plural, one {# yhteystietoa ei voitu lisätä} other {# yhteystietoa ei voitu lisätä}}",

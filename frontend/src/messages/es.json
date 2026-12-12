@@ -2463,7 +2463,11 @@
     "jobDone": "{action}: {done} de {total} hechos",
     "jobStopped": "{action}: detenido tras {done} de {total}",
     "jobStop": "Detener",
-    "jobStopping": "Deteniendo…"
+    "jobStopping": "Deteniendo…",
+    "setChanged": "{count, plural, one {La selección ha cambiado: ahora tiene # mensaje. ¿Continuar?} other {La selección ha cambiado: ahora tiene # mensajes. ¿Continuar?}}",
+    "goOn": "Continuar",
+    "partlyUndoable": "Deshacer puede devolver {count} de {total}",
+    "notUndoable": "El servidor no indicó adónde fueron los mensajes, así que este movimiento no se puede deshacer"
   },
   "snooze": {
     "laterToday": "Más tarde hoy",
@@ -3101,6 +3105,8 @@
       "tagJobBusy": "Todavía hay otra tarea de etiquetas en curso. Espera o cancélala en Configuración → Etiquetas.",
       "bulkJobBusy": "Otra acción sobre muchos mensajes sigue en curso. Espera a que termine o detenla.",
       "deleteNotConfirmed": "Eliminar definitivamente requiere tu confirmación y solo se aplica a la papelera.",
+      "bulkSetChanged": "La selección ha cambiado desde que la elegiste: ahora tiene {detail} mensajes.",
+      "bulkFolderRenumbered": "El servidor de correo renumeró los mensajes de {detail}. Vuelve a seleccionar los mensajes.",
       "folderNotArchivable": "«{detail}» es una carpeta estándar y no se puede archivar como etiquetas ni restaurar en ella",
       "archiveFolderMissing": "No hay carpeta de archivo",
       "calendarRecurrenceInvalid": "Se rechazó la configuración de repetición: {detail}",
@@ -3345,6 +3351,7 @@
       "picked": "{count} de {total} elegidos",
       "pickAll": "Elegir todos",
       "pickNone": "No elegir ninguno",
+      "mergeNote": "Una tarjeta cuyo contacto ya existe solo completa lo que le falta; no se reemplaza nada.",
       "add": "{count, plural, =0 {Añadir} one {Añadir # contacto} other {Añadir # contactos}}",
       "added": "{count, plural, one {# contacto añadido} other {# contactos añadidos}}",
       "someFailed": "{count, plural, one {No se pudo añadir # contacto} other {No se pudieron añadir # contactos}}",
