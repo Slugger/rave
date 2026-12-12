@@ -15,16 +15,19 @@ import {
 } from "@/hooks/useChatActions";
 import { useQueryClient } from "@tanstack/react-query";
 import { defaultTaskList, useCreateTask } from "@/hooks/useTasks";
-import { apiGet } from "@/lib/api";
+import { confirmDialog } from "@/components/shared/ConfirmDialog";
+import { apiPost, apiGet } from "@/lib/api";
 import type { TaskList } from "@/types/task";
 import { errorMessage } from "@/lib/apiErrors";
 import {
   canDelete,
   canEdit,
+  inParts,
   matrixToLink,
   raveMessageLink,
   reactionAllowed,
   reactionLimit,
+  removeInParts,
   roomTakes,
   sharesMatrixLinks,
   taskDue,
@@ -116,10 +119,11 @@ export function useMessageActions({
     ui.setViewMode("tasks");
   };
 
-  const makeTask = (m: ChatMessage, d: ChatTaskDraft) => {
+  const makeTask = (m: ChatMessage, d: ChatTaskDraft, reminder = false) => {
     createTask.mutate(
       {
         list_id: d.listId,
+        ...(reminder ? { chat_reminder: true } : {}),
         title: d.title,
         notes: taskNotes(m),
         ...(d.due ? { due: taskDue(d.due), due_all_day: false, reminder_minutes: 0 } : {}),
@@ -144,7 +148,7 @@ export function useMessageActions({
           toast.error(t("noTaskList"));
           return;
         }
-        makeTask(m, { title: taskTitle(textOf(m)) || t("chatMessage"), due: at, listId: list.id });
+        makeTask(m, { title: taskTitle(textOf(m)) || t("chatMessage"), due: at, listId: list.id }, true);
       })
       .catch((e: unknown) => toast.error(errorMessage(e)));
   };
@@ -158,11 +162,56 @@ export function useMessageActions({
     useComposeStore.setState({ subject: taskTitle(textOf(m), 78), body: isHtml ? textToHtml(body) : body });
   };
 
+  const [selected, setSelected] = useState<Set<string> | null>(null);
+  const [removing, setRemoving] = useState(false);
+  const toggleSelection = (id: string) => {
+    setSelected((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  };
+
+  const removeSelected = async () => {
+    if (!selected?.size || removing) return;
+    setRemoving(true);
+    try {
+      const path = "/chat/messages/remove";
+      const ids = Array.from(selected);
+      const tasks: { id: string; title: string; reminder: boolean }[] = [];
+      for (const part of inParts(ids)) {
+        const preview = await apiPost<{ tasks: typeof tasks }>(path, { room: room.id, event_ids: part, preview: true });
+        tasks.push(...preview.tasks);
+      }
+      const review: string[] = [];
+      for (const task of tasks) {
+        if (!task.reminder && await confirmDialog({
+          message: t("removeLinkedTask", { title: task.title }), confirmLabel: t("removeLocal"), destructive: true,
+        })) review.push(task.id);
+      }
+      if (!await confirmDialog({
+        message: t("confirmLocal", { count: selected.size }), confirmLabel: t("removeLocal"), destructive: true,
+      })) return;
+      const { left, error } = await removeInParts(ids, (part) =>
+        apiPost<{ failed: string[] }>(path, { room: room.id, event_ids: part, tasks: review }));
+      setSelected(left.length ? new Set(left) : null);
+      await qc.invalidateQueries({ predicate: ({ queryKey }) => /chat|task|board|search/i.test(String(queryKey[0])) });
+      if (error) throw error;
+      if (left.length) toast.error(t("removeFailedCount", { count: left.length }));
+    } catch (err) {
+      toast.error(t("deleteFailed", { error: errorMessage(err) }));
+    } finally {
+      setRemoving(false);
+    }
+  };
+
   const handlersFor = (m: ChatMessage): MessageHandlers => {
     const shown = m.kind !== "redacted" && !m.kind.startsWith("utd");
     const key = `${room.id} ${m.event_id}`;
     const saved = !!savedIds.data?.has(key);
     return {
+      select: () => setSelected(new Set([m.event_id])),
       react: shown && roomTakes(features, "reaction") ? (k) => toggleReaction(m, k) : null,
       thread: shown && onThread ? () => onThread(m) : null,
       reply: shown && onReply ? () => onReply(m) : null,
@@ -217,7 +266,7 @@ export function useMessageActions({
   useEffect(() => {
     handlersRef.current = handlersFor;
   });
-  const busy = !!forwardFor || !!taskFor || !!deleteFor || !!editing || !!sourceFor;
+  const busy = !!selected || !!forwardFor || !!taskFor || !!deleteFor || !!editing || !!sourceFor;
   useEffect(() => {
     if (busy) return;
     const onKey = (e: KeyboardEvent) => {
@@ -300,6 +349,18 @@ export function useMessageActions({
 
   return {
     handlersFor,
+    selected,
+    toggleSelection,
+    selectionBar: selected && (
+      <div className="flex flex-wrap items-center justify-center gap-3 border-t bg-background p-2 text-sm">
+        <span aria-live="polite">{t("selectionCount", { count: selected.size })}</span>
+        <button disabled={removing} onClick={() => setSelected(null)}>{t("cancel")}</button>
+        <button className="rounded-md bg-destructive px-3 py-2 text-white disabled:opacity-50" disabled={!selected.size || removing} onClick={() => void removeSelected()}>
+          {t("removeLocal")}
+        </button>
+      </div>
+    ),
+    removing,
     toggleReaction,
     editing,
     startEdit: setEditing,

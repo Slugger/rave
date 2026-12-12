@@ -447,6 +447,7 @@ impl Indexer {
     /// Kept messages (others deleted them, the homeserver no longer has
     /// their text) back into a new index, so search finds them again.
     async fn restore_kept(&self) {
+        let _guard = history_lock(&self.user, self.acct()).await;
         let account = self.acct();
         let rows = match db::pool::with_user_db(&self.db, &self.user, move |c| chat_kept::all(c, account)).await {
             Ok(r) if !r.is_empty() => r,
@@ -572,6 +573,12 @@ impl Indexer {
             return Ok(());
         }
         let tika = crate::search::tika::global().cloned();
+        let _guard = history_lock(&self.user, self.acct()).await;
+        let hidden = removed_or_empty(&self.user, &self.client).await;
+        let ops: Vec<_> = ops.into_iter().filter(|op| match op {
+            Op::Upsert { doc, .. } => !hidden.contains(&(doc.room.clone(), doc.event_id.clone())),
+            Op::Delete { room, event_id, .. } | Op::Utd { room, event_id, .. } => !hidden.contains(&(room.clone(), event_id.clone())),
+        }).collect();
         let keep = self.keeps(&ops).await;
         let already = self.already_kept(&ops).await;
         let mut upserts = Vec::new();
@@ -1198,6 +1205,52 @@ pub async fn forget(user: &str, account: Account, other_connected: bool) {
     }
 }
 
+// Serialize removal with both paths that can repopulate the index.
+// Each user's account has its own lock, independent of other users.
+static WRITES: LazyLock<std::sync::Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>> = LazyLock::new(Default::default);
+
+pub async fn history_lock(user: &str, account: &str) -> tokio::sync::OwnedMutexGuard<()> {
+    let lock = WRITES.lock().unwrap_or_else(|e| e.into_inner()).entry(format!("{user}|{account}")).or_default().clone();
+    lock.lock_owned().await
+}
+
+pub type Removed = std::collections::HashSet<(String, String)>;
+
+pub async fn removed(user: &str, client: &Client) -> Result<Removed, String> {
+    let db = DB.get().ok_or("Chat database unavailable")?;
+    let identity = client.user_id().ok_or("Chat identity unavailable")?.to_string();
+    db::pool::with_user_db(db, user, move |conn| {
+        let mut stmt = conn.prepare("SELECT room,event FROM chat_removed WHERE identity=?").map_err(|e| e.to_string())?;
+        stmt.query_map([identity], |row| Ok((row.get(0)?, row.get(1)?))).map_err(|e| e.to_string())?
+            .collect::<Result<Removed, _>>().map_err(|e| e.to_string())
+    }).await
+}
+
+/// [`removed`] for reading: a hide list that cannot be read counts as
+/// empty (logged), so the room list, the timeline and indexing go on rather
+/// than fail. Removing messages reads it strictly.
+pub async fn removed_or_empty(user: &str, client: &Client) -> Removed {
+    fail_open(user, removed(user, client).await)
+}
+
+fn fail_open(user: &str, hidden: Result<Removed, String>) -> Removed {
+    hidden.unwrap_or_else(|e| {
+        tracing::warn!(user = %short(user), error = %e, "Chat: removed messages unreadable, showing all");
+        Removed::new()
+    })
+}
+
+pub fn remove_indexed(user: &str, account: &str, room: &str, ids: &[String]) -> Result<(), String> {
+    let engine = ENGINE.get().ok_or("Chat search unavailable")?;
+    if engine.has_chat_index(user) {
+        let ix = engine.open_chat_index(user)?;
+        let removals: Vec<_> = ids.iter().filter(|id| ix.get(account, id).is_some_and(|doc| doc.room == room))
+            .map(|id| Removal { account: account.into(), room: room.into(), event_id: id.clone() }).collect();
+        ix.apply_if(Vec::new(), &removals, &|| true)?;
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1313,5 +1366,12 @@ mod tests {
         *GENERATIONS.lock().unwrap().entry("user-gen-test|main".into()).or_default() += 1;
         assert!(!current());
         assert_eq!(generation("user-gen-test", "external"), 0);
+    }
+
+    #[test]
+    fn unreadable_hide_list_reads_as_empty() {
+        let hidden: Removed = [("!r:example.com".to_string(), "$e".to_string())].into();
+        assert_eq!(fail_open("user", Ok(hidden.clone())), hidden);
+        assert!(fail_open("user", Err("database locked".into())).is_empty());
     }
 }
