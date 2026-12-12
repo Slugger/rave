@@ -4179,6 +4179,9 @@
       "keyboardHint": "Press [ or ] to move the card to the column before or after, Alt+Up or Alt+Down to move it within its column.",
       "checklist": "{done} of {total} done",
       "commentCount": "{count, plural, one {# comment} other {# comments}}",
+      "searchResults": "Search results",
+      "searchCount": "{count, plural, one {# card matches} other {# cards match}}",
+      "searchNone": "No cards match",
       "readOnly": "Read-only: cards cannot be moved."
     },
     "comments": {
@@ -4409,6 +4412,7 @@
       "narrow": "{count, plural, one {# more: type to narrow the list} other {# more: type to narrow the list}}",
       "saved": "Saved",
       "undo": "Undo",
+      "undoStale": "Not undone: it was changed again since.",
       "open": "Open",
       "status": "Status",
       "statusIs": "Status: {status}. Change",
