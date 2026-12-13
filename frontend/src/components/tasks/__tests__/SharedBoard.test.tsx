@@ -5,7 +5,7 @@ import { renderWithIntl } from "@/test/intl";
 import { useUiStore } from "@/stores/useUiStore";
 import { ApiRequestError } from "@/lib/apiErrors";
 import { applyBoardUpdate } from "@/hooks/useBoards";
-import type { Board, BoardMembers, TaskList, TaskListShared } from "@/types/task";
+import type { Board, BoardMembers, TaskChange, TaskList, TaskListShared } from "@/types/task";
 import { TasksPanel } from "../TasksPanel";
 
 const api = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn(), put: vi.fn(), patch: vi.fn(), del: vi.fn() }));
@@ -48,6 +48,10 @@ const boardList = (s: TaskListShared, can_write = true): TaskList => ({
 
 /** Who the board's card is assigned to; the tasks route serves the card too when set. */
 let cardAssignees: string[] = [];
+/** What someone else changed on the card since the user last looked. */
+let cardChange: TaskChange | null = null;
+/** A second card in the To do column, one nobody else changed. */
+let otherCard = false;
 
 function board(s: TaskListShared, can_write = true): Board {
   return {
@@ -87,7 +91,39 @@ function board(s: TaskListShared, can_write = true): Board {
         order_key: "a0",
         archived: false,
         pending: true,
+        change: cardChange,
       },
+      ...(otherCard
+        ? [
+            {
+              id: "c2",
+              list_id: 9,
+              uid: "bcdefghijklmnopq",
+              title: "Water roses",
+              notes: "",
+              due: null,
+              due_all_day: false,
+              due_zone: null,
+              priority: 0,
+              completed: false,
+              completed_at: null,
+              parent_id: null,
+              reminder_minutes: null,
+              mail: null,
+              created_at: null,
+              updated_at: null,
+              can_write,
+              position: 1,
+              assignees: [],
+              assigned_to_me: false,
+              column: "todo",
+              order_key: "a1",
+              archived: false,
+              pending: false,
+              change: null,
+            },
+          ]
+        : []),
     ],
     shared: s,
   };
@@ -134,7 +170,9 @@ describe("shared boards", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     cardAssignees = [];
-    act(() => useUiStore.setState({ taskListId: 9, taskId: null, viewMode: "tasks" }));
+    cardChange = null;
+    otherCard = false;
+    act(() => useUiStore.setState({ taskListId: 9, taskId: null, viewMode: "tasks", boardChangedFocus: null }));
   });
 
   it("shows who a card is assigned to, filters the user's cards and assigns members in the card's panel", async () => {
@@ -153,6 +191,112 @@ describe("shared boards", () => {
     expect(within(field).getByRole("option", { name: /^Bo/ }).getAttribute("aria-selected")).toBe("true");
     fireEvent.click(within(field).getByRole("option", { name: /^Ann \(you\)/ }));
     await waitFor(() => expect(api.patch).toHaveBeenCalledWith("/tasks/c1", { assignees: ["@bo:chat.example.com", "@ann:chat.example.com"] }));
+  });
+
+  it("marks a card others changed, counts it on its column, and clears it when opened or all are seen", async () => {
+    cardChange = { new: false, assigned: false, moved_from: "done", comments: 2, edited: false, by: "@bo:chat.example.com", agent: false, at: 1 };
+    api.post.mockResolvedValue({ seen: true });
+    setup(shared({ changed: 1 }));
+    const card = await screen.findByTestId("board-card");
+    const mark = within(card).getByTestId("card-change");
+    await waitFor(() => expect(mark.getAttribute("title")).toBe("Moved from Done · 2 new comments, by Bo"));
+    const todo = screen.getAllByTestId("board-column").find((c) => c.dataset.column === "todo")!;
+    expect(within(todo).getByTestId("column-changed").textContent).toBe("1");
+    expect(screen.getByTestId("list-changed").textContent).toBe("1");
+    cardChange = null;
+    fireEvent.click(screen.getByTestId("board-mark-seen"));
+    await waitFor(() => expect(api.post).toHaveBeenCalledWith("/tasks/lists/9/seen", {}));
+    await waitFor(() => expect(screen.queryByTestId("card-change")).toBeNull());
+  });
+
+  it("shows only the changed cards with Changed, also from a column's badge, and turns it off once all are seen", async () => {
+    cardChange = { new: true, assigned: false, moved_from: null, comments: 0, edited: false, by: "@bo:chat.example.com", agent: false, at: 1 };
+    otherCard = true;
+    api.post.mockResolvedValue({ seen: true });
+    setup(shared({ changed: 1 }));
+    await waitFor(() => expect(screen.getAllByTestId("board-card")).toHaveLength(2));
+    const filter = screen.getByRole("button", { name: "Changed (1)" });
+    expect(filter.getAttribute("aria-pressed")).toBe("false");
+    fireEvent.click(filter);
+    expect(filter.getAttribute("aria-pressed")).toBe("true");
+    expect(screen.getAllByTestId("board-card").map((c) => c.dataset.card)).toEqual(["c1"]);
+    fireEvent.click(filter);
+    expect(screen.getAllByTestId("board-card")).toHaveLength(2);
+    // The column's count of changed cards turns the filter on.
+    fireEvent.click(screen.getByRole("button", { name: "1 changed card, show only changed cards" }));
+    expect(screen.getByRole("button", { name: "Changed (1)" }).getAttribute("aria-pressed")).toBe("true");
+    expect(screen.getAllByTestId("board-card")).toHaveLength(1);
+    // All seen: the filter goes off (and away), the board is not left empty.
+    cardChange = null;
+    fireEvent.click(screen.getByTestId("board-mark-seen"));
+    await waitFor(() => expect(screen.getAllByTestId("board-card")).toHaveLength(2));
+    expect(screen.queryByTestId("board-filter-changed")).toBeNull();
+  });
+
+  it("opens with Changed on when the Tasks icon asked for it", async () => {
+    cardChange = { new: true, assigned: false, moved_from: null, comments: 0, edited: false, by: "@bo:chat.example.com", agent: false, at: 1 };
+    otherCard = true;
+    act(() => useUiStore.setState({ boardChangedFocus: 9 }));
+    setup(shared({ changed: 1 }));
+    await waitFor(() => expect(screen.getByRole("button", { name: "Changed (1)" }).getAttribute("aria-pressed")).toBe("true"));
+    expect(screen.getAllByTestId("board-card").map((c) => c.dataset.card)).toEqual(["c1"]);
+    expect(useUiStore.getState().boardChangedFocus).toBeNull();
+  });
+
+  it("names an agent's change and sees a card when it is opened", async () => {
+    cardChange = { new: true, assigned: true, moved_from: null, comments: 0, edited: true, by: "@ann:chat.example.com", agent: true, at: 1 };
+    // The tasks route serves the card too (the open card is read from it).
+    cardAssignees = ["@ann:chat.example.com"];
+    api.post.mockResolvedValue({ seen: true });
+    setup(shared({ changed: 1 }));
+    const card = await screen.findByTestId("board-card");
+    expect(within(card).getByTestId("card-change").getAttribute("title")).toBe("New · Assigned to you, by an agent");
+    act(() => useUiStore.setState({ taskId: "c1" }));
+    await waitFor(() => expect(api.post).toHaveBeenCalledWith("/tasks/c1/seen", {}));
+  });
+
+  it("opens the board's activity in the side panel; a row opens its card, closing it goes back", async () => {
+    cardAssignees = ["@bo:chat.example.com"];
+    setup(shared());
+    const base = api.get.getMockImplementation()!;
+    api.get.mockImplementation((path: string) =>
+      path === "/tasks/lists/9/activity"
+        ? Promise.resolve({
+            entries: [{ event_id: "$p", sender: "@bo:chat.example.com", sender_name: "Bo", ts: 1_000, action: "moved", kind: "moved", to: "done", card: "abcdefghijklmnop", task_id: "c1", title: "Plant tulips", own: false }],
+            next: null,
+          })
+        : base(path),
+    );
+    fireEvent.click(await screen.findByTestId("board-activity-button"));
+    const row = await screen.findByTestId("board-activity-entry");
+    expect(row.textContent).toContain("Plant tulips");
+    fireEvent.click(within(row).getByRole("button"));
+    expect(await screen.findByTestId("task-detail")).toBeTruthy();
+    expect(screen.queryByTestId("board-activity")).toBeNull();
+    fireEvent.click(within(screen.getByTestId("task-detail")).getByRole("button", { name: "Close" }));
+    expect(await screen.findByTestId("board-activity")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Close activity" }));
+    await waitFor(() => expect(screen.queryByTestId("board-activity")).toBeNull());
+  });
+
+  it.each([
+    [4_500, true],
+    [null, false],
+  ])("notes the visit when the board opens; the activity shows a divider at the visit before (%s)", async (previous, divider) => {
+    api.post.mockImplementation((path: string) => Promise.resolve(path === "/tasks/lists/9/visit" ? { previous } : {}));
+    setup(shared());
+    const base = api.get.getMockImplementation()!;
+    const entry = (event_id: string, ts: number) => ({ event_id, sender: "@bo:chat.example.com", sender_name: "Bo", ts, action: "moved", kind: "moved", to: "done", card: "abcdefghijklmnop", task_id: "c1", title: "Plant tulips", own: false });
+    api.get.mockImplementation((path: string) =>
+      path === "/tasks/lists/9/activity" ? Promise.resolve({ entries: [entry("$new", 5_000), entry("$old", 4_000)], next: null }) : base(path),
+    );
+    await waitFor(() => expect(api.post).toHaveBeenCalledWith("/tasks/lists/9/visit", {}));
+    fireEvent.click(await screen.findByTestId("board-activity-button"));
+    await waitFor(() => expect(screen.getAllByTestId("board-activity-entry")).toHaveLength(2));
+    const items = [...screen.getByTestId("board-activity-list").children].map((x) => x.getAttribute("data-testid"));
+    expect(items).toEqual(divider ? ["board-activity-entry", "board-activity-since", "board-activity-entry"] : ["board-activity-entry", "board-activity-entry"]);
+    // Once per opening: the divider stays put while the board is open.
+    expect(api.post.mock.calls.filter(([p]) => p === "/tasks/lists/9/visit")).toHaveLength(1);
   });
 
   it("leaves assignees that are not Matrix IDs out when a card's list is sent again", async () => {
@@ -229,7 +373,7 @@ describe("shared boards", () => {
     expect(invites.querySelectorAll("[data-focused]")).toHaveLength(1);
   });
 
-  it("changes roles, turns notices and the user's notifications off, and asks the last owner before leaving", async () => {
+  it("changes roles, turns notices off, sets the user's notification level, and asks the last owner before leaving", async () => {
     setup(shared());
     api.put.mockResolvedValue({ status: "ok" });
     fireEvent.click(await screen.findByTestId("board-people"));
@@ -238,10 +382,15 @@ describe("shared boards", () => {
     await waitFor(() => expect(api.put).toHaveBeenCalledWith("/tasks/lists/9/members/%40bo%3Achat.example.com", { role: "viewer" }));
     fireEvent.click(within(dialog).getByRole("switch", { name: "Change notices in the chat" }));
     await waitFor(() => expect(api.put).toHaveBeenCalledWith("/tasks/lists/9/sharing", { notices: false }));
-    const notify = within(dialog).getByRole("switch", { name: "Notify me" });
-    await waitFor(() => expect((notify as HTMLButtonElement).disabled).toBe(false));
-    fireEvent.click(notify);
-    await waitFor(() => expect(api.put).toHaveBeenCalledWith("/tasks/lists/9/notify", { enabled: false }));
+    const notify = within(dialog).getByRole("combobox", { name: "Notifications" });
+    await waitFor(() => expect((notify as HTMLSelectElement).disabled).toBe(false));
+    expect((notify as HTMLSelectElement).value).toBe("me");
+    expect(within(dialog).getByText("When a card is assigned to you, someone comments on a card of yours, or mentions you.")).toBeTruthy();
+    api.put.mockResolvedValueOnce({ level: "all", enabled: true });
+    fireEvent.change(notify, { target: { value: "all" } });
+    await waitFor(() => expect(api.put).toHaveBeenCalledWith("/tasks/lists/9/notify", { level: "all" }));
+    await waitFor(() => expect(within(dialog).getByText(/bundled: at most one notification every 10 minutes/)).toBeTruthy());
+    expect((notify as HTMLSelectElement).value).toBe("all");
 
     api.post.mockRejectedValueOnce(new ApiRequestError({ code: "BOARD_LAST_OWNER", message: "last owner" }, 409)).mockResolvedValueOnce({ kept: 12 });
     fireEvent.click(within(dialog).getByRole("button", { name: "Leave board" }));

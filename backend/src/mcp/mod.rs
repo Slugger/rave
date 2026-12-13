@@ -24,9 +24,13 @@
 //!   per hour; requests in flight), and mail content in results and in
 //!   handler errors is wrapped as untrusted data.
 //! - Off with `MCP_ENABLED=false` (404) and always in DEMO_MODE (403).
+//! - Clients may also sign in with OAuth 2.1 ([`oauth`]): the user approves
+//!   them in the web app, and the connection is an app token like the
+//!   others. A 401 then names where to sign in (`resource_metadata`).
 
 pub mod free_time;
 pub mod reply_identity;
+pub mod oauth;
 mod tools;
 
 use std::collections::{HashMap, VecDeque};
@@ -61,7 +65,8 @@ pub type CredsSource = Arc<dyn Fn(&str) -> Option<ImapCredentials> + Send + Sync
 #[derive(Debug, Clone, Copy)]
 pub struct McpLimits {
     pub calls_per_minute: usize,
-    /// Sends: `send_draft`, and invitation answers that go by mail.
+    /// Sends: `send_draft`, invitation answers that go by mail, and event
+    /// changes whose guests a calendar mails (Google, Outlook, CalDAV).
     pub sends_per_hour: usize,
     /// Requests of one token being handled at the same time.
     pub concurrent: usize,
@@ -171,7 +176,8 @@ impl McpState {
         }
     }
 
-    /// Count a send of `token` (`send_draft`, an invitation answered by mail).
+    /// Count a send of `token` (`send_draft`, an invitation answered by mail,
+    /// an event change a calendar mails to its guests).
     pub(crate) fn take_send(&self, token: &str) -> Result<(), String> {
         self.take(token, "send", self.limits.sends_per_hour, SEND_WINDOW)
             .map_err(|wait| format!("Send limit for this token reached; try again in {} s.", wait.as_secs().max(1)))
@@ -233,20 +239,29 @@ impl McpState {
     }
 }
 
-fn unauthorized(scope_error: bool) -> Response {
-    let (status, code, msg, www) = if scope_error {
-        (
-            StatusCode::FORBIDDEN,
-            "INSUFFICIENT_SCOPE",
-            "This token is not an MCP token; create one under Settings → AI agents",
-            r#"Bearer realm="rave", error="insufficient_scope""#,
-        )
+fn unauthorized(scope_error: bool, metadata: Option<&str>) -> Response {
+    let (status, code, msg) = if scope_error {
+        (StatusCode::FORBIDDEN, "INSUFFICIENT_SCOPE", "This token is not an MCP token; create one under Settings → AI agents")
     } else {
-        (StatusCode::UNAUTHORIZED, "UNAUTHORIZED", "Invalid or revoked token", r#"Bearer realm="rave""#)
+        (StatusCode::UNAUTHORIZED, "UNAUTHORIZED", "Invalid or revoked token")
     };
+    let www = if scope_error { r#"Bearer realm="rave", error="insufficient_scope""# } else { r#"Bearer realm="rave""# };
     let mut resp = json_error(status, code, msg);
-    resp.headers_mut().insert(header::WWW_AUTHENTICATE, HeaderValue::from_static(www));
+    insert_www_authenticate(&mut resp, www, metadata);
     resp
+}
+
+/// `WWW-Authenticate`, naming the protected resource metadata (RFC 9728)
+/// when OAuth is on, so MCP clients find where to sign in.
+fn insert_www_authenticate(resp: &mut Response, value: &str, metadata: Option<&str>) {
+    let value = match metadata {
+        // The URL comes from the configured public origin (`oauth::issuer`).
+        Some(url) if !url.contains('"') => format!(r#"{value}, resource_metadata="{url}""#),
+        _ => value.to_string(),
+    };
+    if let Ok(v) = HeaderValue::from_str(&value) {
+        resp.headers_mut().insert(header::WWW_AUTHENTICATE, v);
+    }
 }
 
 /// Refusals before any token is looked at: DEMO_MODE, MCP_ENABLED.
@@ -327,25 +342,40 @@ pub async fn post(
     {
         return json_error(StatusCode::BAD_REQUEST, "BAD_REQUEST", "Unsupported MCP-Protocol-Version");
     }
+    let oauth = oauth::enabled(&services.config);
+    let base = oauth.then(|| oauth::issuer(&services.config)).flatten();
+    let metadata = base.as_deref().map(oauth::resource_metadata_url);
+    let metadata = metadata.as_deref();
+    let invalid_token = |code: &str, msg: &str| {
+        let mut resp = json_error(StatusCode::UNAUTHORIZED, code, msg);
+        insert_www_authenticate(&mut resp, r#"Bearer realm="rave", error="invalid_token""#, metadata);
+        resp
+    };
     let token = match app_tokens::verify_bearer(&headers, ip, &token_state, &services.server_db, &services.db_pool_manager).await {
         Ok(t) => t,
         Err(BearerRefusal::RateLimited) => {
             return json_error(StatusCode::TOO_MANY_REQUESTS, "RATE_LIMITED", "Too many failed attempts; wait a few minutes");
         }
-        Err(BearerRefusal::Invalid) => return unauthorized(false),
+        Err(BearerRefusal::Invalid) => return unauthorized(false, metadata),
         Err(BearerRefusal::Expired) => {
-            let mut resp = json_error(
-                StatusCode::UNAUTHORIZED,
+            return invalid_token(
                 "TOKEN_EXPIRED",
                 "This agent token expired after 90 days without use; the user can create a new one in Rave under Settings → AI agents",
             );
-            resp.headers_mut().insert(header::WWW_AUTHENTICATE, HeaderValue::from_static(r#"Bearer realm="rave", error="invalid_token""#));
-            return resp;
         }
+        Err(BearerRefusal::AccessExpired) => return invalid_token("TOKEN_EXPIRED", "The access token expired; refresh it"),
     };
+    // An OAuth access token: only while OAuth is on, and only here, at the
+    // MCP URL it was issued for (RFC 8707).
+    if let Some(resource) = &token.resource {
+        let here = base.as_deref().map(oauth::mcp_url);
+        if !here.is_some_and(|mcp| oauth::same_resource(resource, &mcp)) {
+            return invalid_token("UNAUTHORIZED", "This access token is not for this server's MCP endpoint");
+        }
+    }
     // A badge token is genuine but does not reach MCP (not a guess: not counted).
     if !app_tokens::is_mcp(&token.scope) {
-        return unauthorized(true);
+        return unauthorized(true, metadata);
     }
     // Never create a database for a user directory that is not there (a
     // token outliving its user's data): opening one would make an empty one.
@@ -547,12 +577,13 @@ fn cut(s: &str, max: usize) -> String {
     out
 }
 
-/// The arguments for the audit log: strings cut short, `body` only as its
-/// length, nothing nested deeper than two levels.
+/// The arguments for the audit log: strings cut short, a body (`body`,
+/// `html`, an inline file's `base64`) only as its length, nothing nested
+/// deeper than two levels.
 pub fn summarize_args(args: &Value) -> String {
     fn walk(v: &Value, key: Option<&str>, depth: u8) -> Value {
         match v {
-            Value::String(s) if key == Some("body") => json!(format!("[{} chars]", s.chars().count())),
+            Value::String(s) if matches!(key, Some("body" | "html" | "base64")) => json!(format!("[{} chars]", s.chars().count())),
             Value::String(s) => json!(cut(s, 80)),
             Value::Array(a) if depth < 2 => {
                 let mut out: Vec<Value> = a.iter().take(20).map(|x| walk(x, None, depth + 1)).collect();
@@ -698,7 +729,8 @@ async fn run_checked(services: &AppServices, token: &VerifiedToken, def: &'stati
         KeptLogin::None | KeptLogin::OtherServer => None,
     };
     let ctx = ToolCtx { services: services.clone(), session: session_for(token, login.as_ref(), &services.config), token: token.clone() };
-    let outcome = tools::run(def, &ctx, args).await;
+    // Card changes on shared boards are marked as an agent's (`db::pool::as_agent`).
+    let outcome = crate::db::pool::as_agent(tools::run(def, &ctx, args)).await;
     // The agent counts as a client while it uses the mail login: the kept
     // login is not dropped as unused. Pings and index-only tools do not
     // keep the password alive.

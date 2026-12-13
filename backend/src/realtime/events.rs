@@ -63,8 +63,9 @@ pub enum MailEvent {
     /// just now, not one of their own nor one found at start, with its name
     /// in `title`), `gone` (the user left or was removed;
     /// `cards` holds the id of the list its cards were kept in, if any) or
-    /// `invite` (`list_id` 0: a new board invite). Lists and boards load
-    /// again; nothing is notified.
+    /// `invite` (`list_id` 0: a new board invite), or `seen` (the user saw
+    /// a card's or the board's changes, `crate::tasks::seen`, maybe on
+    /// another device). Lists and boards load again; nothing is notified.
     BoardUpdate {
         list_id: i64,
         kind: String,
@@ -86,6 +87,11 @@ pub enum MailEvent {
     /// card assigned to them or made by them) or `mention`; `by` who (their
     /// name in the room), `title` the card's, `preview` the comment's text
     /// (short) or none. The open Rave shows a notice; the push goes apart.
+    /// `board`: a bundle of everyone else's changes on a board at level
+    /// `all` (`crate::tasks::digest`): `title` the board's name, `task_id`
+    /// the one card it is about or empty, `preview` the bundle in English,
+    /// `summary` its parts (`[{name, agent, changes: [{change, count,
+    /// card?}]}]`) for the open Rave to word.
     TaskNotify {
         list_id: i64,
         task_id: String,
@@ -94,6 +100,8 @@ pub enum MailEvent {
         title: String,
         #[serde(skip_serializing_if = "Option::is_none")]
         preview: Option<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        summary: Option<serde_json::Value>,
     },
     /// A new Matrix message in one of the user's rooms (feature `matrix`).
     #[cfg(feature = "matrix")]

@@ -25,8 +25,20 @@
 //! - `GET /{id}/history` → `{history: [{event_id, sender, sender_name, ts,
 //!   action, ...}]}`, oldest first (`crate::tasks::comments::history`); empty
 //!   for a list that is not shared.
-//! - `GET`/`PUT /lists/{id}/notify` `{enabled}`: a shared board's
-//!   notifications for the user on or off.
+//! - `GET /lists/{id}/activity?from=&limit=&kinds=&sender=` → `{entries:
+//!   [{event_id, sender, sender_name, own, ts, action, kind, card, task_id,
+//!   title, via, ...}], next}`: a shared board's activity log, newest first
+//!   (`crate::tasks::activity`): the card history's entries and comments
+//!   (`action` `comment`, `body` clipped, `utd` when not decrypted), of
+//!   every card; `task_id` null for a card no longer on the board. `kinds`
+//!   (comma-separated `created, moved, comment, assigned, deleted, edited,
+//!   archived`) and `sender` (a Matrix ID) filter it; `next` is the `from`
+//!   for older entries (null: the start of the board).
+//! - `GET`/`PUT /lists/{id}/notify` `{level}`: a shared board's
+//!   notifications for the user, `off`, `me` (what concerns them: the
+//!   default) or `all` (also everyone else's changes, bundled); `GET` also
+//!   gives `enabled` (any level but off), and `PUT {enabled}` still works
+//!   (on is `me`).
 
 use std::sync::Arc;
 
@@ -229,25 +241,83 @@ pub async fn history(
     }
 }
 
+/// What `GET /lists/{id}/activity` takes.
+#[derive(Deserialize, Default)]
+pub struct ActivityQuery {
+    pub from: Option<String>,
+    pub limit: Option<usize>,
+    pub kinds: Option<String>,
+    pub sender: Option<String>,
+}
+
+/// Entries per page of the activity log by default.
+#[cfg_attr(not(feature = "matrix"), allow(dead_code))]
+pub const ACTIVITY_LIMIT: usize = 50;
+
+/// A shared board's activity log (as `GET /lists/{id}/activity` gives it).
+pub async fn activity_for(pool: &db::pool::DbPoolManager, user: &str, list: i64, q: ActivityQuery) -> Result<Value, AppError> {
+    shared_list(pool, user, list).await?;
+    let filter = crate::tasks::activity::Filter::parse(q.kinds.as_deref(), q.sender.as_deref()).map_err(AppError::BadRequest)?;
+    #[cfg(feature = "matrix")]
+    {
+        use crate::matrix::board_activity::{self as act, ActivityError};
+        let limit = q.limit.unwrap_or(ACTIVITY_LIMIT).clamp(1, act::MAX_LIMIT);
+        let room = db::pool::with_user_db(pool, user, move |c| crate::tasks::shared::room(c, list)).await.map_err(db_err)?;
+        let room = room.ok_or_else(|| AppError::NotFound("No such shared board".to_string()))?;
+        let (c, room) = super::chat::joined(user, &room.room_id).await?;
+        let from = q.from.filter(|f| !f.is_empty());
+        let page = act::read_activity(&c, &room, pool, user, list, act::Ask { filter, from, limit }).await.map_err(|e| match e {
+            ActivityError::BadToken => AppError::BadRequest("The activity page token is not valid".to_string()),
+            ActivityError::Failed(e) => {
+                tracing::debug!(error = %e, "Boards: the activity log not read");
+                AppError::ServiceUnavailable("The board's activity could not be read".to_string())
+            }
+        })?;
+        Ok(json!({ "entries": page.entries, "next": page.next }))
+    }
+    #[cfg(not(feature = "matrix"))]
+    {
+        let _ = (filter, q.from, q.limit);
+        Err(no_chat())
+    }
+}
+
+pub async fn activity(
+    Extension(session): Extension<SessionState>,
+    Extension(pool): Extension<Arc<db::pool::DbPoolManager>>,
+    Path(list): Path<i64>,
+    axum::extract::Query(q): axum::extract::Query<ActivityQuery>,
+) -> Result<Response, AppError> {
+    Ok(Json(activity_for(&pool, &session.user_hash, list, q).await?).into_response())
+}
+
 /// A shared board of the user's, or 404.
 async fn shared_list(pool: &db::pool::DbPoolManager, user: &str, list: i64) -> Result<(), AppError> {
     let is = db::pool::with_user_db(pool, user, move |c| Ok(crate::tasks::store::list_kind(c, list)?.as_deref() == Some("matrix"))).await.map_err(db_err)?;
     if is { Ok(()) } else { Err(AppError::NotFound("No such shared board".to_string())) }
 }
 
+fn notify_json(level: comments::Level) -> Value {
+    json!({ "level": level, "enabled": level != comments::Level::Off })
+}
+
+/// The board's notification level for the user: `{level: off|me|all,
+/// enabled}` (`enabled`: any level but off, as before levels).
 pub async fn get_notify(
     Extension(session): Extension<SessionState>,
     Extension(pool): Extension<Arc<db::pool::DbPoolManager>>,
     Path(list): Path<i64>,
 ) -> Result<Response, AppError> {
     shared_list(&pool, &session.user_hash, list).await?;
-    let on = db::pool::with_user_db(&pool, &session.user_hash, move |c| comments::notify_enabled(c, list)).await.map_err(db_err)?;
-    Ok(Json(json!({ "enabled": on })).into_response())
+    let level = db::pool::with_user_db(&pool, &session.user_hash, move |c| comments::notify_level(c, list)).await.map_err(db_err)?;
+    Ok(Json(notify_json(level)).into_response())
 }
 
+/// `{level}`, or (as before levels) `{enabled}`: on is `me`.
 #[derive(Deserialize)]
 pub struct NotifyBody {
-    pub enabled: bool,
+    pub level: Option<comments::Level>,
+    pub enabled: Option<bool>,
 }
 
 pub async fn set_notify(
@@ -256,7 +326,13 @@ pub async fn set_notify(
     Path(list): Path<i64>,
     Json(b): Json<NotifyBody>,
 ) -> Result<Response, AppError> {
+    let level = match (b.level, b.enabled) {
+        (Some(l), _) => l,
+        (None, Some(true)) => comments::Level::Me,
+        (None, Some(false)) => comments::Level::Off,
+        (None, None) => return Err(AppError::BadRequest("level: off, me or all".to_string())),
+    };
     shared_list(&pool, &session.user_hash, list).await?;
-    db::pool::with_user_db(&pool, &session.user_hash, move |c| comments::set_notify(c, list, b.enabled)).await.map_err(db_err)?;
-    Ok(Json(json!({ "enabled": b.enabled })).into_response())
+    db::pool::with_user_db(&pool, &session.user_hash, move |c| comments::set_notify_level(c, list, level)).await.map_err(db_err)?;
+    Ok(Json(notify_json(level)).into_response())
 }

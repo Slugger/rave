@@ -48,7 +48,7 @@ pub mod display_preferences;
 pub mod recent_searches;
 pub mod saved_searches;
 pub mod templates;
-mod draft_paths;
+pub(crate) mod draft_paths;
 pub mod drafts;
 pub mod export_notice;
 pub mod fetch_accounts;
@@ -74,6 +74,7 @@ pub mod pgp;
 pub mod push;
 pub mod google_calendar;
 pub mod task_comments;
+pub mod task_seen;
 pub mod tasks;
 pub mod task_marks;
 pub mod send;
@@ -380,7 +381,7 @@ pub(crate) fn secure_cookies(config: &AppConfig, from_trusted_proxy: bool, heade
 /// A proxy's word that the browser's connection was https:
 /// `X-Forwarded-Proto` (any entry, as a chain of proxies lists one each) or
 /// `Forwarded: proto=https` (RFC 7239).
-fn forwarded_https(headers: &HeaderMap) -> bool {
+pub(crate) fn forwarded_https(headers: &HeaderMap) -> bool {
     let values = |name: &str| headers.get_all(name).iter().filter_map(|v| v.to_str().ok()).map(str::to_string).collect::<Vec<_>>();
     let xfp = values("x-forwarded-proto")
         .into_iter()
@@ -442,7 +443,7 @@ struct RealIpKeyExtractor {
 }
 
 /// The rate-limit key of `ip`: itself for IPv4, its /64 for IPv6.
-fn rate_limit_key(ip: IpAddr) -> IpAddr {
+pub(crate) fn rate_limit_key(ip: IpAddr) -> IpAddr {
     match ip {
         IpAddr::V6(v6) => match v6.to_ipv4_mapped() {
             Some(v4) => IpAddr::V4(v4),
@@ -600,6 +601,23 @@ pub fn create_router(svc: AppServices) -> Router {
         .key_extractor(key_extractor.clone())
         .period(Duration::from_secs(12))
         .burst_size(5)
+        .finish()
+        .expect("valid governor config");
+
+    // OAuth for AI agents (crate::mcp::oauth): clients register themselves
+    // without any authentication, so few registrations per address (a
+    // burst of 5, then one every 10 minutes; an MCP client registers once
+    // per connection); the authorization, token and revocation endpoints more.
+    let oauth_register_governor = GovernorConfigBuilder::default()
+        .key_extractor(key_extractor.clone())
+        .period(Duration::from_secs(600))
+        .burst_size(5)
+        .finish()
+        .expect("valid governor config");
+    let oauth_governor = GovernorConfigBuilder::default()
+        .key_extractor(key_extractor.clone())
+        .period(Duration::from_secs(2))
+        .burst_size(30)
         .finish()
         .expect("valid governor config");
 
@@ -1070,6 +1088,10 @@ pub fn create_router(svc: AppServices) -> Router {
         .route("/tasks/{id}/comments/{comment}", delete(task_comments::delete))
         .route("/tasks/{id}/history", get(task_comments::history))
         .route("/tasks/lists/{id}/notify", get(task_comments::get_notify).put(task_comments::set_notify))
+        .route("/tasks/{id}/seen", post(task_seen::card_seen))
+        .route("/tasks/lists/{id}/seen", post(task_seen::board_seen))
+        .route("/tasks/lists/{id}/visit", post(task_seen::board_visit))
+        .route("/tasks/lists/{id}/activity", get(task_comments::activity))
         .route("/calendar/caldav/{id}/calendars/{cal}", put(calendar_caldav::update_calendar))
         .route("/calendar/microsoft", get(calendar_graph::list))
         .route("/calendar/microsoft/{id}", delete(calendar_graph::remove))
@@ -1136,6 +1158,8 @@ pub fn create_router(svc: AppServices) -> Router {
         .route("/tokens", get(app_tokens::list_tokens).post(app_tokens::create_token))
         .route("/tokens/{id}", patch(app_tokens::update_token).delete(app_tokens::revoke_token))
         .route("/mcp/audit", get(crate::mcp::audit_log))
+        // The consent dialog for an app connecting with OAuth (crate::mcp::oauth).
+        .route("/oauth/consent", get(crate::mcp::oauth::consent_info).post(crate::mcp::oauth::consent))
         .route("/webhooks", get(webhooks::list).post(webhooks::create))
         .route("/webhooks/{id}", patch(webhooks::update).delete(webhooks::remove))
         .route("/webhooks/{id}/secret", post(webhooks::rotate_secret))
@@ -1177,6 +1201,21 @@ pub fn create_router(svc: AppServices) -> Router {
         // AI agents (MCP, Streamable HTTP): an app token with MCP scopes; no
         // cookies, so no CSRF. See crate::mcp.
         .route("/mcp", post(crate::mcp::post).get(crate::mcp::other_method).delete(crate::mcp::other_method))
+        // OAuth for MCP clients (crate::mcp::oauth): no session and no
+        // cookies (the authorization endpoint only checks the request and
+        // sends the browser on to the web app), so no CSRF; limited per address.
+        .merge(
+            Router::new()
+                .route("/oauth/register", post(crate::mcp::oauth::register))
+                .layer(GovernorLayer::new(oauth_register_governor)),
+        )
+        .merge(
+            Router::new()
+                .route("/oauth/authorize", get(crate::mcp::oauth::authorize))
+                .route("/oauth/token", post(crate::mcp::oauth::token))
+                .route("/oauth/revoke", post(crate::mcp::oauth::revoke))
+                .layer(GovernorLayer::new(oauth_governor)),
+        )
         .nest("/auth", auth_router)
         .nest("/admin", admin_router)
         .merge(ws_route)
@@ -1292,8 +1331,20 @@ pub fn create_router(svc: AppServices) -> Router {
         .route_service("/mail/", ServeFile::new(&mail_page))
         // Android share sheet; normally answered by the service worker (sw.js).
         .route("/share-target", get(share_target::share_get).post(share_target::share_post))
+        // OAuth discovery for MCP clients (crate::mcp::oauth; 404 when off).
+        .route("/.well-known/oauth-protected-resource", get(crate::mcp::oauth::protected_resource))
+        .route("/.well-known/oauth-protected-resource/api/mcp", get(crate::mcp::oauth::protected_resource))
+        .route("/.well-known/oauth-authorization-server", get(crate::mcp::oauth::authorization_server))
+        .route("/.well-known/openid-configuration", get(crate::mcp::oauth::authorization_server))
         .fallback_service(static_service)
         .layer(middleware::from_fn(static_cache_headers))
+        .layer(middleware::from_fn({
+            // Only the demo may be framed: its CSP says by whom (itself, and
+            // the sites DEMO_FRAME_ANCESTORS names).
+            let framing_allowed = demo_state.is_some();
+            let csp_enabled = config.csp_enabled;
+            move |req, next| deny_framing(framing_allowed, csp_enabled, req, next)
+        }))
         .layer(middleware::from_fn({
             let csp = crate::csp::AppCsp::load(&config)
                 .map(|c| Arc::new(c.with_frame_ancestors(demo_state.as_ref().and_then(|d| d.frame_ancestors_directive()))));
@@ -1309,8 +1360,15 @@ pub fn create_router(svc: AppServices) -> Router {
     }
 
     // If BASE_PATH is set (e.g. "/rav"), nest the entire app under that prefix.
-    let router = match config.base_path.as_deref() {
-        Some(bp) if !bp.is_empty() => Router::new().nest(bp, inner),
+    // OAuth discovery by path insertion (RFC 8414 §3.1, RFC 9728 §3.1) is
+    // at the host's root, `/.well-known/<kind>/<base>`: routed here too, for
+    // a proxy that sends those paths to Rave.
+    let router = match config.base_path.as_deref().map(|bp| bp.trim_end_matches('/')) {
+        Some(bp) if !bp.is_empty() => Router::new()
+            .route(&format!("/.well-known/oauth-authorization-server{bp}"), get(crate::mcp::oauth::authorization_server))
+            .route(&format!("/.well-known/openid-configuration{bp}"), get(crate::mcp::oauth::authorization_server))
+            .route(&format!("/.well-known/oauth-protected-resource{bp}/api/mcp"), get(crate::mcp::oauth::protected_resource))
+            .nest(bp, inner),
         _ => inner,
     };
 
@@ -1375,6 +1433,35 @@ fn compression_layer() -> CompressionLayer<impl Predicate> {
     CompressionLayer::new()
         .quality(CompressionLevel::Precise(4))
         .compress_when(predicate)
+}
+
+/// No page of the web app may be framed by another site: `X-Frame-Options:
+/// DENY` on every answer outside the API, on top of the CSP's
+/// `frame-ancestors`. With `CSP_ENABLED=false` (which operators use to show
+/// Rave in a frame of their own, e.g. a Home Assistant panel) only a page
+/// opened with an app's OAuth request (`authorize` in the query, any path
+/// or spelling, see `crate::mcp::oauth`) gets it: a site could otherwise lay
+/// the consent dialog under its own page and get the user to click Allow.
+/// The demo (DEMO_MODE, framed where its CSP says) goes without. A page
+/// opened with an authorization request never sends it on as a Referer.
+async fn deny_framing(framing_allowed: bool, csp_enabled: bool, req: axum::extract::Request, next: middleware::Next) -> axum::response::Response {
+    let consent = req
+        .uri()
+        .query()
+        .is_some_and(|q| url::form_urlencoded::parse(q.as_bytes()).any(|(k, _)| k == "authorize"));
+    // Everything but the API, as the CSP (crate::csp::apply): the pages,
+    // whatever their content type is said to be.
+    let page = !req.uri().path().contains("/api/");
+    let mut resp = next.run(req).await;
+    // With CSP_ENABLED=false the operator may frame Rave on purpose (a Home
+    // Assistant iframe panel): then only the consent page is refused.
+    if page && !framing_allowed && (csp_enabled || consent) {
+        resp.headers_mut().insert(header::X_FRAME_OPTIONS, axum::http::HeaderValue::from_static("DENY"));
+    }
+    if consent {
+        resp.headers_mut().insert(header::REFERRER_POLICY, axum::http::HeaderValue::from_static("no-referrer"));
+    }
+    resp
 }
 
 /// Cache rules for the web app's files. Hashed build output under `/_next/static/`

@@ -4,6 +4,7 @@
 
 use super::*;
 use crate::auth::app_tokens as tokens;
+
 use crate::mcp::{McpLimits, McpState};
 use serde_json::{Value, json};
 
@@ -745,6 +746,234 @@ async fn send_draft_sends_the_stored_draft_not_the_display_copy() {
 }
 
 #[tokio::test]
+async fn create_draft_takes_sanitized_html() {
+    let e = env(Setup::default()).await;
+    let html = r#"<p onclick="steal()">Hello <b>Bob</b>,</p><script>alert(1)</script><p><a href="javascript:x()">click</a>
+<a href="https://example.com/report">the report</a></p><img src="cid:logo@example.com"><iframe src="https://example.com"></iframe>"#;
+    let (err, text) = tool(&e, "create_draft", json!({ "to": ["bob@example.com"], "subject": "Numbers", "html": html })).await;
+    assert!(!err, "{text}");
+    let draft = appended(&e);
+    assert!(draft.contains("text/html") && draft.contains("<b>Bob</b>"), "{draft}");
+    assert!(draft.contains("https://example.com/report"), "{draft}");
+    for gone in ["onclick", "steal", "<script", "alert(1)", "javascript:", "cid:", "<iframe"] {
+        assert!(!draft.contains(gone), "{gone} left in the draft: {draft}");
+    }
+    // The plain-text version is made from the HTML.
+    assert!(draft.contains("text/plain"), "{draft}");
+    // The HTML stays out of the audit log.
+    let rows = audit_rows(&e);
+    let args = &rows.iter().find(|r| r.0 == "create_draft").unwrap().3;
+    assert!(!args.contains("Bob"), "{args}");
+
+    // Text and HTML both given: the text is the agent's.
+    let (err, text) = tool(&e, "create_draft", json!({ "to": ["bob@example.com"], "subject": "x", "body": "Own plain text", "html": "<p>Rich</p>" })).await;
+    assert!(!err, "{text}");
+    let draft = appended(&e);
+    assert!(draft.contains("Own plain text") && draft.contains("<p>Rich</p>"), "{draft}");
+    // Neither: refused.
+    let (err, text) = tool(&e, "create_draft", json!({ "to": ["bob@example.com"], "subject": "x" })).await;
+    assert!(err && text.contains("body"), "{text}");
+    // Rave's own image URLs are refused, also outside an attribute.
+    let (err, text) = tool(&e, "create_draft", json!({ "to": ["bob@example.com"], "subject": "x", "html": "<p style=\"background:url(/api/inline/0123456789abcdef0123456789abcdef/1/x.png)\">x</p>" })).await;
+    assert!(err && text.contains("/api/inline/"), "{text}");
+}
+
+#[tokio::test]
+async fn draft_reply_quotes_in_html() {
+    let mock = MockImapClient::new().with_bodies(vec![ImapMessageBody {
+        uid: 1,
+        text_plain: Some("The numbers <are> attached.".into()),
+        text_html: None,
+        attachments: vec![],
+        raw_headers: "Message-ID: <budget@example.com>\r\nSubject: Budget 2027\r\n".into(),
+        pgp_status: None,
+    }]);
+    let e = env(Setup { mock, ..Default::default() }).await;
+    let (err, text) = tool(&e, "draft_reply", json!({ "folder": "INBOX", "uid": 1, "html": "<p>Thanks, <i>see below</i>.</p>" })).await;
+    assert!(!err, "{text}");
+    let draft = appended(&e);
+    assert!(draft.contains("In-Reply-To: <budget@example.com>"), "threading kept: {draft}");
+    assert!(draft.contains("<i>see below</i>"), "{draft}");
+    assert!(draft.contains("<blockquote"), "the quote in HTML: {draft}");
+    assert!(draft.contains("The numbers &lt;are&gt; attached."), "the original's text, escaped: {draft}");
+    assert!(draft.contains("> The numbers <are> attached."), "and in the plain text: {draft}");
+}
+
+/// A message with two files, an image shown in its text and a PGP signature.
+fn mail_with_files() -> MockImapClient {
+    let file = |name: &str, ct: &str, data: &[u8], cid: Option<&str>| ImapAttachment {
+        filename: Some(name.into()),
+        content_type: ct.into(),
+        size: data.len(),
+        data: data.to_vec(),
+        content_id: cid.map(str::to_string),
+    };
+    MockImapClient::new().with_bodies(vec![ImapMessageBody {
+        uid: 1,
+        text_plain: Some("The numbers <are> attached.".into()),
+        text_html: Some(r#"<p>The numbers are attached.</p><img src="cid:logo@example.com">"#.into()),
+        attachments: vec![
+            file("budget.pdf", "application/pdf", b"%PDF-1.4 budget", None),
+            file("logo.png", "image/png", b"\x89PNG logo", Some("logo@example.com")),
+            file("notes.txt", "text/plain", b"some notes", None),
+            file("signature.asc", "application/pgp-signature", b"-----BEGIN PGP SIGNATURE-----", None),
+        ],
+        raw_headers: "Message-ID: <budget@example.com>\r\nSubject: Budget 2027\r\n".into(),
+        pgp_status: None,
+    }])
+}
+
+/// The files on a draft: (filename, content type, content).
+fn draft_files(e: &Env, id: &str) -> Vec<(String, String, Vec<u8>)> {
+    crate::db::drafts::get_draft_attachments(&e.db(), id)
+        .unwrap()
+        .into_iter()
+        .map(|a| {
+            assert!(a.file_path.starts_with(e.data()), "under the data directory: {}", a.file_path);
+            (a.filename, a.content_type, std::fs::read(&a.file_path).unwrap())
+        })
+        .collect()
+}
+
+fn b64(data: &[u8]) -> String {
+    use base64::Engine;
+    base64::engine::general_purpose::STANDARD.encode(data)
+}
+
+#[tokio::test]
+async fn create_draft_takes_files_from_mail_and_inline() {
+    let e = env(Setup { mock: mail_with_files(), ..Default::default() }).await;
+    // get_message gives each attachment's id.
+    let (_, text) = tool(&e, "get_message", json!({ "folder": "INBOX", "uid": 1 })).await;
+    let listed = data_of(&text)["attachments"].clone();
+    assert_eq!(listed[0]["id"], "0");
+    assert_eq!(listed[1]["filename"], "notes.txt");
+    assert_eq!(listed[1]["id"], "2", "the image in the text is not listed, ids stay the message's");
+
+    let args = json!({
+        "to": ["bob@example.com"],
+        "subject": "Numbers",
+        "body": "Here are the numbers.",
+        "attachments": [
+            { "folder": "INBOX", "uid": 1, "attachment_id": "0" },
+            { "folder": "INBOX", "uid": 1, "filename": "notes.txt" },
+            { "filename": "summary.csv", "content_type": "text/csv", "base64": b64(b"a,b\n1,2\n") }
+        ]
+    });
+    let (err, text) = tool(&e, "create_draft", args).await;
+    assert!(!err, "{text}");
+    let d = json_tail(&text);
+    assert_eq!(d["attachments"], 3);
+    let id = d["draft_id"].as_str().unwrap();
+    let files = draft_files(&e, id);
+    assert_eq!(
+        files,
+        vec![
+            ("budget.pdf".to_string(), "application/pdf".to_string(), b"%PDF-1.4 budget".to_vec()),
+            ("notes.txt".to_string(), "text/plain".to_string(), b"some notes".to_vec()),
+            ("summary.csv".to_string(), "text/csv".to_string(), b"a,b\n1,2\n".to_vec()),
+        ]
+    );
+    // The file's content stays out of the audit log, and names from mail out of the plain result.
+    let rows = audit_rows(&e);
+    let args = &rows.iter().find(|r| r.0 == "create_draft").unwrap().3;
+    assert!(!args.contains(&b64(b"a,b\n1,2\n")), "{args}");
+    assert!(!text.contains("budget.pdf"), "{text}");
+}
+
+#[tokio::test]
+async fn draft_files_are_checked_and_capped() {
+    let e = env(Setup { mock: mail_with_files(), ..Default::default() }).await;
+    let call = |attachments: Value| tool(&e, "create_draft", json!({ "to": ["bob@example.com"], "subject": "x", "body": "y", "attachments": attachments }));
+    let before = e.mock.appended.lock().unwrap().len();
+    for (attachments, says) in [
+        (json!([{ "filename": "../../etc/passwd", "base64": b64(b"x") }]), "no folders"),
+        (json!([{ "filename": "a\u{0}b", "base64": b64(b"x") }]), "no folders"),
+        (json!([{ "base64": b64(b"x") }]), "filename"),
+        (json!([{ "filename": "a.txt", "content_type": "text/plain\r\nBcc: eve@example.com", "base64": b64(b"x") }]), "content_type"),
+        (json!([{ "filename": "a.txt", "base64": "not base64!" }]), "does not decode"),
+        (json!([{ "filename": "big.bin", "base64": b64(&vec![0u8; 512 * 1024 + 1]) }]), "at most"),
+        (
+            json!([
+                { "filename": "a.bin", "base64": b64(&vec![0u8; 360 * 1024]) },
+                { "filename": "b.bin", "base64": b64(&vec![0u8; 360 * 1024]) }
+            ]),
+            "together",
+        ),
+        (json!((0..21).map(|i| json!({ "filename": format!("f{i}.txt"), "base64": b64(b"x") })).collect::<Vec<_>>()), "At most"),
+        (json!([{ "folder": "INBOX", "uid": 1, "attachment_id": "1" }]), "No attachment with that id"),
+        (json!([{ "folder": "INBOX", "uid": 1, "attachment_id": "9" }]), "No attachment with that id"),
+        (json!([{ "folder": "INBOX", "uid": 1, "filename": "missing.doc" }]), "no attachment of that name"),
+        (json!([{ "folder": "INBOX", "uid": 1 }]), "attachment_id"),
+        (json!([{ "folder": "Nowhere", "uid": 1, "attachment_id": "0" }]), "No folder"),
+        (json!([{ "folder": "INBOX", "uid": 1, "attachment_id": "0", "base64": b64(b"x") }]), "not both"),
+        (json!([{ "path": "/etc/passwd" }]), "unknown field"),
+    ] {
+        let (err, text) = call(attachments.clone()).await;
+        assert!(err, "accepted {attachments}: {text}");
+        assert!(text.contains(says), "{attachments}: {text}");
+    }
+    assert_eq!(e.mock.appended.lock().unwrap().len(), before, "no draft saved");
+    let staged: i64 = e.db().query_row("SELECT COUNT(*) FROM draft_attachments", [], |r| r.get(0)).unwrap();
+    assert_eq!(staged, 0, "no files kept");
+}
+
+#[tokio::test]
+async fn files_from_mail_need_mail_read() {
+    let e = env(Setup { scopes: "mail.draft", mock: mail_with_files(), ..Default::default() }).await;
+    let (err, text) = tool(&e, "create_draft", json!({ "to": ["bob@example.com"], "subject": "x", "body": "y", "attachments": [{ "folder": "INBOX", "uid": 1, "attachment_id": "0" }] })).await;
+    assert!(err && text.contains("mail.read"), "{text}");
+    let (err, text) = tool(&e, "draft_reply", json!({ "folder": "INBOX", "uid": 1, "body": "y", "forward_attachments": true })).await;
+    assert!(err && text.contains("mail.read"), "{text}");
+    // Inline files need no more than mail.draft.
+    let (err, text) = tool(&e, "create_draft", json!({ "to": ["bob@example.com"], "subject": "x", "body": "y", "attachments": [{ "filename": "a.txt", "content_type": "text/plain", "base64": b64(b"hello") }] })).await;
+    assert!(!err, "{text}");
+    let id = json_tail(&text)["draft_id"].as_str().unwrap().to_string();
+    assert_eq!(draft_files(&e, &id), vec![("a.txt".to_string(), "text/plain".to_string(), b"hello".to_vec())]);
+}
+
+#[tokio::test]
+async fn draft_reply_forwards_the_originals_files() {
+    let e = env(Setup { mock: mail_with_files(), ..Default::default() }).await;
+    let (err, text) = tool(&e, "draft_reply", json!({ "folder": "INBOX", "uid": 1, "body": "Thanks.", "forward_attachments": true })).await;
+    assert!(!err, "{text}");
+    let draft = appended(&e);
+    assert!(draft.contains("In-Reply-To: <budget@example.com>"), "threading kept: {draft}");
+    let id = json_tail(&text)["draft_id"].as_str().unwrap().to_string();
+    let names: Vec<String> = draft_files(&e, &id).into_iter().map(|f| f.0).collect();
+    assert_eq!(names, ["budget.pdf", "notes.txt"], "not the image in the text, not the signature");
+}
+
+#[tokio::test]
+async fn an_agents_draft_with_files_is_sent_with_them() {
+    // The draft as the server keeps it (the mock gives the first append uid 1
+    // and does not read appends back).
+    let mock = MockImapClient::new().with_bodies(vec![ImapMessageBody {
+        uid: 1,
+        text_plain: Some("Here".into()),
+        text_html: Some("<p>Here</p>".into()),
+        attachments: vec![],
+        raw_headers: "From: alice@example.com\r\nTo: bob@example.com\r\n".into(),
+        pgp_status: None,
+    }]);
+    let e = env(Setup { mock, config: |c| c.smtp_host = Some("smtp.example.com".into()), ..Default::default() }).await;
+    let file = json!({ "filename": "a.txt", "content_type": "text/plain", "base64": b64(b"hello") });
+    let (err, text) = tool(&e, "create_draft", json!({ "to": ["bob@example.com"], "subject": "Numbers", "html": "<p>Here</p>", "attachments": [file] })).await;
+    assert!(!err, "{text}");
+    let d = json_tail(&text);
+    assert_eq!(d["uid"], 1);
+    let id = d["draft_id"].as_str().unwrap().to_string();
+    message(&e.db(), "Drafts", 1, "Numbers", LOGIN, r#"[{"name":null,"address":"bob@example.com"}]"#, None);
+    let (err, text) = tool(&e, "send_draft", json!({ "draft_id": id })).await;
+    assert!(!err, "{text}");
+    let (draft, html): (Option<String>, Option<String>) =
+        e.db().query_row("SELECT draft_id, html_body FROM outbox", [], |r| Ok((r.get(0)?, r.get(1)?))).unwrap();
+    assert_eq!(draft.as_deref(), Some(id.as_str()), "the Outbox sends the draft's files");
+    assert_eq!(html.as_deref(), Some("<p>Here</p>"));
+    assert_eq!(draft_files(&e, &id).len(), 1);
+}
+
+#[tokio::test]
 async fn sends_per_token_are_limited() {
     let e = env(Setup { limits: McpLimits { sends_per_hour: 1, ..Default::default() }, ..Default::default() }).await;
     let id = uuid::Uuid::new_v4().to_string();
@@ -1308,7 +1537,7 @@ async fn task_tools_need_their_scopes() {
     let e = env(Setup { scopes: "tasks.read", ..Setup::default() }).await;
     let v = rpc(&e, "tools/list", json!({})).await;
     let names: Vec<&str> = v["result"]["tools"].as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap()).collect();
-    assert_eq!(names, ["list_tasks", "list_task_comments"]);
+    assert_eq!(names, ["list_tasks", "list_task_comments", "list_board_activity"]);
     let (err, text) = tool(&e, "create_task", json!({ "title": "x" })).await;
     assert!(err && text.contains("tasks.write"), "{text}");
     let (err, text) = tool(&e, "add_task_comment", json!({ "task_id": "x", "text": "x" })).await;
@@ -1336,6 +1565,9 @@ async fn comments_on_a_task_are_added_and_read_as_untrusted_data() {
     assert_eq!(t["comment_count"], 1, "{text}");
     let last = t["last_comment_at"].as_str().unwrap();
     assert!(chrono::DateTime::parse_from_rfc3339(last).is_ok() && last.ends_with('Z'), "{last}");
+    // A list that is not a shared board has no activity log.
+    let (err, text) = tool(&e, "list_board_activity", json!({ "list_id": t["list_id"] })).await;
+    assert!(err && text.contains("shared board"), "{text}");
 }
 
 #[tokio::test]
@@ -1507,6 +1739,312 @@ async fn agents_see_filter_and_set_labels_milestones_and_numbers() {
     let (err, text) = tool(&e, "update_task", json!({ "task_id": id, "labels": null, "milestone": null })).await;
     assert!(!err, "{text}");
     assert!(data_of(&text).get("labels").is_none() && data_of(&text).get("milestone").is_none(), "{text}");
+}
+
+#[tokio::test]
+async fn an_agent_archives_the_done_cards_as_a_release() {
+    let e = env(Setup { scopes: "tasks.read tasks.write", ..Setup::default() }).await;
+    let mut ids = Vec::new();
+    for t in ["Fix login", "Write guide", "Plan next"] {
+        let (err, text) = tool(&e, "create_task", json!({ "title": t })).await;
+        assert!(!err, "{text}");
+        ids.push(data_of(&text)["id"].as_str().unwrap().to_string());
+    }
+    let list = listed(&e, &ids[0]).await["list_id"].as_i64().unwrap();
+    for id in &ids[..2] {
+        let (err, text) = tool(&e, "complete_task", json!({ "task_id": id })).await;
+        assert!(!err, "{text}");
+    }
+    // A bad date or an empty name: refused, nothing archived.
+    for bad in [json!({ "list_id": list, "milestone": "0.15", "date": "12/12/2026" }), json!({ "list_id": list, "milestone": " " })] {
+        let (err, text) = tool(&e, "release_board", bad).await;
+        assert!(err, "{text}");
+    }
+    assert!(listed(&e, &ids[0]).await.get("archived").is_none());
+
+    // A new name makes the milestone, released on the date given.
+    let (err, text) = tool(&e, "release_board", json!({ "list_id": list, "milestone": "0.15", "date": "2026-12-12" })).await;
+    assert!(!err, "{text}");
+    let d = data_of(&text);
+    assert_eq!(d["archived"], 2, "{text}");
+    assert_eq!((d["milestone"]["name"].as_str(), d["milestone"]["released"].as_str(), d["milestone"]["state"].as_str()), (Some("0.15"), Some("2026-12-12"), Some("released")));
+    let ms = d["milestone"]["id"].as_str().unwrap().to_string();
+    for id in &ids[..2] {
+        let row = listed(&e, id).await;
+        assert_eq!((row["archived"].clone(), row["milestone"].clone()), (json!(true), json!("0.15")), "{row}");
+    }
+    let open = listed(&e, &ids[2]).await;
+    assert!(open.get("archived").is_none() && open.get("milestone").is_none(), "an open card stays: {open}");
+    let (_, text) = tool(&e, "list_tasks", json!({ "milestone": "0.15", "status": "all" })).await;
+    assert_eq!(data_of(&text)["tasks"].as_array().unwrap().len(), 2);
+
+    // The next release takes the Done cards of its milestone or none; one
+    // planned for a later milestone stays in Done, its milestone kept (#72).
+    let (err, text) = tool(&e, "set_board_milestones", json!({ "list_id": list, "milestones": [{ "id": ms, "name": "0.15", "date": "2026-12-12", "released": true }, { "name": "0.16" }, { "name": "0.17" }] })).await;
+    assert!(!err, "{text}");
+    let mut later = Vec::new();
+    for (t, m) in [("For 0.16", Some("0.16")), ("For 0.17", Some("0.17")), ("Unplanned", None)] {
+        let (err, text) = tool(&e, "create_task", json!({ "title": t, "milestone": m })).await;
+        assert!(!err, "{text}");
+        let id = data_of(&text)["id"].as_str().unwrap().to_string();
+        assert!(!tool(&e, "complete_task", json!({ "task_id": id })).await.0);
+        later.push(id);
+    }
+    let (err, text) = tool(&e, "release_board", json!({ "list_id": list, "milestone": "0.16" })).await;
+    assert!(!err, "{text}");
+    assert_eq!(data_of(&text)["archived"], 2, "{text}");
+    for id in [&later[0], &later[2]] {
+        let row = listed(&e, id).await;
+        assert_eq!((row["archived"].clone(), row["milestone"].clone()), (json!(true), json!("0.16")), "{row}");
+    }
+    let stays = listed(&e, &later[1]).await;
+    assert!(stays.get("archived").is_none() && stays["milestone"] == "0.17" && stays["completed"] == true, "{stays}");
+
+    // The milestone by id again, nothing left in Done: none archived, the date kept.
+    let (err, text) = tool(&e, "release_board", json!({ "list_id": list, "milestone": ms })).await;
+    assert!(!err, "{text}");
+    assert_eq!((data_of(&text)["archived"].clone(), data_of(&text)["milestone"]["released"].clone()), (json!(0), json!("2026-12-12")));
+
+    // A token that only reads.
+    let r = env(Setup { scopes: "tasks.read", ..Setup::default() }).await;
+    let (err, text) = tool(&r, "release_board", json!({ "list_id": list, "milestone": "0.16" })).await;
+    assert!(err && text.contains("tasks.write"), "{text}");
+}
+
+#[tokio::test]
+async fn only_a_shared_boards_managers_release() {
+    use crate::tasks::shared;
+    let e = env(Setup { scopes: "tasks.read tasks.write", ..Setup::default() }).await;
+    // A shared board with a card in Done; the user a member (the default levels: not a manager).
+    let list = {
+        let conn = e.db();
+        let list = shared::create_list(&conn, "main", "!board:example.com", "@me:example.com", "Board").unwrap().unwrap();
+        shared::set_levels(&conn, list, &shared::Levels::default(), Some(2)).unwrap();
+        let ev = |kind: &str, key: &str, n: u32, content: Value| shared::StateEvent {
+            kind: kind.into(),
+            state_key: key.into(),
+            event_id: format!("$e{n}"),
+            sender: "@other:example.com".into(),
+            ts: 1,
+            content,
+            replaces: None,
+        };
+        let mut board = shared::initial_board("Board", None);
+        board["milestones"] = json!([{ "id": "m14", "name": "0.14", "state": "open" }]);
+        let events = [
+            ev(shared::BOARD_EVENT, "", 1, board),
+            ev(shared::CARD_EVENT, "aaaaaaaaaaaaaaaa", 2, json!({ "title": "Fix login" })),
+            ev(shared::PLACE_EVENT, "aaaaaaaaaaaaaaaa", 3, json!({ "column": "done" })),
+            ev(shared::CARD_EVENT, "bbbbbbbbbbbbbbbb", 4, json!({ "title": "Planned", "milestone": "m14" })),
+            ev(shared::PLACE_EVENT, "bbbbbbbbbbbbbbbb", 5, json!({ "column": "done" })),
+        ];
+        shared::apply_full(&conn, list, &events, 7).unwrap();
+        list
+    };
+    let (err, text) = tool(&e, "release_board", json!({ "list_id": list, "milestone": "0.15" })).await;
+    assert!(err && text.contains("read-only"), "{text}");
+    let (_, text) = tool(&e, "list_tasks", json!({ "list_id": list, "status": "all" })).await;
+    let d = data_of(&text);
+    let board = d["lists"].as_array().unwrap().iter().find(|l| l["id"] == list).unwrap();
+    assert_eq!(board["milestones"].as_array().unwrap().len(), 1, "no milestone made: {text}");
+    assert!(d["tasks"].as_array().unwrap().iter().all(|t| t.get("archived").is_none()), "nothing archived: {text}");
+    // A manager can: the card and the milestone change in the room.
+    let manager = shared::Levels { me: shared::MANAGER, ..Default::default() };
+    shared::set_levels(&e.db(), list, &manager, None).unwrap();
+    let (err, text) = tool(&e, "release_board", json!({ "list_id": list, "milestone": "0.15" })).await;
+    assert!(!err, "{text}");
+    assert_eq!((data_of(&text)["archived"].clone(), data_of(&text)["milestone"]["name"].clone()), (json!(1), json!("0.15")), "{text}");
+    let id_of = |title: &str| d["tasks"].as_array().unwrap().iter().find(|t| t["title"] == title).unwrap()["id"].as_str().unwrap().to_string();
+    let card = id_of("Fix login");
+    assert_eq!(listed(&e, &card).await["archived"], true);
+    let planned = listed(&e, &id_of("Planned")).await;
+    assert!(planned.get("archived").is_none() && planned["milestone"] == "0.14" && planned["column"] == "done", "another milestone's card stays: {planned}");
+    // update_task brings a shared card back the board's way (a place change for the room).
+    let (err, text) = tool(&e, "update_task", json!({ "task_id": card, "archived": false })).await;
+    assert!(!err, "{text}");
+    assert!(listed(&e, &card).await.get("archived").is_none());
+}
+
+/// list_tasks' page and update_tasks' most changes (crate::mcp::tools).
+const MAX_TASKS: usize = 200;
+const MAX_TASK_CHANGES: usize = 50;
+
+#[tokio::test]
+async fn update_task_appends_to_the_notes() {
+    let e = env(Setup { scopes: "tasks.read tasks.write", ..Setup::default() }).await;
+    let (_, text) = tool(&e, "create_task", json!({ "title": "Call the venue", "notes": "Ask about parking" })).await;
+    let id = data_of(&text)["id"].as_str().unwrap().to_string();
+    let (err, text) = tool(&e, "update_task", json!({ "task_id": id, "notes_append": "2026-12-12: no answer", "priority": 1 })).await;
+    assert!(!err, "{text}");
+    assert_eq!((data_of(&text)["notes"].as_str(), data_of(&text)["priority"].as_i64()), (Some("Ask about parking\n\n2026-12-12: no answer"), Some(1)));
+    // Not with notes; nothing changed then.
+    let (err, text) = tool(&e, "update_task", json!({ "task_id": id, "notes": "x", "notes_append": "y" })).await;
+    assert!(err && text.contains("notes_append"), "{text}");
+    // Too long then: refused, not cut.
+    let (err, text) = tool(&e, "update_task", json!({ "task_id": id, "notes_append": "x".repeat(crate::tasks::vtodo::MAX_NOTES_CHARS - 10) })).await;
+    assert!(err && text.contains("too long"), "{text}");
+    assert_eq!(listed(&e, &id).await["notes"], "Ask about parking\n\n2026-12-12: no answer");
+}
+
+#[tokio::test]
+async fn notes_appended_on_a_shared_card_go_out_as_a_notes_change() {
+    use crate::tasks::shared;
+    let e = env(Setup { scopes: "tasks.read tasks.write", ..Setup::default() }).await;
+    let list = {
+        let conn = e.db();
+        let list = shared::create_list(&conn, "main", "!board:example.com", "@me:example.com", "Board").unwrap().unwrap();
+        shared::set_levels(&conn, list, &shared::Levels::default(), Some(2)).unwrap();
+        let ev = |kind: &str, key: &str, n: u32, content: Value| shared::StateEvent {
+            kind: kind.into(),
+            state_key: key.into(),
+            event_id: format!("$e{n}"),
+            sender: "@other:example.com".into(),
+            ts: 1,
+            content,
+            replaces: None,
+        };
+        let events = [
+            ev(shared::BOARD_EVENT, "", 1, shared::initial_board("Board", None)),
+            ev(shared::CARD_EVENT, "aaaaaaaaaaaaaaaa", 2, json!({ "title": "Fix login", "notes": "Seen on Android" })),
+            ev(shared::CARD_EVENT, "bbbbbbbbbbbbbbbb", 3, json!({ "title": "Long one", "notes": "x".repeat(shared::MAX_NOTES_CHARS - 5) })),
+        ];
+        shared::apply_full(&conn, list, &events, 4).unwrap();
+        list
+    };
+    let (_, text) = tool(&e, "list_tasks", json!({ "list_id": list })).await;
+    let id_of = |title: &str| data_of(&text)["tasks"].as_array().unwrap().iter().find(|t| t["title"] == title).unwrap()["id"].as_str().unwrap().to_string();
+    let (err, out) = tool(&e, "update_task", json!({ "task_id": id_of("Fix login"), "notes_append": "Also on iOS" })).await;
+    assert!(!err, "{out}");
+    assert_eq!(data_of(&out)["notes"], "Seen on Android\n\nAlso on iOS");
+    let patch: String = e.db().query_row("SELECT patch_json FROM board_outbox WHERE kind = 'content' ORDER BY rowid DESC LIMIT 1", [], |r| r.get(0)).unwrap();
+    let patch: Value = serde_json::from_str(&patch).unwrap();
+    assert_eq!(patch["notes"], "Seen on Android\n\nAlso on iOS");
+    assert!(patch.get("title").is_none(), "only what changed goes out: {patch}");
+    // Over a shared card's 8000 characters: refused, nothing queued.
+    let queued: i64 = e.db().query_row("SELECT COUNT(*) FROM board_outbox WHERE kind = 'content'", [], |r| r.get(0)).unwrap();
+    let (err, out) = tool(&e, "update_task", json!({ "task_id": id_of("Long one"), "notes_append": "more text" })).await;
+    assert!(err && out.contains("8000"), "{out}");
+    assert_eq!(e.db().query_row("SELECT COUNT(*) FROM board_outbox WHERE kind = 'content'", [], |r| r.get::<_, i64>(0)).unwrap(), queued);
+}
+
+#[tokio::test]
+async fn update_tasks_makes_each_change_in_one_call() {
+    let e = env(Setup { scopes: "tasks.read tasks.write", limits: McpLimits { calls_per_minute: 8, ..Default::default() }, ..Setup::default() }).await;
+    let mut ids = Vec::new();
+    for t in ["Alpha", "Beta", "Gamma"] {
+        let (_, text) = tool(&e, "create_task", json!({ "title": t })).await;
+        ids.push(data_of(&text)["id"].as_str().unwrap().to_string());
+    }
+    let changes = json!([
+        { "task_id": ids[0], "title": "Alpha 2", "notes_append": "Moved on" },
+        { "task_id": "no-such-task", "title": "x" },
+        { "task_id": ids[1], "completed": true },
+        { "title": "no task_id" },
+        { "task_id": ids[2], "column": "Nowhere" },
+    ]);
+    let (err, text) = tool(&e, "update_tasks", json!({ "changes": changes })).await;
+    assert!(!err, "{text}");
+    assert!(text.starts_with("2 of 5 changes made, 3 failed"), "{text}");
+    let d = data_of(&text);
+    let oks: Vec<bool> = d["results"].as_array().unwrap().iter().map(|r| r["ok"].as_bool().unwrap()).collect();
+    assert_eq!(oks, [true, false, true, false, false]);
+    assert_eq!(d["results"][0]["task"]["title"], "Alpha 2");
+    assert_eq!(d["results"][2]["task"]["completed"], true);
+    assert!(d["results"][1]["error"].as_str().is_some() && d["results"][4]["error"].as_str().is_some(), "{text}");
+    assert_eq!(listed(&e, &ids[0]).await["notes"], "Moved on");
+    assert_eq!(listed(&e, &ids[2]).await["title"], "Gamma", "a failed change changes nothing");
+    // One audit row for the call: how many it made.
+    let rows = audit_rows(&e);
+    let batch: Vec<_> = rows.iter().filter(|r| r.0 == "update_tasks").collect();
+    assert_eq!((batch.len(), batch[0].1.as_str(), batch[0].2), (1, "ok", Some(2)), "{rows:?}");
+    // Too many or none: refused as a whole.
+    let many: Vec<Value> = (0..=MAX_TASK_CHANGES).map(|_| json!({ "task_id": ids[0], "priority": 1 })).collect();
+    assert!(tool(&e, "update_tasks", json!({ "changes": many })).await.0);
+    // 3 creates, 2 batches (of 5 and 51 changes), 2 list_tasks = 7 calls of 8: one more, then limited.
+    assert!(!tool(&e, "list_tasks", json!({})).await.0);
+    let (err, text) = tool(&e, "update_tasks", json!({ "changes": [{ "task_id": ids[0], "priority": 2 }] })).await;
+    assert!(err && text.contains("Rate limit"), "{text}");
+}
+
+#[tokio::test]
+async fn list_tasks_pages_with_a_cursor_and_filters_archived_cards() {
+    let e = env(Setup { scopes: "tasks.read tasks.write", limits: McpLimits { calls_per_minute: 1000, ..Default::default() }, ..Setup::default() }).await;
+    let mut ids = Vec::new();
+    for i in 0..(MAX_TASKS + 5) {
+        let (err, text) = tool(&e, "create_task", json!({ "title": format!("Task {i}") })).await;
+        assert!(!err, "{text}");
+        ids.push(data_of(&text)["id"].as_str().unwrap().to_string());
+    }
+    // Agents see the paging arguments in the tool's schema.
+    let tools = rpc(&e, "tools/list", json!({})).await;
+    let lt = tools["result"]["tools"].as_array().unwrap().iter().find(|t| t["name"] == "list_tasks").unwrap().clone();
+    assert!(lt["inputSchema"]["properties"]["cursor"].is_object() && lt["inputSchema"]["properties"]["archived"]["enum"].is_array(), "{lt}");
+    let list = listed(&e, &ids[0]).await["list_id"].as_i64().unwrap();
+    let cols = json!([{ "name": "", "status": "NEEDS-ACTION" }, { "name": "", "status": "COMPLETED" }]);
+    assert!(!tool(&e, "set_board_columns", json!({ "list_id": list, "columns": cols })).await.0);
+    let (err, text) = tool(&e, "update_tasks", json!({ "changes": [{ "task_id": ids[3], "archived": true }, { "task_id": ids[MAX_TASKS + 2], "archived": true }] })).await;
+    assert!(!err && text.starts_with("All 2 changes made"), "{text}");
+
+    let (_, text) = tool(&e, "list_tasks", json!({})).await;
+    let d = data_of(&text);
+    assert_eq!((d["total"].as_u64(), d["tasks"].as_array().unwrap().len()), (Some(MAX_TASKS as u64 + 5), MAX_TASKS));
+    let numbers = |d: &Value| d["tasks"].as_array().unwrap().iter().map(|t| t["number"].as_i64().unwrap()).collect::<Vec<_>>();
+    assert_eq!(numbers(&d), (1..=MAX_TASKS as i64).collect::<Vec<_>>(), "by card number");
+    let cursor = d["next_cursor"].as_str().unwrap().to_string();
+    // A change between pages moves nothing across them.
+    assert!(!tool(&e, "complete_task", json!({ "task_id": ids[0] })).await.0);
+    let (_, text) = tool(&e, "list_tasks", json!({ "cursor": cursor })).await;
+    let d = data_of(&text);
+    assert_eq!(numbers(&d), (MAX_TASKS as i64 + 1..=MAX_TASKS as i64 + 5).collect::<Vec<_>>());
+    assert!(d["next_cursor"].is_null(), "the last page: {text}");
+    assert!(tool(&e, "list_tasks", json!({ "cursor": "not a cursor" })).await.0);
+
+    // Archived cards: only, or left out (with them by default, as before).
+    let (_, text) = tool(&e, "list_tasks", json!({ "archived": "only" })).await;
+    assert_eq!(numbers(&data_of(&text)), [4, MAX_TASKS as i64 + 3]);
+    let (_, text) = tool(&e, "list_tasks", json!({ "archived": "exclude", "status": "all" })).await;
+    let d = data_of(&text);
+    assert_eq!(d["total"].as_u64(), Some(MAX_TASKS as u64 + 3));
+    assert!(!numbers(&d).contains(&4) && d["next_cursor"].is_string());
+    assert!(tool(&e, "list_tasks", json!({ "archived": "maybe" })).await.0);
+}
+
+#[tokio::test]
+async fn update_task_archives_a_card_and_brings_it_back() {
+    let e = env(Setup { scopes: "tasks.read tasks.write", ..Setup::default() }).await;
+    let (_, text) = tool(&e, "create_task", json!({ "title": "Write the notes" })).await;
+    let id = data_of(&text)["id"].as_str().unwrap().to_string();
+    let list = data_of(&text)["list_id"].as_i64().unwrap();
+    let cols = json!([{ "name": "", "status": "NEEDS-ACTION" }, { "name": "", "status": "COMPLETED" }]);
+    let (err, text) = tool(&e, "set_board_columns", json!({ "list_id": list, "columns": cols })).await;
+    assert!(!err, "{text}");
+    assert_eq!(listed(&e, &id).await["position"], 1);
+
+    let (err, text) = tool(&e, "update_task", json!({ "task_id": id, "archived": true })).await;
+    assert!(!err, "{text}");
+    assert!(text.starts_with("Task archived."), "{text}");
+    assert_eq!(data_of(&text)["archived"], true, "{text}");
+    let row = listed(&e, &id).await;
+    assert_eq!(row["archived"], true, "{row}");
+    assert!(row.get("position").is_none(), "off the board: {row}");
+    let stored: i64 = e.db().query_row("SELECT archived FROM tasks WHERE id = ?1", [&id], |r| r.get(0)).unwrap();
+    assert_eq!(stored, 1, "archived as the web's board does");
+
+    let (err, text) = tool(&e, "update_task", json!({ "task_id": id, "archived": false })).await;
+    assert!(!err, "{text}");
+    let row = listed(&e, &id).await;
+    assert!(row.get("archived").is_none(), "{row}");
+    assert_eq!(row["position"], 1, "back in its column: {row}");
+
+    // With other fields: changed and archived.
+    let (err, text) = tool(&e, "update_task", json!({ "task_id": id, "title": "Notes written", "archived": true })).await;
+    assert!(!err, "{text}");
+    let row = listed(&e, &id).await;
+    assert_eq!((row["title"].clone(), row["archived"].clone()), (json!("Notes written"), json!(true)), "{row}");
+    // A move brings it back, archived false with it changes nothing more.
+    let (err, text) = tool(&e, "update_task", json!({ "task_id": id, "column": "To do", "archived": false })).await;
+    assert!(!err, "{text}");
+    assert!(listed(&e, &id).await.get("archived").is_none());
 }
 
 #[tokio::test]
@@ -1790,10 +2328,14 @@ const NEW_TOOLS: &[(&str, &str)] = &[
     ("set_board_columns", "tasks.write"),
     ("set_board_labels", "tasks.write"),
     ("set_board_milestones", "tasks.write"),
+    ("release_board", "tasks.write"),
     ("claim_task", "tasks.write"),
     ("get_vacation", "settings.read"),
     ("list_filters", "settings.read"),
     ("list_tags", "settings.read"),
+    ("create_filter", "filters.write"),
+    ("update_filter", "filters.write"),
+    ("delete_filter", "filters.write"),
 ];
 
 fn tool_names(v: &Value) -> Vec<String> {
@@ -2119,22 +2661,36 @@ async fn events_are_changed_and_deleted_with_their_recurrence_scope() {
 }
 
 #[tokio::test]
-async fn meetings_are_not_changed_or_deleted_by_agents() {
+async fn meetings_in_raves_calendar_are_changed_but_their_guests_not_told() {
     let e = env(Setup::default()).await;
     let meeting = local_event(&e, "Review", "2027-02-03T10:00:00", "2027-02-03T11:00:00", None, r#"["bob@example.com"]"#);
-    let (err, text) = tool(&e, "update_event", json!({ "event_id": meeting, "title": "Cancelled?" })).await;
-    assert!(err && text.contains("attendees"), "{text}");
+    let (err, text) = tool(&e, "update_event", json!({ "event_id": meeting, "title": "Review (short)", "attendees": ["bob@example.com", "carol@example.com"] })).await;
+    assert!(!err, "{text}");
+    assert!(text.contains("Rave's own calendar sends no invitations"), "{text}");
+    assert_eq!(data_of(&text)["guests"]["guests_told"], false);
+    let ev = crate::db::calendar::get_event(&e.db(), &meeting).unwrap().unwrap();
+    assert_eq!((ev.title.as_str(), ev.attendees.as_str()), ("Review (short)", r#"["bob@example.com","carol@example.com"]"#));
+    let (err, text) = tool(&e, "update_event", json!({ "event_id": meeting, "attendees": ["not an address"] })).await;
+    assert!(err && text.contains("Not an email address"), "{text}");
     let (err, text) = tool(&e, "delete_event", json!({ "event_id": meeting })).await;
-    assert!(err && text.contains("attendees"), "{text}");
-    assert_eq!(crate::db::calendar::get_event(&e.db(), &meeting).unwrap().unwrap().title, "Review");
-    // Someone else's event (an organizer that is not the user).
+    assert!(!err, "{text}");
+    assert_eq!(serde_json::from_str::<Value>(&text).unwrap()["guests"]["guests_told"], false);
+    assert!(crate::db::calendar::get_event(&e.db(), &meeting).unwrap().is_none());
+    // Someone else's event (an organizer that is not the user) or an invitation: refused.
     let other = local_event(&e, "Their party", "2027-02-04T18:00:00", "2027-02-04T22:00:00", None, "[]");
     e.db().execute("UPDATE calendar_events SET organizer = 'host@example.com' WHERE id = ?1", [&other]).unwrap();
-    assert!(tool(&e, "delete_event", json!({ "event_id": other })).await.0);
+    let (err, text) = tool(&e, "delete_event", json!({ "event_id": other })).await;
+    assert!(err && text.contains("someone else's meeting"), "{text}");
+    let invite = local_event(&e, "Invited", "2027-02-05T18:00:00", "2027-02-05T19:00:00", None, "[]");
+    e.db().execute("UPDATE calendar_events SET source = 'invite' WHERE id = ?1", [&invite]).unwrap();
+    assert!(tool(&e, "update_event", json!({ "event_id": invite, "title": "Mine now" })).await.0);
     // The user's own organizer address is fine.
     e.db().execute("UPDATE calendar_events SET organizer = ?2 WHERE id = ?1", rusqlite::params![other, LOGIN]).unwrap();
-    assert!(!tool(&e, "update_event", json!({ "event_id": other, "location": "Home" })).await.0);
+    let (err, text) = tool(&e, "update_event", json!({ "event_id": other, "location": "Home" })).await;
+    assert!(!err && !text.contains("guests"), "no guests, nothing said about them: {text}");
     assert!(tool(&e, "delete_event", json!({ "event_id": "missing" })).await.0);
+    let detail: String = e.db().query_row("SELECT detail FROM mcp_audit WHERE tool = 'update_event' AND outcome = 'ok' ORDER BY id LIMIT 1", [], |r| r.get(0)).unwrap();
+    assert_eq!(serde_json::from_str::<Value>(&detail).unwrap()["guests_told"], false, "{detail}");
 }
 
 #[tokio::test]
@@ -2155,40 +2711,49 @@ async fn google_events_are_judged_by_googles_own_organizer_mark() {
                       (1, 'alice.g@gmail.example', 'run_2', 'Run', '2027-02-06T09:00:00Z', '2027-02-06T10:00:00Z', 0, 'alice.g@gmail.example', '[\"bob@example.com\"]', 0, 'run');",
         )
         .unwrap();
-    let refused = |text: &str| text.contains("attendees or is an invitation");
-    // The user's own event and a secondary calendar's: not meetings (Google
-    // is not set up in the test, so the change itself fails later).
-    for id in ["google:1:own", "google:1:fam"] {
+    let refused = |text: &str| text.contains("someone else's meeting");
+    // The user's own event, a secondary calendar's, and one whose guests
+    // cannot be read (handled as a meeting): passed on (Google is not set up
+    // in the test, so the change itself fails later).
+    for id in ["google:1:own", "google:1:fam", "google:1:odd"] {
         let (_, text) = tool(&e, "update_event", json!({ "event_id": id, "location": "Home" })).await;
         assert!(!refused(&text), "{id}: {text}");
         let (_, text) = tool(&e, "delete_event", json!({ "event_id": id })).await;
         assert!(!refused(&text), "{id}: {text}");
     }
-    // Someone else's (Google says it is not self), and unreadable attendees: refused.
-    for id in ["google:1:theirs", "google:1:odd"] {
+    // Someone else's (Google says it is not self): refused.
+    for id in ["google:1:theirs"] {
         let (err, text) = tool(&e, "update_event", json!({ "event_id": id, "location": "Home" })).await;
         assert!(err && refused(&text), "{id}: {text}");
         let (err, text) = tool(&e, "delete_event", json!({ "event_id": id })).await;
         assert!(err && refused(&text), "{id}: {text}");
     }
-    // A series with a meeting in another occurrence: only scope this.
+    // A series with guests in another occurrence: the whole series goes to
+    // Google (which tells the guests); with someone else's occurrence, only this.
+    for scope in ["all", "following", "this"] {
+        let (err, text) = tool(&e, "delete_event", json!({ "event_id": "google:1:run_1", "scope": scope })).await;
+        assert!(err && text.contains("Google calendars are not set up"), "{scope}: {text}");
+    }
+    e.db().execute("UPDATE google_events SET guest_copy = 1 WHERE event_id = 'run_2'", []).unwrap();
     for scope in ["all", "following"] {
         let (err, text) = tool(&e, "delete_event", json!({ "event_id": "google:1:run_1", "scope": scope })).await;
         assert!(err && text.contains("An occurrence of this series"), "{scope}: {text}");
     }
-    let (_, text) = tool(&e, "delete_event", json!({ "event_id": "google:1:run_1", "scope": "this" })).await;
-    assert!(!refused(&text) && !text.contains("An occurrence of this series"), "{text}");
 }
 
 #[tokio::test]
-async fn a_meeting_in_a_series_keeps_the_whole_series_from_agents() {
+async fn someone_elses_occurrence_keeps_the_whole_series_from_agents() {
     let e = env(Setup::default()).await;
     let series = local_event(&e, "Standup", "2027-03-01T09:00:00", "2027-03-01T09:15:00", Some("FREQ=DAILY;COUNT=5"), "[]");
     let days = events_on(&e, "2027-03-01", "2027-03-07").await;
     let (second, third) = (days[1]["id"].as_str().unwrap().to_string(), days[2]["id"].as_str().unwrap().to_string());
-    // The third occurrence becomes a meeting (an override with a guest).
+    // The third occurrence gets a guest (an override): the series changes, the guest is not told.
     assert!(!tool(&e, "update_event", json!({ "event_id": third, "title": "Standup with Bob", "scope": "this" })).await.0);
     e.db().execute("UPDATE calendar_events SET attendees = '[\"bob@example.com\"]' WHERE series_id = ?1", [&series]).unwrap();
+    let (err, text) = tool(&e, "update_event", json!({ "event_id": second, "location": "Room 2", "scope": "all" })).await;
+    assert!(!err && text.contains("guests were not told"), "{text}");
+    // Then it is someone else's: only other occurrences, one at a time.
+    e.db().execute("UPDATE calendar_events SET organizer = 'host@example.com' WHERE series_id = ?1", [&series]).unwrap();
     for scope in ["all", "following"] {
         let (err, text) = tool(&e, "update_event", json!({ "event_id": second, "title": "Renamed", "scope": scope })).await;
         assert!(err && text.contains("An occurrence of this series"), "{scope}: {text}");
@@ -2198,6 +2763,127 @@ async fn a_meeting_in_a_series_keeps_the_whole_series_from_agents() {
     assert_eq!(events_on(&e, "2027-03-01", "2027-03-07").await.len(), 5, "nothing deleted");
     let (err, text) = tool(&e, "update_event", json!({ "event_id": second, "title": "Only this", "scope": "this" })).await;
     assert!(!err, "{text}");
+}
+
+/// Calendars of every kind: Google (writable, read-only, hidden), CalDAV
+/// (writable, read-only, hidden), Outlook and a subscription.
+fn seed_calendars(e: &Env) {
+    e.db()
+        .execute_batch(
+            "INSERT INTO google_accounts (id, email, refresh_token_enc) VALUES (1, 'alice.g@gmail.example', x'00');
+             INSERT INTO google_calendars (account_id, calendar_id, summary, selected, access_role, is_primary)
+               VALUES (1, 'alice.g@gmail.example', 'Alice', 1, 'owner', 1),
+                      (1, 'holidays@group.v.calendar.google.com', 'Holidays', 1, 'reader', 0),
+                      (1, 'hidden@group.calendar.google.com', 'Hidden', 0, 'owner', 0);
+             INSERT INTO cal_sources (id, kind, name, url_enc) VALUES (10, 'caldav', 'Work server', x'00'), (11, 'graph', 'alice@outlook.example', x'00'),
+                                                                 (12, 'ics', 'Football', x'00');
+             INSERT INTO cal_calendars (id, source_id, remote_id, name, visible, writable, can_write)
+               VALUES (20, 10, 'https://dav.example.com/work/', 'Work', 1, 1, 1),
+                      (21, 10, 'https://dav.example.com/shared/', 'Shared', 1, 0, 0),
+                      (22, 10, 'https://dav.example.com/old/', 'Old', 0, 1, 1),
+                      (23, 11, 'AAMk', 'Calendar', 1, 1, 1),
+                      (24, 12, '', 'Fixtures', 1, 0, 0);",
+        )
+        .unwrap();
+}
+
+#[tokio::test]
+async fn calendars_are_listed_and_new_events_go_to_writable_ones() {
+    let e = env(Setup::default()).await;
+    seed_calendars(&e);
+    let (err, text) = tool(&e, "list_calendars", json!({})).await;
+    assert!(!err, "{text}");
+    assert!(text.contains("this token has it"), "{text}");
+    let rows: Vec<(String, bool, String)> = data_of(&text)["calendars"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|c| (c["id"].as_str().unwrap().to_string(), c["writable"].as_bool().unwrap(), c["guests_told_by"].as_str().unwrap().to_string()))
+        .collect();
+    let ids: Vec<(&str, bool)> = rows.iter().map(|r| (r.0.as_str(), r.1)).collect();
+    assert_eq!(ids, [
+        ("rave", true),
+        ("google:1:alice.g@gmail.example", true),
+        ("google:1:holidays@group.v.calendar.google.com", false),
+        ("caldav:21", false),
+        ("caldav:20", true),
+        ("microsoft:23", true),
+        ("subscription:24", false),
+    ], "hidden calendars are left out");
+    assert_eq!(rows[0].2, "nobody");
+    assert_eq!(rows[1].2, "Google");
+    assert_eq!(rows[5].2, "Outlook");
+
+    let new = |calendar: &str| json!({ "title": "Call", "start": "2027-04-01T10:00", "end": "2027-04-01T10:30", "calendar_id": calendar });
+    for refused in ["google:1:holidays@group.v.calendar.google.com", "google:1:hidden@group.calendar.google.com", "google:x:y", "caldav:21", "caldav:22",
+        "caldav:23", "microsoft:20", "subscription:24", "caldav:999", "work"]
+    {
+        let (err, text) = tool(&e, "create_event", new(refused)).await;
+        assert!(err && text.contains("Not a calendar the user can add events to"), "{refused}: {text}");
+    }
+    // Writable ones reach their calendar's service (not set up in tests).
+    let (err, text) = tool(&e, "create_event", new("google:1:alice.g@gmail.example")).await;
+    assert!(err && text.contains("Google calendars are not set up"), "{text}");
+    for writable in ["caldav:20", "microsoft:23"] {
+        let (err, text) = tool(&e, "create_event", new(writable)).await;
+        assert!(err && text.contains("read-only") && !text.contains("Not a calendar"), "{writable}: {text}");
+    }
+    // Rave's own, by name or by default.
+    for calendar in [json!("rave"), Value::Null] {
+        let mut args = new("rave");
+        args["calendar_id"] = calendar;
+        let (err, text) = tool(&e, "create_event", args).await;
+        assert!(!err, "{text}");
+        assert_eq!(data_of(&text)["calendar_id"], "rave");
+    }
+}
+
+#[tokio::test]
+async fn guests_are_told_only_with_mail_send() {
+    let e = env(Setup { limits: McpLimits { sends_per_hour: 1, ..Default::default() }, ..Default::default() }).await;
+    seed_calendars(&e);
+    let meeting = |calendar: &str| {
+        json!({ "title": "Planning", "start": "2027-04-02T10:00", "end": "2027-04-02T11:00", "calendar_id": calendar,
+                "attendees": ["bob@example.com", "Bob@example.com", LOGIN] })
+    };
+
+    // Without mail.send.
+    let quiet = Env { token: mint(&e.server_db, &e.user_hash, "calendar.read calendar.write").await, ..e };
+    let (err, text) = tool(&quiet, "list_calendars", json!({})).await;
+    assert!(!err && text.contains("this token does not have it"), "{text}");
+    // Rave's own calendar: saved with its guests, nobody told.
+    let (err, text) = tool(&quiet, "create_event", meeting("rave")).await;
+    assert!(!err, "{text}");
+    assert!(text.contains("The guests were not told: Rave's own calendar"), "{text}");
+    let d = data_of(&text);
+    assert_eq!(d["attendees"], json!(["bob@example.com", LOGIN]), "repeats dropped");
+    let stored = crate::db::calendar::get_event(&quiet.db(), d["id"].as_str().unwrap()).unwrap().unwrap();
+    assert_eq!(stored.attendees, format!(r#"["bob@example.com","{LOGIN}"]"#));
+    // Google: asked to keep quiet, so not refused (the change itself fails
+    // here, Google not being set up).
+    let (err, text) = tool(&quiet, "create_event", meeting("google:1:alice.g@gmail.example")).await;
+    assert!(err && text.contains("Google calendars are not set up"), "{text}");
+    // Outlook and a CalDAV server that may schedule mail the guests themselves: refused.
+    for calendar in ["microsoft:23", "caldav:20"] {
+        let (err, text) = tool(&quiet, "create_event", meeting(calendar)).await;
+        assert!(err && text.contains("mail.send") && text.contains("Leave the guests out"), "{calendar}: {text}");
+    }
+    // Only the user as guest is no meeting: nothing to tell.
+    let mut alone = meeting("microsoft:23");
+    alone["attendees"] = json!([LOGIN]);
+    let (err, text) = tool(&quiet, "create_event", alone).await;
+    assert!(err && text.contains("read-only") && !text.contains("mail.send"), "{text}");
+
+    // With mail.send: the calendar mails the guests, and that is a send.
+    let e = Env { token: mint(&quiet.server_db, &quiet.user_hash, "calendar.read calendar.write mail.send").await, ..quiet };
+    let (err, text) = tool(&e, "create_event", meeting("rave")).await;
+    assert!(!err && text.contains("not told"), "Rave's calendar still sends nothing: {text}");
+    let (err, text) = tool(&e, "create_event", meeting("microsoft:23")).await;
+    assert!(err && text.contains("read-only") && !text.contains("mail.send"), "passed on to Outlook: {text}");
+    let (err, text) = tool(&e, "create_event", meeting("google:1:alice.g@gmail.example")).await;
+    assert!(err && text.contains("Send limit"), "the hour's one send went to Outlook: {text}");
+    let (err, text) = tool(&e, "create_event", meeting("rave")).await;
+    assert!(!err, "no send, no limit: {text}");
 }
 
 #[tokio::test]
@@ -2264,6 +2950,149 @@ async fn settings_are_read_but_never_changed() {
     assert!(v["result"]["tools"].as_array().unwrap().iter().all(|t| t["annotations"]["readOnlyHint"] == true));
     let rows = audit_rows(&e);
     assert_eq!(rows.iter().map(|r| r.0.as_str()).collect::<Vec<_>>(), ["get_vacation", "get_vacation", "list_filters", "list_tags"]);
+}
+
+fn filter_row(e: &Env, id: &str) -> Option<crate::db::filters::FilterRule> {
+    crate::db::filters::get_filter(&e.db(), id).unwrap()
+}
+
+#[tokio::test]
+async fn agents_make_filters_that_only_file_and_tag() {
+    let e = env(Setup { scopes: "settings.read filters.write", ..Setup::default() }).await;
+    folder(&e.db(), "Trash", "\\Trash");
+    // The user's own filter, which forwards.
+    let own: crate::db::filters::CreateFilterRule = serde_json::from_value(json!({
+        "name": "Boss", "priority": 3,
+        "conditions": [{ "field": "from", "op": "contains", "value": "boss@example.com" }],
+        "actions": [{ "action_type": "forward", "action_value": "bob@example.org" }],
+    }))
+    .unwrap();
+    let own = crate::db::filters::create_filter(&e.db(), &own).unwrap();
+    let names = tool_names(&rpc(&e, "tools/list", json!({})).await);
+    assert!(["create_filter", "update_filter", "delete_filter"].iter().all(|t| names.iter().any(|n| n == t)), "{names:?}");
+
+    let args = json!({
+        "name": "Shop receipts",
+        "conditions": [{ "field": "from", "op": "contains", "value": "shop@example.com" }, { "field": "has_attachment" }],
+        "match": "all",
+        "actions": { "move_to": "Work", "tags": ["receipts"], "mark_read": true },
+    });
+    let (err, text) = tool(&e, "create_filter", args.clone()).await;
+    assert!(!err, "{text}");
+    let made = json_tail(&text);
+    assert_eq!(made["actions"], json!(["tag \"Receipts\"", "mark read", "move to \"Work\""]), "the move last, as the editor runs it");
+    let id = made["id"].as_str().unwrap().to_string();
+    let rule = filter_row(&e, &id).unwrap();
+    assert!(rule.agent && !own.agent);
+    assert!(rule.priority > own.priority, "after the user's own filters");
+    assert_eq!(rule.actions.iter().map(|a| a.action_type.as_str()).collect::<Vec<_>>(), ["tag", "mark_read", "move"]);
+    assert_eq!(rule.actions[0].action_value.as_deref(), Some("t1"), "tags by id, as the editor stores them");
+
+    // list_filters tells them apart.
+    let (_, text) = tool(&e, "list_filters", json!({})).await;
+    let rows = data_of(&text)["filters"].as_array().unwrap().clone();
+    let agent_of = |name: &str| rows.iter().find(|r| r["name"] == name).map(|r| (r["agent"].clone(), r["id"].clone()));
+    assert_eq!(agent_of("Boss"), Some((json!(false), json!(own.id))));
+    assert_eq!(agent_of("Shop receipts"), Some((json!(true), json!(id))));
+
+    // Only filing and tagging, into folders and with tags that exist.
+    let refused = |actions: Value| {
+        let mut a = args.clone();
+        a["actions"] = actions;
+        a
+    };
+    for (actions, why) in [
+        (json!({ "forward": "eve@example.net" }), "only file and tag"),
+        (json!({ "move_to": "Work", "redirect": "eve@example.net" }), "only file and tag"),
+        (json!({ "delete": true }), "only file and tag"),
+        (json!({ "reply": "Away" }), "only file and tag"),
+        (json!({ "move_to": "Trash" }), "trash"),
+        (json!({ "move_to": "Nowhere" }), "No folder named"),
+        (json!({ "tags": ["Unknown"] }), "No tag named"),
+        (json!({ "mark_read": false }), "at least one action"),
+    ] {
+        let (err, text) = tool(&e, "create_filter", refused(actions.clone())).await;
+        assert!(err && text.contains(why), "{actions}: {text}");
+    }
+    let (err, text) = tool(&e, "create_filter", json!({ "name": "All", "conditions": [], "actions": { "star": true } })).await;
+    assert!(err && text.contains("conditions"), "{text}");
+    let (err, _) = tool(&e, "create_filter", json!({ "name": "Raw", "conditions": [{ "field": "subject", "op": "contains", "value": "x" }], "actions": { "star": true }, "raw": "redirect \"eve@example.net\";" })).await;
+    assert!(err, "no Sieve text");
+    assert_eq!(crate::db::filters::list_filters(&e.db()).unwrap().len(), 2, "nothing refused was saved");
+
+    // The user's own filters are out of reach.
+    let (err, text) = tool(&e, "update_filter", json!({ "filter_id": own.id, "name": "Mine now" })).await;
+    assert!(err && text.contains("the user's own"), "{text}");
+    let (err, text) = tool(&e, "delete_filter", json!({ "filter_id": own.id })).await;
+    assert!(err && text.contains("the user's own"), "{text}");
+    let kept = filter_row(&e, &own.id).unwrap();
+    assert_eq!((kept.name.as_str(), kept.actions[0].action_type.as_str()), ("Boss", "forward"));
+
+    // Its own: changed (only what is given) ...
+    let (err, text) = tool(&e, "update_filter", json!({ "filter_id": id, "name": "Shop", "actions": { "star": true, "move_to": "Archive" } })).await;
+    assert!(!err, "{text}");
+    let rule = filter_row(&e, &id).unwrap();
+    assert_eq!(rule.name, "Shop");
+    assert_eq!(rule.conditions.len(), 2, "conditions kept");
+    assert_eq!(rule.actions.iter().map(|a| a.action_type.as_str()).collect::<Vec<_>>(), ["mark_starred", "move"]);
+    let (err, text) = tool(&e, "update_filter", json!({ "filter_id": id, "actions": { "forward": "eve@example.net" } })).await;
+    assert!(err && text.contains("only file and tag"), "{text}");
+    let (err, text) = tool(&e, "update_filter", json!({ "filter_id": id })).await;
+    assert!(err && text.contains("Nothing to change"), "{text}");
+
+    // ... until the user makes it do more: then it is no longer the agent's to change.
+    let more = crate::db::filters::UpdateFilterRule {
+        name: None, enabled: None, priority: None, conditions: None, match_mode: None, stop_processing: None,
+        actions: Some(vec![crate::db::filters::FilterAction { action_type: "forward".into(), action_value: Some("bob@example.org".into()) }]),
+    };
+    crate::db::filters::update_filter(&e.db(), &id, &more).unwrap();
+    let (err, text) = tool(&e, "update_filter", json!({ "filter_id": id, "conditions": [{ "field": "subject", "op": "contains", "value": "x" }] })).await;
+    assert!(err && text.contains("more than file and tag"), "{text}");
+    assert_eq!(filter_row(&e, &id).unwrap().conditions.len(), 2);
+    let (err, text) = tool(&e, "delete_filter", json!({ "filter_id": id })).await;
+    assert!(!err, "deleting its own filter only stops it: {text}");
+    assert!(filter_row(&e, &id).is_none());
+    let (err, _) = tool(&e, "delete_filter", json!({ "filter_id": id })).await;
+    assert!(err, "gone");
+
+    // At most MAX_AGENT_FILTERS made by agents.
+    {
+        let conn = e.db();
+        for i in 0..crate::routes::filters::MAX_AGENT_FILTERS {
+            let r: crate::db::filters::CreateFilterRule = serde_json::from_value(json!({
+                "name": format!("Agent {i}"),
+                "conditions": [{ "field": "subject", "op": "contains", "value": format!("n{i}") }],
+                "actions": [{ "action_type": "mark_read", "action_value": null }],
+            }))
+            .unwrap();
+            crate::db::filters::create_filter_by(&conn, &r, true).unwrap();
+        }
+    }
+    let (err, text) = tool(&e, "create_filter", args.clone()).await;
+    assert!(err && text.contains("the most allowed"), "{text}");
+
+    let rows = audit_rows(&e);
+    let outcomes = |t: &str| rows.iter().filter(|r| r.0 == t).map(|r| r.1.as_str()).collect::<Vec<_>>();
+    assert_eq!(outcomes("create_filter").first(), Some(&"ok"));
+    let detail: String = e.db().query_row("SELECT detail FROM mcp_audit WHERE tool = 'create_filter' AND outcome = 'ok'", [], |r| r.get(0)).unwrap();
+    assert!(detail.contains("Shop receipts") && detail.contains("move to"), "{detail}");
+    let v = rpc(&e, "tools/list", json!({})).await;
+    let del = v["result"]["tools"].as_array().unwrap().iter().find(|t| t["name"] == "delete_filter").unwrap().clone();
+    assert_eq!(del["annotations"]["destructiveHint"], true);
+}
+
+#[tokio::test]
+async fn filters_written_by_the_web_are_never_an_agents() {
+    // The web's body cannot set the mark: it is not part of the request.
+    let body: crate::routes::filters::CreateBody = serde_json::from_value(json!({
+        "name": "Mine", "agent": true,
+        "conditions": [{ "field": "subject", "op": "contains", "value": "x" }],
+        "actions": [{ "action_type": "mark_read", "action_value": null }],
+    }))
+    .unwrap();
+    let conn = crate::db::pool::open_test_db();
+    let rule = crate::db::filters::create_filter(&conn, &body.rule).unwrap();
+    assert!(!rule.agent);
 }
 
 #[tokio::test]

@@ -116,6 +116,7 @@
             first_admin: Default::default(),
             identity_smtp_enabled: true,
             mcp_enabled: true,
+            mcp_oauth_enabled: true,
         })
     }
 
@@ -218,6 +219,7 @@
             first_admin: Default::default(),
             identity_smtp_enabled: true,
             mcp_enabled: true,
+            mcp_oauth_enabled: true,
         })
     }
 
@@ -320,6 +322,7 @@
             first_admin: Default::default(),
             identity_smtp_enabled: true,
             mcp_enabled: true,
+            mcp_oauth_enabled: true,
         })
     }
 
@@ -539,6 +542,7 @@
             first_admin: Default::default(),
             identity_smtp_enabled: true,
             mcp_enabled: true,
+            mcp_oauth_enabled: true,
         }).expect("test PasskeyService with WebAuthn"))
     }
 
@@ -641,6 +645,7 @@
             first_admin: Default::default(),
             identity_smtp_enabled: true,
             mcp_enabled: true,
+            mcp_oauth_enabled: true,
         }).expect("test PasskeyService"))
     }
 
@@ -6318,7 +6323,26 @@
         assert!(csp.contains("connect-src 'self' blob: ws://mail.example.com wss://mail.example.com;"), "{csp}");
         assert!(csp.contains("frame-ancestors 'none'"));
         assert!(get(app.clone(), "/mail").await.is_some(), "and on the app page");
-        assert!(get(app, "/api/health").await.is_none(), "not on the API");
+        assert!(get(app.clone(), "/api/health").await.is_none(), "not on the API");
+        // No other site may frame a page; with the CSP turned off (framing
+        // on purpose) only the OAuth consent, in any spelling.
+        for (csp, uri, framed) in [
+            (true, "/", true),
+            (true, "/mail", true),
+            (true, "/api/health", false),
+            (false, "/", false),
+            (false, "/mail", false),
+            (false, "/mail?authorize=x", true),
+            (false, "/mail/?authorize=x", true),
+            (false, "/mail?%61uthorize=x", true),
+            (false, "/api/health", false),
+        ] {
+            let mut config = (*test_config(dir.path().to_str().unwrap())).clone();
+            config.csp_enabled = csp;
+            let app = create_router(AppServices { config: Arc::new(config), store: test_store(), ..test_services("/tmp") });
+            let res = app.oneshot(Request::builder().uri(uri).body(Body::empty()).unwrap()).await.unwrap();
+            assert_eq!(res.headers().get("x-frame-options").is_some_and(|v| v == "DENY"), framed, "csp {csp} {uri}");
+        }
 
         // No hash file: no policy (the inline scripts could not run).
         let bare = setup_static_dir();
@@ -9095,6 +9119,7 @@ exit 0
             let app = demo_app(bare.path().to_str().unwrap(), |d| d.frame_ancestors.clear());
             let (_, _, headers) = send(&app, "GET", "/", vec![]).await;
             assert_eq!(headers["content-security-policy"], "frame-ancestors 'self'");
+            assert!(!headers.contains_key("x-frame-options"), "the demo's CSP decides");
 
             // /demo opens the start page, which signs in by itself.
             let (status, _, headers) = send(&app, "GET", "/demo", vec![]).await;
@@ -9277,6 +9302,7 @@ exit 0
     }
 
 mod mcp;
+mod mcp_oauth;
 
 mod tasks;
 

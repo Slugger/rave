@@ -14,6 +14,7 @@ import { useOpenNextUnreadChat } from "@/hooks/useChatBadge";
 import { NavBadge, useNavItemMenu, type NavMenuItem } from "@/components/shared/NavBadge";
 import { useChatNavBadge, useMailNavBadge } from "@/components/shared/NavMarkRead";
 import { CalendarDot, useCalendarNavBadge } from "@/components/shared/CalendarNavBadge";
+import { useOpenNextChangedBoard, useTasksNavBadge } from "@/components/shared/TasksNavBadge";
 
 /** What a tab shows beyond its icon and name: its label then, unread count, dot and menu. */
 interface TabExtras {
@@ -139,7 +140,9 @@ export function BottomTabBar() {
   const openNextUnreadChat = useOpenNextUnreadChat();
   const calendar = useCalendarNavBadge();
   const chat = useChatNavBadge();
-  const badges: Record<string, TabExtras | undefined> = { mail, chat, calendar: { ...calendar, dot: calendar.state } };
+  const tasks = useTasksNavBadge();
+  const openNextChangedBoard = useOpenNextChangedBoard();
+  const badges: Record<string, TabExtras | undefined> = { mail, chat, calendar: { ...calendar, dot: calendar.state }, tasks };
 
   const handleTab = (tab: string) => {
     switch (tab) {
@@ -158,6 +161,8 @@ export function BottomTabBar() {
         setViewMode("contacts");
         break;
       case "tasks":
+        // Changed cards on shared boards: the next board with changes opens (repeated taps go through them).
+        if (tasks.unread > 0 && openNextChangedBoard()) break;
         setViewMode("tasks");
         break;
       case "chat":
@@ -206,6 +211,7 @@ export function BottomTabBar() {
       ))}
       {mail.dialog}
       {visibleTabs.includes("chat") && chat.dialog}
+      {visibleTabs.includes("tasks") && tasks.dialog}
     </nav>
   );
 }

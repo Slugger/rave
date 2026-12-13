@@ -32,9 +32,11 @@ pub const SCOPE_TASKS_READ: &str = "tasks.read";
 pub const SCOPE_TASKS_WRITE: &str = "tasks.write";
 pub const SCOPE_CONTACTS_READ: &str = "contacts.read";
 pub const SCOPE_CONTACTS_WRITE: &str = "contacts.write";
-/// Reading the user's own settings (vacation reply, filters, tags); there is
-/// no scope that changes them.
+/// Reading the user's own settings (vacation reply, filters, tags).
 pub const SCOPE_SETTINGS_READ: &str = "settings.read";
+/// Making filters that file and tag (never forward, reply or delete), and
+/// changing or deleting only the filters agents made.
+pub const SCOPE_FILTERS_WRITE: &str = "filters.write";
 /// Reading the user's chats (feature `matrix`).
 #[cfg(feature = "matrix")]
 pub const SCOPE_CHAT_READ: &str = "chat.read";
@@ -53,6 +55,7 @@ pub const MCP_SCOPES: &[&str] = &[
     SCOPE_CONTACTS_READ,
     SCOPE_CONTACTS_WRITE,
     SCOPE_SETTINGS_READ,
+    SCOPE_FILTERS_WRITE,
     #[cfg(feature = "matrix")]
     SCOPE_CHAT_READ,
     #[cfg(feature = "matrix")]
@@ -207,6 +210,9 @@ pub struct VerifiedToken {
     pub user_hash: String,
     pub login: String,
     pub scope: String,
+    /// An OAuth access token (`crate::mcp::oauth`): the MCP URL it was
+    /// issued for (RFC 8707). `None` for a `rave_` token.
+    pub resource: Option<String>,
 }
 
 /// Why a bearer request was refused.
@@ -219,13 +225,18 @@ pub enum BearerRefusal {
     Invalid,
     /// An agent token unused for [`MCP_IDLE_EXPIRY_SECS`]: 401 (the user makes a new one).
     Expired,
+    /// An OAuth access token past its lifetime: 401 (the client refreshes it).
+    AccessExpired,
 }
 
-/// Check `Authorization: Bearer rave_…` (the badge API and MCP share this):
-/// the token exists and its secret matches, its user may still be read.
+/// Check `Authorization: Bearer rave_…` (the badge API and MCP share this),
+/// or an OAuth access token (`rvat_…`, MCP only by its scopes): the token
+/// exists and its secret matches, its user may still be read.
 /// Failures count against the address's failure limiter, and once it is
-/// blocked they are answered 429; a genuine token passes regardless. The
-/// scope is the caller's to check.
+/// blocked they are answered 429; a genuine token passes regardless. A
+/// request without any `Authorization` header is no guess (an MCP client's
+/// first request, which discovers OAuth from the 401): refused, not counted.
+/// The scope is the caller's to check.
 pub async fn verify_bearer(
     headers: &axum::http::HeaderMap,
     ip: IpAddr,
@@ -233,6 +244,9 @@ pub async fn verify_bearer(
     server_db: &std::sync::Arc<crate::db::server::ServerDb>,
     pool: &crate::db::pool::DbPoolManager,
 ) -> Result<VerifiedToken, BearerRefusal> {
+    if !headers.contains_key(axum::http::header::AUTHORIZATION) {
+        return Err(BearerRefusal::Invalid);
+    }
     let refuse = || {
         if state.limiter.blocked(ip) {
             return BearerRefusal::RateLimited;
@@ -240,20 +254,41 @@ pub async fn verify_bearer(
         state.limiter.fail(ip);
         BearerRefusal::Invalid
     };
-    let presented = headers
+    let bearer = headers
         .get(axum::http::header::AUTHORIZATION)
         .and_then(|v| v.to_str().ok())
         .and_then(|v| v.strip_prefix("Bearer "))
-        .map(str::trim)
-        .and_then(parse)
-        .map(|(id, secret)| (id.to_string(), hash_secret(secret)));
-    let Some((id, hash)) = presented else {
-        return Err(refuse());
-    };
-    let stored = crate::db::server::with_server_db(server_db, move |c| crate::db::app_tokens::find(c, &id)).await.ok().flatten();
-    let Some(stored) = stored.filter(|t| same_hash(&t.secret_sha256, &hash)) else {
-        tracing::debug!(%ip, "App token refused");
-        return Err(refuse());
+        .map(str::trim);
+    // An OAuth access token: found by its hash, with its connection.
+    let mut resource = None;
+    let stored = if let Some(token) = bearer.filter(|t| t.starts_with(crate::mcp::oauth::ACCESS_PREFIX) && t.len() <= 256) {
+        let hash = hash_secret(token);
+        let found = crate::db::server::with_server_db(server_db, move |c| crate::db::oauth::find_access(c, &hash)).await.ok().flatten();
+        let Some(access) = found else {
+            tracing::debug!(%ip, "OAuth access token refused");
+            return Err(refuse());
+        };
+        if access.expires_at <= chrono::Utc::now().timestamp() {
+            return Err(BearerRefusal::AccessExpired);
+        }
+        resource = Some(access.resource);
+        let mut grant = access.grant;
+        // A token issued for fewer scopes: those the connection still has.
+        if let Some(narrow) = &access.scope {
+            grant.scope = grant.scope.split_whitespace().filter(|s| has_scope(narrow, s)).collect::<Vec<_>>().join(" ");
+        }
+        grant
+    } else {
+        let Some((id, hash)) = bearer.and_then(parse).map(|(id, secret)| (id.to_string(), hash_secret(secret))) else {
+            return Err(refuse());
+        };
+        let stored = crate::db::server::with_server_db(server_db, move |c| crate::db::app_tokens::find(c, &id)).await.ok().flatten();
+        // An OAuth connection is no rave_ token (its stored hash is empty anyway).
+        let Some(stored) = stored.filter(|t| t.oauth_client_id.is_none() && same_hash(&t.secret_sha256, &hash)) else {
+            tracing::debug!(%ip, "App token refused");
+            return Err(refuse());
+        };
+        stored
     };
     // Genuine, but no longer good (not a guess, not counted): the user is
     // shut down or disabled, or an administrator set a new password the user
@@ -264,7 +299,7 @@ pub async fn verify_bearer(
     if idle_expired(&stored.scope, stored.created_at, stored.last_used_at, chrono::Utc::now().timestamp()) {
         return Err(BearerRefusal::Expired);
     }
-    Ok(VerifiedToken { id: stored.id, name: stored.name, user_hash: stored.user_hash, login: stored.login, scope: stored.scope })
+    Ok(VerifiedToken { id: stored.id, name: stored.name, user_hash: stored.user_hash, login: stored.login, scope: stored.scope, resource })
 }
 
 #[cfg(test)]

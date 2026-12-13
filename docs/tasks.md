@@ -199,9 +199,10 @@ Every board has them: Rave's own lists, CalDAV and Google lists, and shared boar
   coloured chips.
 - **Milestones** are releases: a name, an optional date, and *Open* or *Released* (at most 50 per
   board). The open task picks one; the card shows it as a small tag.
-- **Archive done as release…** above the *Done* column gives every card in it a milestone (one of
-  the board's, or a new name) and archives them, and marks the milestone released on the date
-  given (today by default). *Archived* then groups the archive by milestone, newest first:
+- **Archive done as release…** above the *Done* column gives every card in it that has this
+  milestone or none the milestone (one of the board's, or a new name) and archives them, and marks
+  the milestone released on the date given (today by default). Cards in *Done* planned for another
+  milestone stay there as they are; the dialog counts both. *Archived* then groups the archive by milestone, newest first:
   "0.14 (12 Dec, 14 cards)", each opening to its cards.
 - **Filters** above the board: by label, and by milestone (one of them, *Open milestones* for
   everything planned, or *No milestone*). They combine with *Assigned to me*.
@@ -339,8 +340,37 @@ columns and order.
   anything else is left out. A card's [links](#links-between-cards) are checked the same way:
   only the three types and card numbers 1 to 1 000 000 000, each once, at most 50; anything else
   is left out and the card is shown without it.
-- **Not yet:** the calendar filter, and a scope of its own for agents on shared boards
-  with their changes marked as an agent's. The board format is not published for other apps yet.
+- **Not yet:** the calendar filter, and a scope of its own for agents on shared boards. The board
+  format is not published for other apps yet.
+
+### Changes since you last looked
+
+On a shared board, cards someone else changed since you last looked are marked:
+
+- A dot and a short reason under the card's title: *New*, *Assigned to you*, *Moved from Next*,
+  *2 new comments* or *Edited* (several when several happened); who did it shows when you point
+  at it. The card has a coloured edge, and each column's header counts its changed cards (on a
+  phone, a dot on the column's tab).
+- **Changed (N)** above the board shows only the changed cards (with the other filters, like
+  *Assigned to me*); clicking a column's count of changed cards turns it on too. When none are
+  left (all opened or seen), it turns itself off.
+- **Opening the card** takes its mark away. **Mark all as seen** above the board takes them all.
+- The **Tasks icon** counts the changed cards on all your shared boards, like the unread count on
+  Mail. It updates as changes come in; nothing is pushed to your devices for it. With a count,
+  clicking it (or tapping the Tasks tab on a phone) opens the next board with changes, as a board
+  with **Changed** on; click again for the board after it. Without one it opens Tasks as before.
+- **Right-click** the Tasks icon (long press on a phone) for **Mark all as seen**, which asks first
+  and then marks every shared board as seen, and for each board with changes (*Open Garden (3)*).
+- Rave keeps what you have seen on the server, so your phone and your computer agree.
+- **Someone else** is another member, or an AI agent or script working with your own account
+  (MCP): an agent's card changes carry `"via": "agent"` in the card's events and its comments
+  `"se.sensnology.rave.via": "agent"`, and other members' Rave sees them as yours. Your own
+  changes are never marked.
+- *Edited* is a change of the title, notes, due date, priority, labels, milestone, links or other
+  people's assignments; a card renumbered or getting its comment thread is not. A card moved back
+  to the column you last saw it in is not marked as moved. Archived cards are not counted.
+- Agents see the same in `list_tasks` (`change`; see [For agents](#for-agents-mcp)); reading it
+  marks nothing as seen.
 
 ## Comments
 
@@ -364,14 +394,43 @@ The open task has **Comments** at the bottom of its panel, the newest last.
   tasks in the API and for agents have `comment_count` and `last_comment_at`. On a shared board
   Rave counts the comments it has seen arrive in the room (deleted ones taken out) and recounts a
   card whenever its comments are read, so it never asks the chat server per card.
-- **Notifications.** On a shared board you are told when someone else assigns a card to you,
-  comments on a card assigned to you or made by you, or @mentions you in a comment: a notice in the
-  open Rave and a push to your devices (Settings → Notifications), once per change, never for your
-  own changes or your agents', and at most one a minute per member and board (the rest of a burst
-  is not told). *Notify me* in the board's people dialog turns them off for that
-  board.
+- **Notifications.** *Notifications* in the board's people dialog sets how much of each shared
+  board you are told about, as a notice in the open Rave and a push to your devices (Settings →
+  Notifications):
+  - **Only me** (the default): when someone else assigns a card to you, comments on a card assigned
+    to you or made by you, or @mentions you in a comment; once per change, never for your own
+    changes or your agents', and at most one a minute per member and board (the rest of a burst is
+    not told).
+  - **Everything**: that, and also everyone else's changes on the board, bundled: at most one
+    notification per board every 10 minutes, summing up who did what (*Alex moved 3 cards,
+    commented on #42*). A card added, changed, moved to another column, archived, restored or
+    deleted counts, and a comment; reordering within a column does not. Changes your agents make
+    with your account count too (marked *(agent)*), your own direct changes never. The first change
+    after a quiet time waits a minute for the rest of its burst. What you were already told on its
+    own (assigned to you, a comment on your card, a mention) is left out; what the once-a-minute
+    limit held back is in the bundle. The notice opens the card when the bundle is about one card,
+    else the board. Bundles waiting when Rave restarts are not sent.
+  - **Off**: nothing from that board.
 - **Agents** read comments with `list_task_comments` and add them with `add_task_comment` (see
   [For agents](#for-agents-mcp)).
+
+### Activity
+
+**Activity** above a shared board opens its activity log: every card's history (as a card's *All*
+shows it) and comments together, the newest first, each row with the card's title, who, what and
+when. Older entries load as you scroll. Filter by kind (*New*, *Moved*, *Comments*,
+*Assignments*, *Deleted*, *Edited*: title, notes, due date, priority or labels, *Archived*:
+archived or restored) and by person; changes and comments an agent made for its user are marked
+*agent*. A row opens its card; a card that is no longer on the board is shown but cannot be
+opened. On a wide screen the log is the side panel (closing a card opened from it goes back to
+it); on a phone it fills the screen. It is read from the board's room, a page at a time, so a
+long history costs nothing until you scroll to it.
+
+A line marks **since your last visit**: what came after the last time you had the board open, on
+any of your devices, is above it. The visit is noted when you open the board (and again every
+couple of minutes while it stays open), so the line stays put while you are on the board and
+moves on the next time you come back; the first time you open a board there is none. A visit is
+not *Mark all as seen*: the marks on the cards stay until you open them or mark them seen.
 
 **How a card's thread is made** (for other Matrix apps and bots): the root is an `m.notice` with
 `"se.sensnology.rave.card.thread": {"card": "<card id>"}`, and the card's state event
@@ -422,15 +481,16 @@ not available there.
 ## For agents (MCP)
 
 `list_tasks`, `create_task` (also from a message), `complete_task`, `update_task`,
-`claim_task`, `delete_task`, `set_board_columns`, `set_board_labels`, `set_board_milestones`,
-`list_task_comments` and `add_task_comment`, with the scopes `tasks.read` and `tasks.write`. Making a task from a message needs `mail.read` as well,
+`update_tasks`, `claim_task`, `delete_task`, `set_board_columns`, `set_board_labels`, `set_board_milestones`,
+`release_board`, `list_task_comments` and `add_task_comment`, with the scopes `tasks.read` and `tasks.write`. Making a task from a message needs `mail.read` as well,
 and a token without `mail.read` sees no mail link on tasks. See [AI agents](mcp.md).
 
 Agents can work on [boards](#boards): `list_tasks` gives a board's columns (id, name, the status
 they set) and each card's column and position in it, or that it is archived. `create_task` and
 `update_task` take a `column` (its id or name) and a `position` (`top` or `bottom`) and move the
 card as dragging it does, so the status, `X-RAVE-COLUMN` and the list's server change the same
-way. `set_board_columns` adds, renames, reorders and removes columns as *Edit columns* does
+way. `update_task` with `archived` archives a card or brings it back, as the board does.
+`set_board_columns` adds, renames, reorders and removes columns as *Edit columns* does
 (on a shared board, managers only). This works on shared boards too.
 
 **Assignees and claiming.** `list_tasks` shows who each task is assigned to (`assignees`:
@@ -453,7 +513,9 @@ author (a Matrix ID on a shared board, `"me"` elsewhere), the time, the text, an
 name, type and size, who it mentions and whether an agent wrote it. Other members wrote them, so
 they come as untrusted data. `add_task_comment` (`tasks.write`) adds one as the user: on a shared
 board into the card's thread, marked as an agent's (`mentions` notifies those members); elsewhere
-in Rave only.
+in Rave only. `list_board_activity` (`tasks.read`) gives a shared board's [activity](#activity),
+newest first, filtered by `kinds` and `person`, with a `cursor` for older entries; titles and
+comments come as untrusted data.
 
 **Labels, milestones and numbers.** `list_tasks` gives each task its `number`, its `labels` and
 its `milestone` by name, and each list its labels (name, colour) and milestones (name, date,
@@ -461,9 +523,17 @@ its `milestone` by name, and each list its labels (name, colour) and milestones 
 and `number`, so an agent can list the cards of milestone `0.14` (with `status: all`) to draft
 release notes. `create_task` and `update_task` take `labels` (names or ids; `[]` or `null`:
 none) and `milestone` (a name or id; `null`: none). `set_board_labels` and
-`set_board_milestones` set a board's definitions as *Labels & milestones* does (on a shared
-board, managers only). Names come from the board, written by its members: they are given to the
-agent inside the untrusted block only.
+`set_board_milestones` set a board's definitions as *Labels & milestones* does, and
+`release_board` does *Archive done as release…* (all three on a shared board for managers
+only; it takes the Done cards of that milestone or none, as the app does).
+
+**Board upkeep.** `update_task` takes `notes_append` to add a line to a card's notes without
+reading them first (applied to the notes as they are then; on a shared board only the notes go
+to the room). `update_tasks` makes up to 50 `update_task` changes in one call, counted once
+against the token's rate limit, each reported on its own. `list_tasks` pages with `cursor` and
+`next_cursor` (200 at a time, by list and card number) and filters `archived` (`include`, the
+default, `exclude` or `only`). Names come from the board, written by its members: they are given to the agent inside the
+untrusted block only.
 
 **Links.** `list_tasks` gives each task its `links` to other cards (`type`, the other card's
 number as `card`, and whether it is `done`) and `blocked`; `update_task` sets them (`links:
@@ -485,10 +555,10 @@ board. See [webhooks](webhooks.md#task-events).
 | `GET`/`PUT /api/tasks/lists/{id}/board` | the list as a board (columns, cards in order with `column`, `order_key`, `archived`); `PUT` sets the columns: `columns: [{id?, name, role?}]` in order, no id for a new one, `role`: `todo`, `in_progress`, `done` or `cancelled` |
 | `PUT /api/tasks/lists/{id}/labels` | `labels: [{id?, name, color}]`, all of them in order (no id: a new one); returns the board (`labels`, `milestones`, cards with `number`, `labels`, `milestone`) |
 | `PUT /api/tasks/lists/{id}/milestones` | `milestones: [{id?, name, date?, state?: open\|released}]`; returns the board |
-| `POST /api/tasks/lists/{id}/release` | *Archive done as release…*: `{milestone, date?}` (an id or name; a new name makes one) → `{board, archived}` |
+| `POST /api/tasks/lists/{id}/release` | *Archive done as release…* (the Done cards of that milestone or none): `{milestone, date?}` (an id or name; a new name makes one) → `{board, archived}` |
 | `PUT /api/tasks/{id}/place` | `column` with `after` or `before` (a card id; neither: the bottom) moves a card; `archived` takes it off the board or back; returns the board |
 | `GET /api/tasks?list_id=&status=open\|completed\|all&due_from=&due_to=&q=&label=&milestone=&number=` | tasks (`q`: words in the title or notes, any case, and `label:`, `milestone:`, `#12`; all lists unless `list_id`; at most 200 hits; `label`, `milestone`, `number`: the same filters without the limit) |
-| `POST /api/tasks`, `PATCH`/`DELETE /api/tasks/{id}` | create (`mail: {folder_id, uid}` to make it from a mail), change only the fields given (`list_id` moves it; `assignees`: Matrix IDs of a shared board's members or `"me"`, `[]`/`null` for no one; `labels`: ids or names, `[]`/`null` for none; `milestone`: an id or name, `null` for none; `links`: `[{type: blocks\|blocked_by\|related, card}]`, all of them, `[]`/`null` for none; or `labels_add`/`labels_remove` and `links_add`/`links_remove` to change them on what the task has then, keeping others' changes made meanwhile), delete; tasks have `assignees`, `assigned_to_me`, `number`, `labels` (ids), `milestone` (an id), `links` (`[{type, card, id, title, done}]`, both sides), `blocked`, `comment_count` (comments, deleted ones not counted) and `last_comment_at` (the newest one's time, RFC 3339 UTC, or `null`) |
+| `POST /api/tasks`, `PATCH`/`DELETE /api/tasks/{id}` | create (`mail: {folder_id, uid}` to make it from a mail), change only the fields given (`list_id` moves it; `assignees`: Matrix IDs of a shared board's members or `"me"`, `[]`/`null` for no one; `labels`: ids or names, `[]`/`null` for none; `milestone`: an id or name, `null` for none; `links`: `[{type: blocks\|blocked_by\|related, card}]`, all of them, `[]`/`null` for none; or `labels_add`/`labels_remove` and `links_add`/`links_remove` to change them on what the task has then, keeping others' changes made meanwhile; `notes_append` adds a line to the notes as they are then, not with `notes`), delete; tasks have `assignees`, `assigned_to_me`, `number`, `labels` (ids), `milestone` (an id), `links` (`[{type, card, id, title, done}]`, both sides), `blocked`, `comment_count` (comments, deleted ones not counted) and `last_comment_at` (the newest one's time, RFC 3339 UTC, or `null`) |
 | `GET /api/tasks/{id}/mail` | where its mail is now |
 | `POST /api/tasks/boards` | a new shared board: `{name, account?: main\|external, people?: [Matrix IDs], columns_from?: list id}` → `{list}` |
 | `POST /api/tasks/lists/{id}/share` | share a list as a board: `{name?, account?, people?, include_done?}` → `{list, copied}` (`copied`: a CalDAV or Google list, copied); `list.shared.sharing: {sent, total}` while its cards go out; 422 `BOARD_TOO_MANY` or `BOARD_TOO_LONG` past the limits |
@@ -498,7 +568,10 @@ board. See [webhooks](webhooks.md#task-events).
 | `GET`/`POST /api/tasks/{id}/comments`, `DELETE /api/tasks/{id}/comments/{comment}` | a task's comments `{shared, room, account, thread, comments}`, oldest first; add `{body, formatted?, plain?, mentions?}` (Markdown, at most 4 000 characters); delete one of a list that is not shared (a board's comment is deleted as a chat message) |
 | `POST /api/tasks/{id}/comments/thread` | a card's thread root `{room, account, thread}`, started if it has none (files go through `POST /api/chat/rooms/{room}/attachments` with `thread`) |
 | `GET /api/tasks/{id}/history` | a card's changes from the room `{history: [{sender, sender_name, ts, action, …}]}` |
-| `GET`/`PUT /api/tasks/lists/{id}/notify` | `{enabled}`: a shared board's notifications for you |
+| `GET /api/tasks/lists/{id}/activity` | a shared board's activity log, newest first: `?from=` (the `next` of the page before), `limit` (default 50, at most 100), `kinds` (comma-separated: `created, moved, comment, assigned, deleted, edited, archived`), `sender` (a Matrix ID) → `{entries: [{event_id, sender, sender_name, own, ts, action, kind, card, task_id, title, via, …}], next}`; `task_id` null for a card no longer on the board, `next` null at the board's start |
+| `GET`/`PUT /api/tasks/lists/{id}/notify` | `{level}`: a shared board's notifications for you, `off`, `me` (the default) or `all` (`GET` also gives `enabled`; `PUT {enabled}` still works, on is `me`) |
+| `POST /api/tasks/{id}/seen`, `POST /api/tasks/lists/{id}/seen` | a card's changes by others seen (`{seen}`: it had some), or the whole board's (*Mark all as seen*); tasks have `change` (`{new, assigned, moved_from, comments, edited, by, agent, at}`, or none) and shared lists `shared.changed` (cards changed by others since you last looked) |
+| `POST /api/tasks/lists/{id}/visit` | you have the shared board open: the visit is noted → `{previous}`, the visit before (ms, from any of your devices; null: the first), where the activity log's *since your last visit* line goes |
 | `POST /api/tasks/lists/{id}/leave` | `{mode?: leave\|close}` (the last owner: 409 `BOARD_LAST_OWNER` without it) → `{kept}` |
 | `PUT /api/calendar/caldav/{id}/tasks`, `PUT /api/calendar/caldav/{id}/task-lists/{list}` | `{enabled, keep}` |
 | `PUT /api/tasks/google/{account}`, `PUT /api/tasks/google/{account}/lists/{list}` | `{enabled, keep}` |

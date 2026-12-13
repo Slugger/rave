@@ -221,6 +221,43 @@ impl DbPoolManager {
     }
 }
 
+tokio::task_local! {
+    static AGENT: bool;
+}
+
+thread_local! {
+    static AGENT_HERE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Run `f` as an MCP agent's work: the database work it does through
+/// [`with_user_db`] sees [`by_agent`] (a shared board marks the agent's card
+/// changes as an agent's, so members and the user's own Rave tell them apart).
+pub async fn as_agent<F: std::future::Future>(f: F) -> F::Output {
+    AGENT.scope(true, f).await
+}
+
+/// Whether the database work on this thread is an MCP agent's ([`as_agent`]).
+pub fn by_agent() -> bool {
+    AGENT_HERE.with(|a| a.get())
+}
+
+/// Sets [`by_agent`] for a blocking task and puts it back when dropped
+/// (the blocking pool's threads are reused); tests set it directly.
+#[must_use]
+pub struct AgentHere(bool);
+
+impl AgentHere {
+    pub fn set(on: bool) -> AgentHere {
+        AgentHere(AGENT_HERE.with(|a| a.replace(on)))
+    }
+}
+
+impl Drop for AgentHere {
+    fn drop(&mut self) {
+        AGENT_HERE.with(|a| a.set(self.0));
+    }
+}
+
 /// Runs `f` against a pooled connection for `user_hash`, off the async
 /// executor thread. This is the only supported way to touch a user's SQLite
 /// database from request or worker code.
@@ -230,10 +267,12 @@ where
     T: Send + 'static,
 {
     let pool = manager.get_pool(user_hash)?;
+    let agent = AGENT.try_with(|a| *a).unwrap_or(false);
     tokio::task::spawn_blocking(move || {
         let conn = pool
             .get()
             .map_err(|e| format!("Failed to get pooled connection: {e}"))?;
+        let _agent = AgentHere::set(agent);
         f(&conn)
     })
     .await
@@ -396,7 +435,12 @@ const MIGRATIONS: &[(u32, &str)] = &[
     (133, include_str!("../../migrations/V133__mail_review_fixes.sql")),
     (134, include_str!("../../migrations/V134__fetch_trust_token.sql")),
     (135, include_str!("../../migrations/V135__chat_removed.sql")),
-    (136, include_str!("../../migrations/V136__chat_history.sql")),
+    (136, include_str!("../../migrations/V136__board_seen.sql")),
+    (137, include_str!("../../migrations/V137__board_notify_level.sql")),
+    (138, include_str!("../../migrations/V138__board_visits.sql")),
+    (139, include_str!("../../migrations/V139__webhook_mail_folders.sql")),
+    (140, include_str!("../../migrations/V140__filter_agent.sql")),
+    (141, include_str!("../../migrations/V141__chat_history.sql")),
 ];
 
 #[cfg(test)]
@@ -513,6 +557,26 @@ mod tests {
         conn.execute("DELETE FROM task_lists WHERE id = 4", []).unwrap();
         let left: i64 = conn.query_row("SELECT COUNT(*) FROM tasks", [], |r| r.get(0)).unwrap();
         assert_eq!(left, 0, "tasks still go with their list");
+    }
+
+    /// V137 turns a shared board's notify on/off into a level: on is `me`,
+    /// off is `off`; boards without a row stay at the default.
+    #[test]
+    fn board_notify_level_migration_keeps_on_and_off() {
+        let conn = Connection::open_in_memory().unwrap();
+        for &(_, sql) in MIGRATIONS.iter().filter(|(v, _)| *v < 137) {
+            conn.execute_batch(sql).unwrap();
+        }
+        conn.execute_batch(
+            "INSERT INTO task_lists (id, kind, remote_id, name) VALUES (1, 'matrix', '!a:example.com', 'A'), (2, 'matrix', '!b:example.com', 'B');
+             INSERT INTO board_notify (list_id, enabled) VALUES (1, 1), (2, 0);",
+        )
+        .unwrap();
+        let (_, v137) = MIGRATIONS.iter().find(|(v, _)| *v == 137).unwrap();
+        conn.execute_batch(v137).unwrap();
+        let level = |id: i64| conn.query_row("SELECT level FROM board_notify WHERE list_id = ?1", [id], |r| r.get::<_, String>(0)).unwrap();
+        assert_eq!((level(1).as_str(), level(2).as_str()), ("me", "off"));
+        assert!(conn.execute("UPDATE board_notify SET level = 'loud' WHERE list_id = 1", []).is_err(), "only the three levels");
     }
 
     /// V087 makes the inbox's direct mail unknown again (for the backfill to

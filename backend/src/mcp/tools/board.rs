@@ -70,6 +70,11 @@ impl Places {
         self.columns.iter().map(|c| json!({ "id": c.id, "name": column_name(c), "status": c.role().map(|_| c.held(self.google).status()) })).collect()
     }
 
+    /// Whether a task is archived (taken off the board).
+    pub(super) fn archived(&self, id: &str) -> bool {
+        self.at.get(id).is_some_and(|&(_, archived)| archived)
+    }
+
     /// Add where the task is on the board to its row: `column`, `position`
     /// (from 1, top first) or `archived`. Nothing for a card not on the board
     /// (a done task on a board without a Done or Cancelled column).
@@ -208,6 +213,27 @@ pub(super) async fn place(ctx: &ToolCtx, task_id: &str, column: Option<String>, 
     row["column"] = card["column"].clone();
     if let Some(p) = shown.position(|c| c["id"] == task_id) {
         row["position"] = json!(p + 1);
+    }
+    Ok(row)
+}
+
+/// Archive a card (take it off its board) or bring it back to its column,
+/// as the web's board does (the same route: on a shared board the card
+/// changes in its room; hooks and the card's history see it). Returns the
+/// task's row as [`super::task_row`] makes it, with where it now is.
+pub(super) async fn set_archived(ctx: &ToolCtx, task_id: &str, archived: bool) -> Result<Value, ToolError> {
+    let body = serde_json::from_value(json!({ "archived": archived })).map_err(|e| ToolError::from(e.to_string()))?;
+    let v = answer(
+        routes::tasks::place_task(Extension(ctx.session.clone()), Extension(ctx.services.db_pool_manager.clone()), Path(task_id.to_string()), Json(body)).await,
+    )
+    .await?;
+    let cards = v["cards"].as_array().cloned().unwrap_or_default();
+    let Some(card) = cards.iter().find(|c| c["id"] == task_id) else { return Ok(json!({ "id": task_id, "archived": archived })) };
+    let mut row = super::task_row(ctx, card);
+    mark_row(ctx, &mut row).await?;
+    super::marks::mark_one(ctx, &mut row, card).await?;
+    if card["archived"] == true {
+        row["archived"] = json!(true);
     }
     Ok(row)
 }

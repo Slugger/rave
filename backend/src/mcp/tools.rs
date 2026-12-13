@@ -23,11 +23,14 @@ use crate::folder_cipher::{FolderCipher, FolderId};
 use crate::routes;
 
 mod board;
+mod calendars;
 mod marks;
 #[cfg(feature = "matrix")]
 mod chat;
 mod comments;
+mod draft_parts;
 mod contacts;
+mod filters;
 mod settings;
 use contacts::{create_contact, delete_contact, get_contact, search_contacts, update_contact};
 use settings::{get_vacation, list_filters, list_tags};
@@ -46,8 +49,10 @@ pub const MAX_THREAD_BODY_CHARS: usize = 10_000;
 pub const MAX_ATTACHMENT_CHARS: usize = 50_000;
 /// Most events list_events returns.
 pub const MAX_EVENTS: usize = 200;
-/// Most tasks list_tasks returns.
+/// Most tasks list_tasks returns (a page; `cursor` for the next).
 pub const MAX_TASKS: usize = 200;
+/// Most changes one update_tasks call makes.
+pub const MAX_TASK_CHANGES: usize = 50;
 /// Most contacts search_contacts returns.
 pub const MAX_CONTACTS: usize = 50;
 /// Longest text any tool result may have.
@@ -230,16 +235,20 @@ contacts.read).",
         needs_login: true,
         read_only: false,
         description: "Write a new message as a draft in the Drafts folder, for the user to review and send from Rave. \
-Never sends. Plain-text body. From is the given identity (list_accounts), else the default one. Returns the draft_id.",
+Never sends. A plain-text body, or HTML (sanitized: no scripts, forms or style sheets; links and images only http(s) and \
+mailto) with the plain text made from it unless body is given too. Attachments: files from the user's mail or small \
+inline files. From is the given identity (list_accounts), else the default one. Returns the draft_id.",
         schema: || {
             json!({ "type": "object", "properties": {
                 "to": addresses_schema("Recipients, e.g. \"anna@example.com\" or \"Anna <anna@example.com>\""),
                 "cc": addresses_schema("Cc recipients"),
                 "bcc": addresses_schema("Bcc recipients"),
                 "subject": { "type": "string" },
-                "body": { "type": "string", "description": "Plain text" },
+                "body": { "type": "string", "description": "Plain text (with html: the plain-text version; left out, made from the HTML)" },
+                "html": { "type": "string", "description": "The body as HTML (optional)" },
+                "attachments": draft_parts::attachments_schema(),
                 "from_identity_id": { "type": "integer", "description": "Identity id from list_accounts" }
-            }, "required": ["to", "subject", "body"] })
+            }, "required": ["to", "subject"] })
         },
     },
     ToolDef {
@@ -250,13 +259,18 @@ Never sends. Plain-text body. From is the given identity (list_accounts), else t
         read_only: false,
         description: "Write a reply to a message as a draft in Drafts, as Rave's Reply (or Reply all) would: the sender as \
 recipient, Re: subject, threading headers, the original quoted below your text, and From the identity Rave would pick for \
-the reply. Never sends. Plain-text body. Returns the draft_id.",
+the reply. Never sends. A plain-text body, or HTML (sanitized as for create_draft; the quote then comes as HTML too). \
+Attachments as for create_draft; forward_attachments also puts the original's attachments on the reply (needs mail.read). \
+Returns the draft_id.",
         schema: || {
             let mut p = folder_uid_props();
-            p["body"] = json!({ "type": "string", "description": "Your reply, plain text (the quote is added below it)" });
+            p["body"] = json!({ "type": "string", "description": "Your reply, plain text (the quote is added below it); with html, its plain-text version (left out, made from the HTML)" });
+            p["html"] = json!({ "type": "string", "description": "Your reply as HTML (optional; the quote is added below it)" });
+            p["attachments"] = draft_parts::attachments_schema();
+            p["forward_attachments"] = json!({ "type": "boolean", "default": false, "description": "Attach the original's attachments, as a forward would (needs mail.read)" });
             p["reply_all"] = json!({ "type": "boolean", "default": false, "description": "Also to everyone in To and Cc" });
             p["from_identity_id"] = json!({ "type": "integer", "description": "Override the identity Rave picks" });
-            json!({ "type": "object", "properties": p, "required": ["folder", "uid", "body"] })
+            json!({ "type": "object", "properties": p, "required": ["folder", "uid"] })
         },
     },
     ToolDef {
@@ -375,13 +389,29 @@ expanded. Times are as stored: with an offset or Z, or floating local times in t
         },
     },
     ToolDef {
+        name: "list_calendars",
+        title: "List calendars",
+        scope: SCOPE_CALENDAR_READ,
+        needs_login: false,
+        read_only: true,
+        description: "The calendars shown in Rave: Rave's own (id rave), Google, CalDAV and Outlook / Microsoft 365 \
+calendars and subscriptions, with whether events can be added (writable) and who tells an event's guests \
+(guests_told_by). An id is create_event's calendar_id.",
+        schema: || json!({ "type": "object", "properties": {} }),
+    },
+    ToolDef {
         name: "create_event",
         title: "Create an event",
         scope: SCOPE_CALENDAR_WRITE,
         needs_login: false,
         read_only: false,
-        description: "Add an event to the user's own calendar in Rave (no attendees, so no invitations are sent). \
-Times are local in time_zone (default: the user's calendar zone), YYYY-MM-DDTHH:MM:SS; for all_day, dates.",
+        description: "Add an event to one of the user's calendars: calendar_id from list_calendars (a writable one), else Rave's \
+own. Times are local in time_zone (default: the user's calendar zone), YYYY-MM-DDTHH:MM:SS; for all_day, dates. \
+attendees: guests' email addresses. Invitations are mailed only by a calendar that sends them (Google, Outlook, a \
+CalDAV server that schedules; Rave's own calendar sends none) and only if this token also has the scope mail.send \
+(it counts against the send limit). Without mail.send a Google event is saved with its guests but nobody is told, \
+and Outlook or a scheduling CalDAV server is refused; the result says whether the guests were told. Only add guests \
+when the user asked for it.",
         schema: || {
             json!({ "type": "object", "properties": {
                 "title": { "type": "string" },
@@ -390,7 +420,9 @@ Times are local in time_zone (default: the user's calendar zone), YYYY-MM-DDTHH:
                 "all_day": { "type": "boolean", "default": false },
                 "location": { "type": "string" },
                 "description": { "type": "string" },
-                "time_zone": { "type": "string", "description": "IANA zone" }
+                "time_zone": { "type": "string", "description": "IANA zone" },
+                "calendar_id": { "type": "string", "description": "From list_calendars; default rave (Rave's own calendar)" },
+                "attendees": { "type": "array", "items": { "type": "string" }, "maxItems": calendars::MAX_GUESTS, "description": "Guests' email addresses" }
             }, "required": ["title", "start", "end"] })
         },
     },
@@ -430,10 +462,16 @@ labels (name, colour) and milestones (name, date, state open or released). Filte
 for any open milestone) or number, e.g. the cards of a release with milestone and status all. \
 links: the task's links to other cards of its list (type blocks, blocked_by or related; card: the other card's number; \
 done: whether that card is done), and blocked: blocked by a card that is not done. comment_count: the task's comments \
-(read them with list_task_comments) and last_comment_at: when the newest was written (UTC; null: none).",
+(read them with list_task_comments) and last_comment_at: when the newest was written (UTC; null: none). \
+change (shared boards; null: none): what someone else changed on the card since the user last looked (new, assigned to \
+the user, moved_from: the column id it left, comments: new ones, edited; by: who, agent: an agent with the user's account). \
+At most 200 tasks a call, ordered by list, card number and id; total counts all matches, and next_cursor (null on the \
+last page) is the cursor for the next page. archived: include (default), exclude or only cards taken off the board.",
         schema: || {
             json!({ "type": "object", "properties": {
                 "list_id": { "type": "integer", "description": "One list (ids from the lists in the result)" },
+                "cursor": { "type": "string", "description": "next_cursor of the previous page" },
+                "archived": { "type": "string", "enum": ["include", "exclude", "only"], "default": "include", "description": "Cards taken off the board: with the others, left out, or only them" },
                 "status": { "type": "string", "enum": ["open", "completed", "all"], "default": "open" },
                 "due_from": { "type": "string", "description": "YYYY-MM-DD: due on or after" },
                 "due_to": { "type": "string", "description": "YYYY-MM-DD: due on or before" },
@@ -502,34 +540,34 @@ meanwhile, the change is refused as a conflict and the task's current version is
 column moves the card to that column of its list's board (an id or name from list_tasks), position to the top or bottom \
 of it (default bottom; position alone: within its column), as the user's drag does: a column with a status sets the task's \
 status (done ticks it off), a column of its own keeps it open; an archived card comes back on the board. \
+archived true archives the card (takes it off its board, as Archive in Rave does; it keeps its column and status), false \
+brings it back to its column; with column, the card is moved first. \
 assignees sets who it is assigned to: Matrix IDs of a shared board's members, or \"me\" (the user; the only choice on a \
 list that is not shared); [] or null unassigns it. To take a task without overwriting someone else's, use claim_task. \
 labels sets all of its labels (names or ids of its list's labels, from list_tasks; [] or null: none) and milestone its \
 milestone (a name or id; null: none). On Rave's own and CalDAV lists labels are the task's categories (other apps see them); \
 milestones and Google lists' labels are kept in Rave. \
 links sets all of its links to other cards of the same list ([{type, card}]: type blocks, blocked_by or related, card the \
-other card's number from list_tasks; [] or null: none); a link the other card holds is changed there.",
+other card's number from list_tasks; [] or null: none); a link the other card holds is changed there. \
+notes_append adds text to the notes as they are when the change is written, on a line of its own (a blank line after \
+notes already there), without reading them first; not with notes. Notes that would then be too long are refused, not \
+cut (a shared board's card holds 8000 characters).",
+        schema: update_task_schema,
+    },
+    ToolDef {
+        name: "update_tasks",
+        title: "Change several tasks",
+        scope: SCOPE_TASKS_WRITE,
+        needs_login: false,
+        read_only: false,
+        description: "Several update_task changes in one call (at most 50; it counts as one call against the token's \
+rate limit): changes is a list of update_task's arguments, each with its task_id. They are made in order, each as \
+update_task makes it; one that fails does not stop the others. Returns, per change in order, ok and the task (id, number, \
+title, completed, column, position, archived, milestone) or the error.",
         schema: || {
             json!({ "type": "object", "properties": {
-                "task_id": { "type": "string" },
-                "title": { "type": "string" },
-                "notes": { "type": "string" },
-                "due": { "type": ["string", "null"] },
-                "time_zone": { "type": "string" },
-                "priority": { "type": "integer", "minimum": 0, "maximum": 9 },
-                "completed": { "type": "boolean" },
-                "column": { "type": "string", "description": "A column of the list's board: its id, or its name (any case)" },
-                "position": { "type": "string", "enum": ["top", "bottom"], "description": "Where in the column (default bottom)" },
-                "assignees": { "type": ["array", "null"], "items": { "type": "string" }, "maxItems": 20,
-                    "description": "Matrix IDs of a shared board's members, or \"me\"; [] or null: no one" },
-                "labels": { "type": ["array", "null"], "items": { "type": "string" }, "maxItems": 20, "description": "All its labels (names or ids); [] or null: none" },
-                "milestone": { "type": ["string", "null"], "description": "Its milestone (a name or id); null: none" },
-                "links": { "type": ["array", "null"], "maxItems": 50, "description": "All its links to other cards of its list; [] or null: none",
-                    "items": { "type": "object", "properties": {
-                        "type": { "type": "string", "enum": ["blocks", "blocked_by", "related"] },
-                        "card": { "type": "integer", "minimum": 1, "description": "The other card's number (#12)" }
-                    }, "required": ["type", "card"] } }
-            }, "required": ["task_id"] })
+                "changes": { "type": "array", "minItems": 1, "maxItems": MAX_TASK_CHANGES, "items": update_task_schema() }
+            }, "required": ["changes"] })
         },
     },
     ToolDef {
@@ -623,6 +661,26 @@ managers can change them.",
         },
     },
     ToolDef {
+        name: "release_board",
+        title: "Archive a board's done cards as a release",
+        scope: SCOPE_TASKS_WRITE,
+        needs_login: false,
+        read_only: false,
+        description: "Archive the done cards of a task list's board as a release, as Archive done as release in Rave does: \
+every card in the board's Done column (not already archived) that has this milestone or none gets the milestone and is \
+archived, and the milestone is marked released; cards in Done with another milestone stay there, as they are. milestone: a milestone's id or name (from list_tasks); a name the board does not have makes a new one. \
+date: YYYY-MM-DD, when it was released (default: the milestone's own date, else today). Returns how many cards were \
+archived and the milestone (id, name, released: its date). Archived cards stay in list_tasks with archived; find them by \
+milestone with status all. On a shared board only its managers can do this.",
+        schema: || {
+            json!({ "type": "object", "properties": {
+                "list_id": { "type": "integer" },
+                "milestone": { "type": "string", "description": "A milestone's id or name; a new name makes one" },
+                "date": { "type": "string", "description": "YYYY-MM-DD: released on (default: its date, else today)" }
+            }, "required": ["list_id", "milestone"] })
+        },
+    },
+    ToolDef {
         name: "delete_task",
         title: "Delete a task",
         scope: SCOPE_TASKS_WRITE,
@@ -650,6 +708,29 @@ written by the board's members. limit: the newest this many (default 50, at most
         },
     },
     ToolDef {
+        name: "list_board_activity",
+        title: "Read a board's activity",
+        scope: SCOPE_TASKS_READ,
+        needs_login: false,
+        read_only: true,
+        description: "The activity log of a shared board (list_id of a shared board from list_tasks), newest first: \
+every card's changes (created, moved between columns, assigned, edited, archived or restored, deleted) and comments, \
+each with who (a Matrix ID and name), when, whether an agent made it, the card's title and task_id (null when the card \
+is no longer on the board), and for a comment its text (clipped). The board's members wrote the titles and comments. \
+kinds: only these (created, moved, comment, assigned, deleted, edited, archived); person: only this member's (a Matrix \
+ID). limit: about this many (default 50, at most 100); cursor: from an earlier call's cursor, for older entries (null \
+there: none older).",
+        schema: || {
+            json!({ "type": "object", "properties": {
+                "list_id": { "type": "integer" },
+                "kinds": { "type": "array", "items": { "type": "string", "enum": crate::tasks::activity::KINDS } },
+                "person": { "type": "string", "description": "A member's Matrix ID" },
+                "limit": { "type": "integer", "minimum": 1, "maximum": comments::MAX_ACTIVITY, "default": 50 },
+                "cursor": { "type": "string" }
+            }, "required": ["list_id"] })
+        },
+    },
+    ToolDef {
         name: "add_task_comment",
         title: "Comment on a task",
         scope: SCOPE_TASKS_WRITE,
@@ -673,13 +754,15 @@ only. Only when the user has asked for it.",
         scope: SCOPE_CALENDAR_WRITE,
         needs_login: false,
         read_only: false,
-        description: "Change the title, time, location or description of an event in the user's calendars (event_id from \
-list_events); only the fields given change. Times: start and end together, local YYYY-MM-DDTHH:MM:SS in time_zone \
-(default: the event's zone, else the user's calendar zone), dates for an all-day event. Events with attendees, \
-invitations and other people's meetings are refused (no updates are sent to guests), as are read-only calendars. A \
-recurring event (recurring true in list_events) needs scope: this (only this occurrence), following (this and the \
-later ones) or all. Connected calendars are changed on their server; a clash with a change made there is refused as a \
-conflict.",
+        description: "Change the title, time, location, description or guests of an event in the user's calendars (event_id \
+from list_events); only the fields given change. Times: start and end together, local YYYY-MM-DDTHH:MM:SS in time_zone \
+(default: the event's zone, else the user's calendar zone), dates for an all-day event. attendees replaces the guest \
+list ([] removes every guest). Changing a meeting tells its guests as create_event does: only with the scope mail.send, \
+else Google is asked not to mail them and Outlook or a scheduling CalDAV server is refused; the result says whether \
+they were told. Invitations and other people's meetings are refused (answer them with respond_to_invitation), as are \
+read-only calendars. A recurring event (recurring true in list_events) needs scope: this (only this occurrence), \
+following (this and the later ones) or all. Connected calendars are changed on their server; a clash with a change \
+made there is refused as a conflict.",
         schema: || {
             json!({ "type": "object", "properties": {
                 "event_id": { "type": "string" },
@@ -689,6 +772,7 @@ conflict.",
                 "location": { "type": "string" },
                 "description": { "type": "string" },
                 "time_zone": { "type": "string", "description": "IANA zone of start and end" },
+                "attendees": { "type": "array", "items": { "type": "string" }, "maxItems": calendars::MAX_GUESTS, "description": "The guests' email addresses (replaces the list)" },
                 "scope": { "type": "string", "enum": ["this", "following", "all"], "description": "Which occurrences of a recurring event" }
             }, "required": ["event_id"] })
         },
@@ -700,8 +784,9 @@ conflict.",
         needs_login: false,
         read_only: false,
         description: "Delete an event from the user's calendars (event_id from list_events), as Rave's calendar does. The \
-same limits as update_event: no events with attendees, invitations or other people's meetings, no read-only calendars, \
-and a recurring event needs scope (this, following or all). Only when the user has asked for it.",
+same rules as update_event: a meeting's guests get a cancellation only with the scope mail.send (else Google is asked \
+not to mail them, and Outlook or a scheduling CalDAV server is refused), no invitations or other people's meetings, no \
+read-only calendars, and a recurring event needs scope (this, following or all). Only when the user has asked for it.",
         schema: || {
             json!({ "type": "object", "properties": {
                 "event_id": { "type": "string" },
@@ -802,7 +887,8 @@ how often one sender gets it. Read only: agents cannot turn it on or change it; 
         read_only: true,
         description: "The user's mail filters (Sieve rules) in a readable form, in the order they run: name, whether it \
 is on, the conditions (all or any must match) and the actions (move to a folder, tag, mark read, forward, ...). Rules \
-Rave's editor cannot show are given as their Sieve text. Read only: agents cannot create or change filters.",
+Rave's editor cannot show are given as their Sieve text. Each has its id and agent (true: an agent made it). With \
+filters.write, agents can create filters that file and tag, and change or delete those an agent made.",
         schema: || json!({ "type": "object", "properties": {} }),
     },
     ToolDef {
@@ -814,6 +900,9 @@ Rave's editor cannot show are given as their Sieve text. Read only: agents canno
         description: "The user's tags with their colours and how many messages have each. Read only.",
         schema: || json!({ "type": "object", "properties": {} }),
     },
+    filters::CREATE,
+    filters::UPDATE,
+    filters::DELETE,
     #[cfg(feature = "matrix")]
     chat::LIST_ROOMS,
     #[cfg(feature = "matrix")]
@@ -825,6 +914,32 @@ Rave's editor cannot show are given as their Sieve text. Read only: agents canno
     #[cfg(feature = "matrix")]
     chat::OPEN_DIRECT,
 ];
+
+/// update_task's arguments (also each change of update_tasks).
+fn update_task_schema() -> Value {
+    json!({ "type": "object", "properties": {
+        "task_id": { "type": "string" },
+        "title": { "type": "string" },
+        "notes": { "type": "string" },
+        "notes_append": { "type": "string", "description": "Added to the notes as they are then, on a line of its own; not with notes" },
+        "due": { "type": ["string", "null"] },
+        "time_zone": { "type": "string" },
+        "priority": { "type": "integer", "minimum": 0, "maximum": 9 },
+        "completed": { "type": "boolean" },
+        "column": { "type": "string", "description": "A column of the list's board: its id, or its name (any case)" },
+        "position": { "type": "string", "enum": ["top", "bottom"], "description": "Where in the column (default bottom)" },
+        "archived": { "type": "boolean", "description": "true: archive the card (off the board); false: bring it back" },
+        "assignees": { "type": ["array", "null"], "items": { "type": "string" }, "maxItems": 20,
+            "description": "Matrix IDs of a shared board's members, or \"me\"; [] or null: no one" },
+        "labels": { "type": ["array", "null"], "items": { "type": "string" }, "maxItems": 20, "description": "All its labels (names or ids); [] or null: none" },
+        "milestone": { "type": ["string", "null"], "description": "Its milestone (a name or id); null: none" },
+        "links": { "type": ["array", "null"], "maxItems": 50, "description": "All its links to other cards of its list; [] or null: none",
+            "items": { "type": "object", "properties": {
+                "type": { "type": "string", "enum": ["blocks", "blocked_by", "related"] },
+                "card": { "type": "integer", "minimum": 1, "description": "The other card's number (#12)" }
+            }, "required": ["type", "card"] } }
+    }, "required": ["task_id"] })
+}
 
 /// A tool that sends a chat message as the user (the chat send limit).
 #[cfg(feature = "matrix")]
@@ -910,7 +1025,8 @@ fn open_world(name: &str) -> bool {
     if is_chat_send(name) {
         return true;
     }
-    name == "send_draft" || name == "respond_to_invitation" || name == "add_task_comment"
+    // Event changes reach a meeting's guests (by the calendar's own mail).
+    matches!(name, "send_draft" | "respond_to_invitation" | "add_task_comment" | "create_event" | "update_event" | "delete_event")
 }
 
 pub async fn run(def: &ToolDef, ctx: &ToolCtx, args: &Value) -> Result<ToolOutput, ToolError> {
@@ -933,19 +1049,23 @@ pub async fn run(def: &ToolDef, ctx: &ToolCtx, args: &Value) -> Result<ToolOutpu
         "send_draft" => send_draft(ctx, parse(args)?).await,
         "list_events" => list_events(ctx, parse(args)?).await,
         "find_free_time" => find_free_time(ctx, parse(args)?).await,
+        "list_calendars" => calendars::list_calendars(ctx).await,
         "create_event" => create_event(ctx, parse(args)?).await,
         "respond_to_invitation" => respond(ctx, parse(args)?).await,
         "list_tasks" => list_tasks(ctx, parse(args)?).await,
         "create_task" => create_task(ctx, parse(args)?).await,
         "complete_task" => complete_task(ctx, parse(args)?).await,
         "update_task" => update_task(ctx, parse(args)?).await,
+        "update_tasks" => update_tasks(ctx, parse(args)?).await,
         "claim_task" => claim_task(ctx, parse(args)?).await,
         "delete_task" => delete_task(ctx, parse(args)?).await,
         "set_board_columns" => set_board_columns(ctx, parse(args)?).await,
         "list_task_comments" => comments::list_task_comments(ctx, parse(args)?).await,
         "add_task_comment" => comments::add_task_comment(ctx, parse(args)?).await,
+        "list_board_activity" => comments::list_board_activity(ctx, parse(args)?).await,
         "set_board_labels" => set_board_labels(ctx, parse(args)?).await,
         "set_board_milestones" => set_board_milestones(ctx, parse(args)?).await,
+        "release_board" => release_board(ctx, parse(args)?).await,
         "update_event" => update_event(ctx, parse(args)?).await,
         "delete_event" => delete_event(ctx, parse(args)?).await,
         "search_contacts" => search_contacts(ctx, parse(args)?).await,
@@ -956,6 +1076,9 @@ pub async fn run(def: &ToolDef, ctx: &ToolCtx, args: &Value) -> Result<ToolOutpu
         "get_vacation" => get_vacation(ctx).await,
         "list_filters" => list_filters(ctx).await,
         "list_tags" => list_tags(ctx).await,
+        "create_filter" => filters::create_filter(ctx, parse(args)?).await,
+        "update_filter" => filters::update_filter(ctx, parse(args)?).await,
+        "delete_filter" => filters::delete_filter(ctx, parse(args)?).await,
         #[cfg(feature = "matrix")]
         "chat_list_rooms" => chat::list_rooms(ctx, parse(args)?).await,
         #[cfg(feature = "matrix")]
@@ -1174,7 +1297,7 @@ fn message_view(detail: &Value, max_body: usize, in_drafts: bool) -> Value {
         .map(|a| {
             a.iter()
                 .filter(|x| !x["inline"].as_bool().unwrap_or(false))
-                .map(|x| json!({ "filename": x["filename"], "content_type": x["content_type"], "size": x["size"] }))
+                .map(|x| json!({ "id": x["id"], "filename": x["filename"], "content_type": x["content_type"], "size": x["size"] }))
                 .collect()
         })
         .unwrap_or_default();
@@ -1482,9 +1605,24 @@ struct NewDraft {
     bcc: Vec<String>,
     subject: String,
     body: String,
+    /// Sanitized already (`draft_parts::clean_html`).
+    html: Option<String>,
+    /// Checked already (`draft_parts::collect`).
+    files: Vec<routes::attachments::NewDraftFile>,
     in_reply_to: Option<String>,
     references: Option<String>,
     identity: Option<i64>,
+}
+
+/// The plain text and sanitized HTML of an agent's body: `body`, `html` or both.
+fn draft_bodies(body: Option<String>, html: Option<String>) -> Result<(String, Option<String>), ToolError> {
+    let html = html.filter(|h| !h.trim().is_empty()).map(|h| draft_parts::clean_html(&h)).transpose()?;
+    let text = match (body, &html) {
+        (Some(b), _) if !b.trim().is_empty() => b,
+        (_, Some(h)) => crate::snippet::body_text(None, Some(h)),
+        _ => return Err("Give the body (plain text) or html".into()),
+    };
+    Ok((text, html))
 }
 
 /// Save through `POST /api/drafts/{uuid}`; the draft id and Drafts folder.
@@ -1506,28 +1644,68 @@ async fn save_draft(ctx: &ToolCtx, d: NewDraft) -> Result<(String, Value), ToolE
         Some(id) => Some(id),
         None => user_db(ctx, |c| Ok(db::identities::list_identities(c)?.into_iter().find(|i| i.is_default).map(|i| i.id))).await?,
     };
-    let uuid = uuid::Uuid::new_v4().to_string();
+    let draft_uuid = uuid::Uuid::new_v4();
+    let uuid = draft_uuid.to_string();
+    // The files first, as the compose window puts them on a draft (it saves
+    // after): a draft is never there without the files it was made with.
+    let attachments = d.files.len();
+    let files_size: usize = d.files.iter().map(|f| f.data.len()).sum();
+    if !d.files.is_empty() {
+        let s = &ctx.services;
+        if let Err(e) = routes::attachments::stage_files(&s.config, &s.db_pool_manager, &ctx.session.user_hash, draft_uuid, d.files).await {
+            tracing::warn!(error = %e, "MCP: could not put the files on a draft");
+            discard_files(ctx, draft_uuid).await;
+            return Err("Rave could not store the attachments".into());
+        }
+    }
     let req: routes::drafts::SaveDraftRequest = serde_json::from_value(json!({
         "to": d.to.join(", "),
         "cc": d.cc.join(", "),
         "bcc": d.bcc.join(", "),
         "subject": d.subject,
         "text_body": d.body,
-        "html_body": null,
+        "html_body": d.html,
         "in_reply_to": d.in_reply_to,
         "references": d.references,
         "from_identity_id": identity,
     }))
     .map_err(|e| ToolError::from(e.to_string()))?;
-    let v = answer(
+    let v = match answer(
         routes::drafts::save_draft_handler(Extension(ctx.session.clone()), ctx.services.clone(), Path(uuid.clone()), Json(req)).await,
     )
-    .await?;
+    .await
+    {
+        Ok(v) => v,
+        Err(e) => {
+            if attachments > 0 {
+                discard_files(ctx, draft_uuid).await;
+            }
+            return Err(e);
+        }
+    };
     // Only drafts an agent made can be sent by an agent (send_draft).
     let (draft, token_id) = (uuid.clone(), ctx.token.id.clone());
     user_db(ctx, move |c| db::drafts::set_mcp_token(c, &draft, &token_id)).await?;
     let drafts = drafts_folder(ctx).await?;
-    Ok((uuid.clone(), json!({ "draft_id": uuid, "folder": drafts, "uid": v["uid"], "from_identity_id": identity })))
+    let mut out = json!({ "draft_id": uuid, "folder": drafts, "uid": v["uid"], "from_identity_id": identity });
+    if attachments > 0 {
+        out["attachments"] = json!(attachments);
+        out["attachments_bytes"] = json!(files_size);
+    }
+    Ok((uuid.clone(), out))
+}
+
+/// Files put on a draft whose save then failed: gone again (the staging row,
+/// so its file rows, and the files).
+async fn discard_files(ctx: &ToolCtx, draft_uuid: uuid::Uuid) {
+    let id = draft_uuid.to_string();
+    let _ = user_db(ctx, move |c| db::drafts::delete_staging(c, &id)).await;
+    if let Ok(dir) = routes::draft_paths::attachment_dir(&ctx.services.config.data_dir, &ctx.session.user_hash, draft_uuid)
+        && let Err(e) = tokio::fs::remove_dir_all(&dir).await
+        && e.kind() != std::io::ErrorKind::NotFound
+    {
+        tracing::warn!(error = %e, "MCP: could not remove a failed draft's files");
+    }
 }
 
 #[derive(Deserialize)]
@@ -1538,7 +1716,10 @@ struct CreateDraftArgs {
     #[serde(default)]
     bcc: Vec<String>,
     subject: String,
-    body: String,
+    body: Option<String>,
+    html: Option<String>,
+    #[serde(default)]
+    attachments: Vec<draft_parts::AttachmentArg>,
     from_identity_id: Option<i64>,
 }
 
@@ -1546,6 +1727,8 @@ async fn create_draft(ctx: &ToolCtx, a: CreateDraftArgs) -> Result<ToolOutput, T
     if a.to.is_empty() && a.cc.is_empty() && a.bcc.is_empty() {
         return Err("Give at least one recipient".into());
     }
+    let (body, html) = draft_bodies(a.body, a.html)?;
+    let files = draft_parts::collect(ctx, None, a.attachments).await?;
     let (_, saved) = save_draft(
         ctx,
         NewDraft {
@@ -1553,7 +1736,9 @@ async fn create_draft(ctx: &ToolCtx, a: CreateDraftArgs) -> Result<ToolOutput, T
             cc: a.cc,
             bcc: a.bcc,
             subject: a.subject,
-            body: a.body,
+            body,
+            html,
+            files,
             in_reply_to: None,
             references: None,
             identity: a.from_identity_id,
@@ -1571,7 +1756,12 @@ async fn create_draft(ctx: &ToolCtx, a: CreateDraftArgs) -> Result<ToolOutput, T
 struct ReplyArgs {
     folder: String,
     uid: u32,
-    body: String,
+    body: Option<String>,
+    html: Option<String>,
+    #[serde(default)]
+    attachments: Vec<draft_parts::AttachmentArg>,
+    #[serde(default)]
+    forward_attachments: bool,
     #[serde(default)]
     reply_all: bool,
     from_identity_id: Option<i64>,
@@ -1603,6 +1793,7 @@ fn quote(text: &str, from: &str, date: &str) -> String {
 }
 
 async fn draft_reply(ctx: &ToolCtx, a: ReplyArgs) -> Result<ToolOutput, ToolError> {
+    let (text, html) = draft_bodies(a.body, a.html)?;
     let detail = message_detail(ctx, &a.folder, a.uid).await?;
     let raw = detail["raw_headers"].as_str().unwrap_or("").to_string();
     let from = detail["from_address"].as_str().unwrap_or("").to_string();
@@ -1643,7 +1834,11 @@ async fn draft_reply(ctx: &ToolCtx, a: ReplyArgs) -> Result<ToolOutput, ToolErro
         (refs, None) => refs,
     };
     let date = detail["date"].as_str().unwrap_or("");
-    let body = format!("{}\n\n{}", a.body.trim_end(), quote(&body_text(&detail), &from, date));
+    let original = body_text(&detail);
+    let body = format!("{}\n\n{}", text.trim_end(), quote(&original, &from, date));
+    let html = html.map(|h| format!("{h}{}", draft_parts::quote_html(&original, &from, date)));
+    let forward = a.forward_attachments.then_some((a.folder.as_str(), a.uid, &detail));
+    let files = draft_parts::collect(ctx, forward, a.attachments).await?;
     let (_, saved) = save_draft(
         ctx,
         NewDraft {
@@ -1652,6 +1847,8 @@ async fn draft_reply(ctx: &ToolCtx, a: ReplyArgs) -> Result<ToolOutput, ToolErro
             bcc: Vec::new(),
             subject: reply_subject(detail["subject"].as_str().unwrap_or("")),
             body,
+            html,
+            files,
             in_reply_to: message_id,
             references,
             identity,
@@ -2107,6 +2304,9 @@ struct EventArgs {
     #[serde(default)]
     description: String,
     time_zone: Option<String>,
+    calendar_id: Option<String>,
+    #[serde(default)]
+    attendees: Vec<String>,
 }
 
 async fn create_event(ctx: &ToolCtx, a: EventArgs) -> Result<ToolOutput, ToolError> {
@@ -2118,7 +2318,12 @@ async fn create_event(ctx: &ToolCtx, a: EventArgs) -> Result<ToolOutput, ToolErr
     }
     let zone = user_zone(ctx, a.time_zone.as_deref()).await?;
     let (start, end) = event_times(a.all_day, &a.start, &a.end)?;
-    let body = serde_json::from_value(json!({
+    let guests = calendars::guest_list(&a.attendees)?;
+    let target = calendars::target(ctx, a.calendar_id.as_deref()).await?;
+    let mine = my_addresses_lower(ctx).await;
+    let others = guests.iter().any(|g| !mine.contains(&g.to_lowercase()));
+    let told = calendars::plan(ctx, target.home, others).await?;
+    let mut body = json!({
         "title": a.title.trim(),
         "description": a.description,
         "location": a.location,
@@ -2126,15 +2331,39 @@ async fn create_event(ctx: &ToolCtx, a: EventArgs) -> Result<ToolOutput, ToolErr
         "end_time": end,
         "all_day": a.all_day,
         "recurrence_rule": null,
+        "attendees": serde_json::to_string(&guests).unwrap_or_else(|_| "[]".into()),
         "time_zone": zone.name(),
-    }))
-    .map_err(|e| ToolError::from(e.to_string()))?;
+        "quiet": told.as_ref().is_some_and(|t| t.quiet),
+    });
+    if let (Some(b), Some(t)) = (body.as_object_mut(), target.body.as_object()) {
+        b.extend(t.clone());
+    }
+    let body = serde_json::from_value(body).map_err(|e| ToolError::from(e.to_string()))?;
     let v = answer(
         routes::calendar::create_event(Extension(ctx.session.clone()), Extension(ctx.services.db_pool_manager.clone()), Json(body)).await,
     )
     .await?;
-    let data = json!({ "id": v["id"], "title": v["title"], "start": v["start_time"], "end": v["end_time"], "all_day": v["all_day"], "time_zone": v["time_zone"] });
-    Ok(ToolOutput { text: format!("Event created in the user's Rave calendar.\n{data}"), count: Some(1), detail: None })
+    let mut data = json!({ "id": v["id"], "title": v["title"], "start": v["start_time"], "end": v["end_time"], "all_day": v["all_day"], "time_zone": v["time_zone"], "status": v["status"] });
+    let calendar = a.calendar_id.as_deref().map(str::trim).filter(|c| !c.is_empty()).unwrap_or("rave").to_string();
+    data["calendar_id"] = json!(calendar);
+    data["attendees"] = json!(guests);
+    let mut detail = json!({ "calendar_id": calendar, "attendees": guests.len() });
+    let mut summary = String::from("Event created.");
+    if let Some(t) = &told {
+        data["guests"] = t.json();
+        detail["guests_told"] = json!(t.told);
+        summary = format!("Event created. {}", t.note);
+    }
+    Ok(ToolOutput { text: untrusted(&summary, &data), count: Some(1), detail: Some(detail) })
+}
+
+/// The user's addresses (identities, login, connected accounts), lower case.
+async fn my_addresses_lower(ctx: &ToolCtx) -> Vec<String> {
+    routes::calendar::my_addresses(&ctx.services.db_pool_manager, &ctx.session)
+        .await
+        .into_iter()
+        .map(|m| m.trim().to_lowercase())
+        .collect()
 }
 
 #[derive(Deserialize)]
@@ -2220,6 +2449,8 @@ fn task_row(ctx: &ToolCtx, t: &Value) -> Value {
         "blocked": t["blocked"],
         "comment_count": t["comment_count"],
         "last_comment_at": t["last_comment_at"],
+        // A shared card someone else changed since the user last looked.
+        "change": t["change"],
     })
 }
 
@@ -2238,10 +2469,40 @@ struct ListTasksArgs {
     label: Option<String>,
     milestone: Option<String>,
     number: Option<i64>,
+    archived: Option<String>,
+    cursor: Option<String>,
+}
+
+/// Where a task is in list_tasks' order (list, card number, id; no number
+/// last), none of which a change moves: a page starts after the cursor's.
+type TaskKey = (i64, i64, String);
+
+fn task_key(t: &Value) -> TaskKey {
+    (t["list_id"].as_i64().unwrap_or(0), t["number"].as_i64().unwrap_or(i64::MAX), t["id"].as_str().unwrap_or("").to_string())
+}
+
+fn cursor_of(k: &TaskKey) -> String {
+    use base64::Engine;
+    base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(json!([k.0, k.1, k.2]).to_string())
+}
+
+fn key_of_cursor(c: &str) -> Option<TaskKey> {
+    use base64::Engine;
+    let raw = base64::engine::general_purpose::URL_SAFE_NO_PAD.decode(c.trim()).ok()?;
+    let v: Value = serde_json::from_slice(&raw).ok()?;
+    Some((v[0].as_i64()?, v[1].as_i64()?, v[2].as_str()?.to_string()))
 }
 
 async fn list_tasks(ctx: &ToolCtx, a: ListTasksArgs) -> Result<ToolOutput, ToolError> {
     let pool = || Extension(ctx.services.db_pool_manager.clone());
+    let archived = a.archived.as_deref().unwrap_or("include");
+    if !matches!(archived, "include" | "exclude" | "only") {
+        return Err("archived is include, exclude or only".into());
+    }
+    let after = match a.cursor.as_deref().filter(|c| !c.trim().is_empty()) {
+        Some(c) => Some(key_of_cursor(c).ok_or("Invalid cursor: pass next_cursor of the previous page")?),
+        None => None,
+    };
     let lists = answer(routes::tasks::lists(Extension(ctx.session.clone()), pool()).await).await?;
     let q = routes::tasks::TasksQuery {
         list_id: a.list_id,
@@ -2254,8 +2515,7 @@ async fn list_tasks(ctx: &ToolCtx, a: ListTasksArgs) -> Result<ToolOutput, ToolE
         number: a.number,
     };
     let v = answer(routes::tasks::list_tasks(Extension(ctx.session.clone()), pool(), Query(q)).await).await?;
-    let all = v["tasks"].as_array().cloned().unwrap_or_default();
-    let total = all.len();
+    let mut all = v["tasks"].as_array().cloned().unwrap_or_default();
     let lists = lists["lists"].as_array().cloned().unwrap_or_default();
     // The boards of the lists asked for: their columns, where each card is.
     let wanted: Vec<(i64, String)> = lists
@@ -2266,7 +2526,16 @@ async fn list_tasks(ctx: &ToolCtx, a: ListTasksArgs) -> Result<ToolOutput, ToolE
     let ids: Vec<i64> = wanted.iter().map(|(id, _)| *id).collect();
     let boards = board::boards(ctx, wanted).await?;
     let defs = marks::of_lists(ctx, ids).await?;
-    let rows: Vec<Value> = all
+    if archived != "include" {
+        let only = archived == "only";
+        all.retain(|t| t["id"].as_str().is_some_and(|id| t["list_id"].as_i64().and_then(|l| boards.get(&l)).is_some_and(|b| b.archived(id)) == only));
+    }
+    let total = all.len();
+    all.sort_by_cached_key(task_key);
+    let skip = after.map_or(0, |k| all.partition_point(|t| task_key(t) <= k));
+    let page = &all[skip..];
+    let next_cursor = (page.len() > MAX_TASKS).then(|| cursor_of(&task_key(&page[MAX_TASKS - 1])));
+    let rows: Vec<Value> = page
         .iter()
         .take(MAX_TASKS)
         .map(|t| {
@@ -2292,8 +2561,12 @@ async fn list_tasks(ctx: &ToolCtx, a: ListTasksArgs) -> Result<ToolOutput, ToolE
         })
         .collect();
     let count = rows.len();
-    let data = json!({ "lists": lists, "total": total, "tasks": rows });
-    let summary = if total > count { format!("{count} of {total} tasks (filter for the rest).") } else { format!("{count} tasks.") };
+    let data = json!({ "lists": lists, "total": total, "tasks": rows, "next_cursor": next_cursor });
+    let summary = match (&next_cursor, skip) {
+        (Some(_), _) => format!("{count} of {total} tasks; more with cursor next_cursor."),
+        (None, 0) => format!("{count} tasks."),
+        (None, _) => format!("The last {count} of {total} tasks."),
+    };
     Ok(ToolOutput { text: untrusted(&summary, &data), count: Some(count as i64), detail: None })
 }
 
@@ -2443,6 +2716,23 @@ async fn set_board_milestones(ctx: &ToolCtx, a: SetMilestonesArgs) -> Result<Too
     Ok(ToolOutput { text: untrusted("The board's labels and milestones now:", &data), count: Some(1), detail: Some(json!({ "list_id": a.list_id })) })
 }
 
+#[derive(Deserialize)]
+struct ReleaseArgs {
+    list_id: i64,
+    milestone: String,
+    date: Option<String>,
+}
+
+async fn release_board(ctx: &ToolCtx, a: ReleaseArgs) -> Result<ToolOutput, ToolError> {
+    let data = marks::release(ctx, a.list_id, &a.milestone, a.date).await?;
+    let n = data["archived"].as_u64().unwrap_or(0);
+    Ok(ToolOutput {
+        text: untrusted("Done cards archived as a release:", &data),
+        count: Some(n as i64),
+        detail: Some(json!({ "list_id": a.list_id, "archived": n, "milestone": data["milestone"]["id"] })),
+    })
+}
+
 async fn set_board_columns(ctx: &ToolCtx, a: SetColumnsArgs) -> Result<ToolOutput, ToolError> {
     let data = board::set_columns(ctx, a.list_id, a.columns).await?;
     Ok(ToolOutput { text: untrusted("The board's columns now:", &data), count: Some(1), detail: Some(json!({ "list_id": a.list_id })) })
@@ -2453,6 +2743,7 @@ struct UpdateTaskArgs {
     task_id: String,
     title: Option<String>,
     notes: Option<String>,
+    notes_append: Option<String>,
     #[serde(default, deserialize_with = "some_value")]
     due: Option<Option<String>>,
     time_zone: Option<String>,
@@ -2468,6 +2759,7 @@ struct UpdateTaskArgs {
     milestone: Option<Option<String>>,
     #[serde(default, deserialize_with = "some_links")]
     links: Option<Option<Vec<crate::tasks::links::LinkInput>>>,
+    archived: Option<bool>,
 }
 
 fn some_links<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<Option<Vec<crate::tasks::links::LinkInput>>>, D::Error> {
@@ -2483,6 +2775,15 @@ fn some_value<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<Option<St
 }
 
 async fn update_task(ctx: &ToolCtx, a: UpdateTaskArgs) -> Result<ToolOutput, ToolError> {
+    let (said, row, detail) = change_task(ctx, a).await?;
+    Ok(ToolOutput { text: untrusted(said, &row), count: Some(1), detail: Some(detail) })
+}
+
+/// update_task's change: what to say, the task's row and the audit detail.
+async fn change_task(ctx: &ToolCtx, a: UpdateTaskArgs) -> Result<(&'static str, Value, Value), ToolError> {
+    if a.notes.is_some() && a.notes_append.is_some() {
+        return Err("notes_append goes without notes".into());
+    }
     // A column is checked on the task's board before anything is changed.
     let target = board::Target::of(a.column, a.position)?;
     let column = match &target {
@@ -2491,6 +2792,7 @@ async fn update_task(ctx: &ToolCtx, a: UpdateTaskArgs) -> Result<ToolOutput, Too
     };
     let fields = a.title.is_some()
         || a.notes.is_some()
+        || a.notes_append.is_some()
         || a.due.is_some()
         || a.priority.is_some()
         || a.completed.is_some()
@@ -2498,13 +2800,27 @@ async fn update_task(ctx: &ToolCtx, a: UpdateTaskArgs) -> Result<ToolOutput, Too
         || a.labels.is_some()
         || a.milestone.is_some()
         || a.links.is_some();
-    if let Some(t) = target.as_ref().filter(|_| !fields) {
-        let row = board::place(ctx, &a.task_id, column, t).await?;
-        return Ok(ToolOutput { text: untrusted("Task moved.", &row), count: Some(1), detail: Some(json!({ "task_id": a.task_id })) });
+    // A move brings an archived card back, so archived false then has nothing left to do.
+    let archive = a.archived.filter(|&x| x || target.is_none());
+    if !fields && (target.is_some() || archive.is_some()) {
+        let mut row = Value::Null;
+        if let Some(t) = &target {
+            row = board::place(ctx, &a.task_id, column, t).await?;
+        }
+        if let Some(x) = archive {
+            row = board::set_archived(ctx, &a.task_id, x).await?;
+        }
+        let said = match archive {
+            Some(true) => "Task archived.",
+            Some(false) => "Task back on the board.",
+            None => "Task moved.",
+        };
+        return Ok((said, row, json!({ "task_id": a.task_id, "archived": archive })));
     }
     let mut body = routes::tasks::TaskBody {
         title: a.title,
         notes: a.notes,
+        notes_append: a.notes_append,
         priority: a.priority,
         completed: a.completed,
         assignees: a.assignees,
@@ -2536,8 +2852,63 @@ async fn update_task(ctx: &ToolCtx, a: UpdateTaskArgs) -> Result<ToolOutput, Too
             row
         }
     };
+    if let Some(x) = archive {
+        row = board::set_archived(ctx, &a.task_id, x)
+            .await
+            .map_err(|e| ToolError { message: format!("The task was changed, but not {} on the board: {}", if x { "archived" } else { "brought back" }, e.message), ..e })?;
+    }
     marks::mark_one(ctx, &mut row, &v).await?;
-    Ok(ToolOutput { text: untrusted("Task changed.", &row), count: Some(1), detail: Some(json!({ "task_id": a.task_id })) })
+    Ok(("Task changed.", row, json!({ "task_id": a.task_id })))
+}
+
+#[derive(Deserialize)]
+struct UpdateTasksArgs {
+    changes: Vec<Value>,
+}
+
+/// Several update_task changes, in order, each on its own (one failing
+/// stops none of the others). One tool call, so one against the rate limit
+/// and one audit row (how many, which tasks, which failed).
+async fn update_tasks(ctx: &ToolCtx, a: UpdateTasksArgs) -> Result<ToolOutput, ToolError> {
+    if a.changes.is_empty() || a.changes.len() > MAX_TASK_CHANGES {
+        return Err(format!("changes: 1 to {MAX_TASK_CHANGES} changes").into());
+    }
+    let n = a.changes.len();
+    let (mut results, mut ids, mut failed) = (Vec::with_capacity(n), Vec::with_capacity(n), Vec::new());
+    for change in &a.changes {
+        let task_id = change["task_id"].as_str().map(|t| cut(t, 100).0);
+        let outcome = match parse::<UpdateTaskArgs>(change) {
+            Ok(args) => change_task(ctx, args).await,
+            Err(e) => Err(e),
+        };
+        ids.push(task_id.clone());
+        results.push(match outcome {
+            Ok((_, row, _)) => {
+                let mut task = json!({});
+                for k in ["id", "number", "title", "completed", "column", "position", "archived", "milestone"] {
+                    if let Some(v) = row.get(k).filter(|v| !v.is_null()) {
+                        task[k] = v.clone();
+                    }
+                }
+                json!({ "task_id": task_id, "ok": true, "task": task })
+            }
+            Err(e) => {
+                failed.push(task_id.clone());
+                let mut r = json!({ "task_id": task_id, "ok": false, "error": e.message });
+                if let Some(d) = e.data {
+                    r["error_data"] = d;
+                }
+                r
+            }
+        });
+    }
+    let ok = n - failed.len();
+    let summary = match failed.len() {
+        0 => format!("All {n} changes made."),
+        f => format!("{ok} of {n} changes made, {f} failed (see each change's error)."),
+    };
+    let data = json!({ "changed": ok, "failed": failed.len(), "results": results });
+    Ok(ToolOutput { text: untrusted(&summary, &data), count: Some(ok as i64), detail: Some(json!({ "changes": n, "ok": ok, "failed": failed, "task_ids": ids })) })
 }
 
 #[derive(Deserialize)]
@@ -2695,13 +3066,6 @@ fn event_times(all_day: bool, start: &str, end: &str) -> Result<(String, String)
     Ok((start, end))
 }
 
-/// Whether an event's stored `attendees` (a JSON list) names anyone. Unreadable
-/// counts as attendees: an agent is refused rather than let through.
-fn has_attendees(json: &str) -> bool {
-    let j = json.trim();
-    !j.is_empty() && serde_json::from_str::<Option<Vec<Value>>>(j).map_or(true, |v| v.is_some_and(|v| !v.is_empty()))
-}
-
 /// One row of a series, as far as the meeting check goes.
 struct SeriesRow {
     attendees: String,
@@ -2752,40 +3116,45 @@ fn series_rows(conn: &rusqlite::Connection, id: &str, series: Option<&str>) -> R
     read("SELECT attendees, organizer, source, 0 FROM calendar_events WHERE id = ?1 OR series_id = ?1", &[&master])
 }
 
-const MEETING_REFUSAL: &str = "This event has attendees or is an invitation: agents do not change or delete meetings (the guests \
-would not be told). The user can change it in Rave.";
+const MEETING_REFUSAL: &str = "This event is an invitation or someone else's meeting: agents do not change or delete it. \
+Answer it with respond_to_invitation; the user can remove it in Rave.";
 
-/// The event as `GET /api/calendar/events/{id}` gives it, when an agent may
-/// change or delete it: not a meeting (attendees, an invitation, someone
-/// else's event), and a recurring one only with `scope`; with `following`
-/// or `all`, no other occurrence of the series may be a meeting either.
-/// Read-only calendars are refused by the calendar routes themselves.
+/// An event an agent may change or delete: as `GET /api/calendar/events/{id}`
+/// gives it, the recurrence scope, and whether the change reaches guests
+/// (the event, or with `following`/`all` any occurrence of its series, has
+/// guests other than the user).
+struct Writable {
+    event: Value,
+    scope: Scope,
+    guests: bool,
+}
+
+/// The event when an agent may change or delete it: not an invitation or
+/// someone else's meeting, and a recurring one only with `scope`; with
+/// `following` or `all`, no other occurrence of the series may be one
+/// either. Who tells the guests is [`calendars::plan`]'s; read-only
+/// calendars are refused by the calendar routes themselves.
 ///
 /// Other calendars (Google, CalDAV, Microsoft) store an organizer for every
 /// event, the user's own too (or a secondary calendar's id), so there the
 /// provider's own "someone else organizes it" (`guest_copy`) decides; in
 /// Rave's own calendar an organizer that is none of the user's addresses does.
-async fn writable_event(ctx: &ToolCtx, id: &str, scope: Option<&str>) -> Result<(Value, Scope), ToolError> {
+async fn writable_event(ctx: &ToolCtx, id: &str, scope: Option<&str>) -> Result<Writable, ToolError> {
     let e = answer(routes::calendar::get_event(Extension(ctx.session.clone()), Extension(ctx.services.db_pool_manager.clone()), Path(id.to_string())).await)
         .await?;
     let remote = crate::calendar::store::is_remote_id(id);
-    let mine: Vec<String> = routes::calendar::my_addresses(&ctx.services.db_pool_manager, &ctx.session)
-        .await
-        .into_iter()
-        .map(|m| m.trim().to_lowercase())
-        .collect();
+    let mine = my_addresses_lower(ctx).await;
     let someone_elses = |organizer: &str| {
         let o = organizer.trim().to_lowercase();
         let o = o.trim_start_matches("mailto:");
         !o.is_empty() && !mine.iter().any(|m| m == o)
     };
-    let meeting = has_attendees(e["attendees"].as_str().unwrap_or(""))
-        || e["guest_copy"].as_bool() == Some(true)
-        || e["source"] == "invite"
-        || (!remote && someone_elses(e["organizer"].as_str().unwrap_or("")));
-    if meeting {
+    let invitation =
+        e["guest_copy"].as_bool() == Some(true) || e["source"] == "invite" || (!remote && someone_elses(e["organizer"].as_str().unwrap_or("")));
+    if invitation {
         return Err(MEETING_REFUSAL.into());
     }
+    let mut guests = calendars::others_in(e["attendees"].as_str().unwrap_or(""), &mine);
     let recurring = !e["recurrence_rule"].is_null() || !e["series_id"].is_null();
     let scope = match (recurring, scope.map(str::trim)) {
         (_, Some("this")) | (false, None) => Scope::This,
@@ -2801,16 +3170,14 @@ or all (every occurrence)."
     if recurring && scope != Scope::This {
         let (id, series) = (id.to_string(), e["series_id"].as_str().map(str::to_string));
         let rows = user_db(ctx, move |c| series_rows(c, &id, series.as_deref())).await?;
-        let sibling_meeting = rows
-            .iter()
-            .any(|r| has_attendees(&r.attendees) || r.guest_copy || r.source == "invite" || (!remote && someone_elses(&r.organizer)));
-        if sibling_meeting {
-            return Err("An occurrence of this series has attendees or is an invitation: agents do not change or delete \
-meetings (the guests would not be told). Use scope this for an occurrence without attendees, or the user can change it in Rave."
+        if rows.iter().any(|r| r.guest_copy || r.source == "invite" || (!remote && someone_elses(&r.organizer))) {
+            return Err("An occurrence of this series is an invitation or someone else's meeting: agents do not change or delete \
+it. Use scope this for another occurrence, or the user can change it in Rave."
                 .into());
         }
+        guests |= rows.iter().any(|r| calendars::others_in(&r.attendees, &mine));
     }
-    Ok((e, scope))
+    Ok(Writable { event: e, scope, guests })
 }
 
 #[derive(Deserialize)]
@@ -2822,6 +3189,7 @@ struct UpdateEventArgs {
     location: Option<String>,
     description: Option<String>,
     time_zone: Option<String>,
+    attendees: Option<Vec<String>>,
     scope: Option<String>,
 }
 
@@ -2835,14 +3203,20 @@ async fn update_event(ctx: &ToolCtx, a: UpdateEventArgs) -> Result<ToolOutput, T
     if a.start.is_some() != a.end.is_some() {
         return Err("Give start and end together".into());
     }
-    if [&a.title, &a.start, &a.location, &a.description].iter().all(|f| f.is_none()) {
-        return Err("Give at least one of title, start and end, location, description".into());
+    if [&a.title, &a.start, &a.location, &a.description].iter().all(|f| f.is_none()) && a.attendees.is_none() {
+        return Err("Give at least one of title, start and end, location, description, attendees".into());
     }
-    let (current, scope) = writable_event(ctx, &a.event_id, a.scope.as_deref()).await?;
+    let guests = a.attendees.as_deref().map(calendars::guest_list).transpose()?;
+    let Writable { event: current, scope, guests: had_guests } = writable_event(ctx, &a.event_id, a.scope.as_deref()).await?;
+    let mine = my_addresses_lower(ctx).await;
+    let gets_guests = guests.as_ref().is_some_and(|g| g.iter().any(|g| !mine.contains(&g.to_lowercase())));
+    let home = calendars::home_of(ctx, &a.event_id).await?;
+    let told = calendars::plan(ctx, home, had_guests || gets_guests).await?;
     let mut body = db::calendar::UpdateEvent {
         title: a.title.map(|t| t.trim().to_string()),
         location: a.location,
         description: a.description,
+        attendees: guests.as_ref().map(|g| serde_json::to_string(g).unwrap_or_else(|_| "[]".into())),
         ..Default::default()
     };
     let mut zone = None;
@@ -2863,18 +3237,24 @@ async fn update_event(ctx: &ToolCtx, a: UpdateEventArgs) -> Result<ToolOutput, T
             Extension(ctx.session.clone()),
             Extension(s.db_pool_manager.clone()),
             Path(a.event_id.clone()),
-            Query(routes::calendar::ScopeQuery { scope }),
+            Query(routes::calendar::ScopeQuery { scope, quiet: told.as_ref().is_some_and(|t| t.quiet) }),
             Json(routes::calendar::UpdateEventBody { event: body, time_zone: zone }),
         )
         .await,
     )
     .await?;
-    let data = json!({ "id": v["id"], "title": v["title"], "start": v["start_time"], "end": v["end_time"], "all_day": v["all_day"], "time_zone": v["time_zone"], "status": v["status"] });
-    Ok(ToolOutput {
-        text: untrusted("Event changed.", &data),
-        count: Some(1),
-        detail: Some(json!({ "event_id": a.event_id, "scope": scope_name(scope) })),
-    })
+    let mut data = json!({ "id": v["id"], "title": v["title"], "start": v["start_time"], "end": v["end_time"], "all_day": v["all_day"], "time_zone": v["time_zone"], "status": v["status"] });
+    let mut detail = json!({ "event_id": a.event_id, "scope": scope_name(scope) });
+    if let Some(g) = &guests {
+        detail["attendees"] = json!(g.len());
+    }
+    let mut summary = String::from("Event changed.");
+    if let Some(t) = &told {
+        data["guests"] = t.json();
+        detail["guests_told"] = json!(t.told);
+        summary = format!("Event changed. {}", t.note);
+    }
+    Ok(ToolOutput { text: untrusted(&summary, &data), count: Some(1), detail: Some(detail) })
 }
 
 fn scope_name(s: Scope) -> &'static str {
@@ -2892,23 +3272,27 @@ struct DeleteEventArgs {
 }
 
 async fn delete_event(ctx: &ToolCtx, a: DeleteEventArgs) -> Result<ToolOutput, ToolError> {
-    let (event, scope) = writable_event(ctx, &a.event_id, a.scope.as_deref()).await?;
+    let Writable { event, scope, guests } = writable_event(ctx, &a.event_id, a.scope.as_deref()).await?;
     let title = cut(event["title"].as_str().unwrap_or(""), AUDIT_NAME_CHARS).0;
+    let home = calendars::home_of(ctx, &a.event_id).await?;
+    let told = calendars::plan(ctx, home, guests).await?;
     answer(
         routes::calendar::delete_event(
             Extension(ctx.session.clone()),
             Extension(ctx.services.db_pool_manager.clone()),
             Path(a.event_id.clone()),
-            Query(routes::calendar::ScopeQuery { scope }),
+            Query(routes::calendar::ScopeQuery { scope, quiet: told.as_ref().is_some_and(|t| t.quiet) }),
         )
         .await,
     )
     .await?;
-    Ok(ToolOutput {
-        text: json!({ "status": "deleted", "event_id": a.event_id, "scope": scope_name(scope) }).to_string(),
-        count: Some(1),
-        detail: Some(json!({ "event_id": a.event_id, "scope": scope_name(scope), "title": title })),
-    })
+    let mut out = json!({ "status": "deleted", "event_id": a.event_id, "scope": scope_name(scope) });
+    let mut detail = json!({ "event_id": a.event_id, "scope": scope_name(scope), "title": title });
+    if let Some(t) = &told {
+        out["guests"] = t.json();
+        detail["guests_told"] = json!(t.told);
+    }
+    Ok(ToolOutput { text: out.to_string(), count: Some(1), detail: Some(detail) })
 }
 
 #[cfg(test)]

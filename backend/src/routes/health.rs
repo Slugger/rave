@@ -98,6 +98,10 @@ pub fn capabilities(config: &AppConfig, fetch: bool, office_preview: bool) -> Ve
     if config.mcp_enabled || config.demo.mode {
         capabilities.push("mcp");
     }
+    // Apps may connect to MCP with OAuth (claude.ai connectors); never in the demo.
+    if crate::mcp::oauth::enabled(config) {
+        capabilities.push("mcp_oauth");
+    }
     // Outgoing webhooks (Settings → Webhooks); never in the demo.
     if config.webhooks_enabled && !config.demo.mode {
         capabilities.push("webhooks");
@@ -253,6 +257,7 @@ mod tests {
             first_admin: Default::default(),
             identity_smtp_enabled: true,
             mcp_enabled: true,
+            mcp_oauth_enabled: true,
         });
         let store = Arc::new(SessionStore::new(Duration::from_secs(3600)));
         let transport = Arc::new(crate::mail_transport::MailTransport {
@@ -360,6 +365,18 @@ mod tests {
         let mut off = (*config).clone();
         off.mcp_enabled = false;
         assert!(!super::capabilities(&off, false, false).contains(&"mcp"));
+        // OAuth: only with Rave's public address, with MCP on, and never in the demo.
+        assert!(!super::capabilities(&config, false, false).contains(&"mcp_oauth"), "no WEBAUTHN_RP_ORIGIN");
+        let mut public = (*config).clone();
+        public.webauthn_rp_origin = Some("https://mail.example.com".into());
+        assert!(super::capabilities(&public, false, false).contains(&"mcp_oauth"));
+        off.webauthn_rp_origin = public.webauthn_rp_origin.clone();
+        demo.webauthn_rp_origin = public.webauthn_rp_origin.clone();
+        assert!(!super::capabilities(&off, false, false).contains(&"mcp_oauth"));
+        assert!(!super::capabilities(&demo, false, false).contains(&"mcp_oauth"));
+        let mut no_oauth = public.clone();
+        no_oauth.mcp_oauth_enabled = false;
+        assert!(!super::capabilities(&no_oauth, false, false).contains(&"mcp_oauth"));
 
         // With SMTP_HOST, addresses without a route of their own can send.
         let mut with_smtp = (*config).clone();

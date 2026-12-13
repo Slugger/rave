@@ -3,7 +3,7 @@
 Rave has a built-in [Model Context Protocol](https://modelcontextprotocol.io) server, so an AI
 assistant can help you with your own mail, calendar, tasks and contacts: find old mail, read a
 conversation, draft a reply for you to review, file or tag messages, look at your calendar and
-find a free slot, move an appointment, look up a phone number or fix a contact's address. It works with Claude Desktop, Claude Code and other MCP clients, including local models.
+find a free slot, move an appointment, look up a phone number or fix a contact's address. It works with Claude Desktop, Claude Code, connectors on claude.ai and other MCP clients, including local models.
 
 The agent never gets your mail password. It gets an **agent token** that you create in Rave with
 only the permissions you choose, and that you can revoke at any time.
@@ -14,7 +14,7 @@ only the permissions you choose, and that you can revoke at any time.
 2. Give it a name (e.g. *Claude on my laptop*) and tick what the agent may do (see
    [Scopes](#scopes)). *Read mail*, *Write drafts*, *Read calendar*, *Read tasks*, *Read
    contacts* and *Read settings* are ticked to start with; *Send drafts* and the permissions
-   that change the calendar, tasks or contacts are not.
+   that change the calendar, tasks, contacts or filters are not.
 3. Copy the token: it is shown only once. Rave keeps only its SHA-256.
 4. Give your client the endpoint shown on the same page, `https://<your Rave>/api/mcp`, and the
    token as a bearer header. The page has ready-made snippets with the token filled in.
@@ -50,8 +50,68 @@ if you use one), header `Authorization: Bearer rave_…`. The server is stateles
 `Mcp-Session-Id`) and answers each POST with JSON; `GET` gives 405 (no server-initiated stream).
 Protocol version `2025-06-18` (also `2025-03-26` and `2025-11-25` when the client asks).
 
-Connectors on claude.ai need OAuth, which Rave does not offer yet; see the
-[roadmap](https://rave.sensnology.se/roadmap).
+### Connecting with OAuth (claude.ai connectors)
+
+Clients that sign in rather than take a pasted token (connectors on claude.ai and in the Claude
+apps, and other MCP clients that follow the MCP authorization spec) connect with OAuth 2.1. It
+needs Rave's public address in `WEBAUTHN_RP_ORIGIN` (`https://mail.example.com`; plain `http`
+only to `localhost` or `127.0.0.1`, for trying it): without one the OAuth endpoints answer 404,
+Settings shows no OAuth, and Rave logs a warning at start. Agent tokens work either way.
+
+1. In claude.ai: **Settings → Connectors → Add custom connector**. Give it a name and paste the
+   MCP endpoint, `https://<your Rave>/api/mcp` (Settings → AI agents shows it with a copy
+   button). Leave the advanced OAuth settings empty: the app registers itself.
+2. Click **Connect**. Rave opens in a browser window; sign in if you are not signed in already.
+3. Rave asks: which app (the name it gave itself, which Rave cannot check), the account it
+   gets, the address it sends you back to (in full; an address with letters from other
+   alphabets that could pass for familiar ones is flagged and also shown as sent, `xn--…`),
+   and what it may do. An app you never connected is marked *Not seen before* and nothing is
+   ticked: tick what it needs. Reconnecting an app ticks what it had before. Sending
+   (`mail.send`, `chat.send`) is never ticked by itself, and allowing it asks for your password
+   again (and your second factor, if you have one), as giving a token more permissions does.
+   Click **Allow** (or **Deny**).
+4. The connection shows up under **Agent tokens** as a *Connected app*, named after the app. It
+   works exactly like a token: the same scopes (**Edit permissions** changes them), the same
+   activity log, rate limits and 90-day idle expiry, and it is revoked the same ways (**Revoke**,
+   changing your password, an administrator disabling you). Connecting the same app again
+   replaces its connection.
+
+Only allow apps you just added yourself: anyone can register an app with any name and send you
+a link that asks Rave to connect it to your account. Check the address Rave will send you back
+to (claude.ai's is `https://claude.ai`); the name proves nothing.
+
+How it works, for other clients: a request to `/api/mcp` without a token gets 401 with
+`WWW-Authenticate: Bearer resource_metadata="https://<your Rave>/.well-known/oauth-protected-resource/api/mcp"`
+(RFC 9728), which names Rave as the authorization server; its metadata is at
+`/.well-known/oauth-authorization-server` (RFC 8414; also `/.well-known/openid-configuration`).
+Clients register themselves (`/api/oauth/register`, RFC 7591): redirect URIs must be `https`,
+or plain `http` to a loopback address (`127.0.0.1`, `[::1]`, `localhost`; any port) for apps on
+your computer. Public clients (`token_endpoint_auth_method: none`) and clients with a secret
+(`client_secret_basic`, the default, or `client_secret_post`) are both accepted, and a client
+must authenticate the way it registered (a public client may send HTTP Basic with an empty
+secret). Authorization code with PKCE (S256 only; `plain` and requests without PKCE are
+refused), `resource` (RFC 8707) must be the MCP URL when given, and tokens are only accepted
+there. Access tokens last an hour; refresh tokens rotate on every use, and a refresh may ask for
+fewer scopes than the connection has (`scope`, RFC 6749 §6: that access token gets only those,
+the new refresh token keeps them all). A refresh that is refused (a wider `scope`, another
+`resource`) leaves the refresh token usable. The refresh token just replaced, presented again
+within a minute while the new one is unused (two requests at once, or an answer lost on the
+way), is refused with `invalid_grant` but the connection stays; any other reuse revokes it.
+Revocation: `/api/oauth/revoke` (RFC 7009; a refresh token disconnects the app, an access token
+ends only itself). The metadata is sent with `Cache-Control: no-store`.
+
+The issuer and the MCP URL tokens are bound to come from `WEBAUTHN_RP_ORIGIN` (with `BASE_PATH`),
+never from the request's `Host` or `X-Forwarded-*` headers. With `BASE_PATH`, the metadata is
+under it (`https://host/<base>/.well-known/oauth-protected-resource/api/mcp`,
+`https://host/<base>/.well-known/oauth-authorization-server`), and Rave also answers the
+host-root forms clients build by path insertion (RFC 8414, RFC 9728):
+`/.well-known/oauth-authorization-server/<base>`, `/.well-known/openid-configuration/<base>` and
+`/.well-known/oauth-protected-resource/<base>/api/mcp`. Those are outside the base path, so the
+proxy has to send them to Rave too (for example `location /.well-known/oauth-` in nginx).
+Clients that follow the 401's `resource_metadata` need nothing extra.
+
+`MCP_OAUTH_ENABLED=false` turns OAuth off (see [configuration](configuration.md)); tokens made by
+hand keep working.
 
 ### The mail login
 
@@ -79,22 +139,23 @@ agents, so your password is never sent to another server.
 | Scope | Permission | Tools |
 |---|---|---|
 | `mail.read` | Read mail | `search_mail`, `get_message`, `get_thread`, `get_attachment_text`, `list_folders`, `list_accounts`, `lookup_contact` |
-| `mail.draft` | Write drafts | `create_draft`, `draft_reply` |
+| `mail.draft` | Write drafts | `create_draft`, `draft_reply` (attaching files from your mail also needs `mail.read`) |
 | `mail.organize` | Organise mail | `move`, `archive`, `set_flags`, `add_tags`, `remove_tags`, `snooze` |
-| `mail.send` | Send drafts | `send_draft` (only drafts an agent made); also needed for invitation answers that go by mail |
-| `calendar.read` | Read calendar | `list_events`, `find_free_time` |
+| `mail.send` | Send drafts | `send_draft` (only drafts an agent made); also needed for invitation answers that go by mail and for telling an event's guests |
+| `calendar.read` | Read calendar | `list_calendars`, `list_events`, `find_free_time` |
 | `calendar.write` | Change calendar | `create_event`, `update_event`, `delete_event`, `respond_to_invitation` |
-| `tasks.read` | Read tasks | `list_tasks`, `list_task_comments` |
-| `tasks.write` | Change tasks | `create_task`, `complete_task`, `update_task`, `claim_task`, `delete_task`, `set_board_columns`, `set_board_labels`, `set_board_milestones`, `add_task_comment` |
+| `tasks.read` | Read tasks | `list_tasks`, `list_task_comments`, `list_board_activity` |
+| `tasks.write` | Change tasks | `create_task`, `complete_task`, `update_task`, `update_tasks`, `claim_task`, `delete_task`, `set_board_columns`, `set_board_labels`, `set_board_milestones`, `release_board`, `add_task_comment` |
 | `contacts.read` | Read contacts | `search_contacts`, `get_contact` |
 | `contacts.write` | Change contacts | `create_contact`, `update_contact`, `delete_contact` |
 | `settings.read` | Read settings | `get_vacation`, `list_filters`, `list_tags` |
+| `filters.write` | Change filters | `create_filter`, `update_filter`, `delete_filter` (filters that file and tag; only those an agent made) |
 | `chat.read` | Read chats | `chat_list_rooms`, `chat_read_messages`, `chat_search` (servers with chat only) |
 | `chat.send` | Send chat messages | `chat_send_message`, `chat_open_direct` (servers with chat only) |
 
 New tokens have the reading scopes ticked (`mail.read`, `calendar.read`, `tasks.read`,
 `contacts.read`, `settings.read`) and `mail.draft`; `mail.organize`, `mail.send` and the scopes
-that change the calendar, tasks or contacts are not ticked. Tokens made before a scope existed do
+that change the calendar, tasks, contacts or filters are not ticked. Tokens made before a scope existed do
 not get it: add it with **Edit permissions** on the token, or create a new token.
 
 **Edit permissions** on a token in Settings → AI agents changes its scopes; the token itself stays
@@ -117,7 +178,9 @@ company or postal address) need `contacts.read`.
 The vacation reply, filters and tags have a scope of their own, `settings.read`, rather than
 coming with `mail.read`: filters show where mail is forwarded and how it is sorted, which an
 agent that only reads mail does not need, and an existing mail token does not quietly gain it.
-There is no scope that changes settings. Making a task
+The only scope that changes settings is `filters.write`, and only within narrow bounds (see
+[Filters](#filters)): an agent never turns on the vacation reply, forwards mail or touches your own
+filters. Making a task
 from a message (`create_task` with `folder` and `uid`) needs `mail.read` as well, and for a
 token without `mail.read` the tasks' link to their mail (folder, UID, Message-ID) is left out of
 `list_tasks`, so a tasks token cannot read subjects by UID.
@@ -125,6 +188,10 @@ token without `mail.read` the tasks' link to their mail (folder, UID, Message-ID
 `respond_to_invitation` answers through the calendar when it can (Google, Microsoft, a CalDAV
 server that schedules): that needs only `calendar.write`. When the answer has to be mailed to the
 organizer it is a send: it needs `mail.send` as well and counts against the send limit.
+
+Events with guests work the same way: an invitation, update or cancellation is mail to other
+people, so it goes out only for a token with `mail.send` as well, and counts against the send
+limit (see [Events with guests](#events-with-guests)).
 
 An agent sees only the tools its token allows. Badge tokens (Settings → Security → App tokens,
 see [badge API](badge-api.md)) are separate: they cannot use MCP, and agent tokens cannot read
@@ -145,7 +212,9 @@ UID.
   ("insurance") also finds newsletters and ads; several specific terms, `word*` for compound words
   and inflections (there is no stemming), and `has:attachment` or `filename:pdf` find documents.
 - **`get_message`**: headers, the body as plain text (HTML turned into text, at most 50 000
-  characters) and the list of attachments. Does not mark the message read.
+  characters) and the list of attachments (`id`, `filename`, `content_type`, `size`; the `id`
+  is what `create_draft` and `draft_reply` take to attach the file). Does not mark the message
+  read.
 - **`get_thread`**: the conversation (also your replies in Sent), up to 30 messages.
 - **`get_attachment_text`**: the text Rave extracted from an attachment for search (with Tika,
   see [attachment search](attachment-search.md)). Never the file itself. `filename` is optional:
@@ -157,11 +226,27 @@ UID.
   address are left out). `list_accounts` returns your own configuration, so its block says so
   instead of calling it other people's writing; it stays inside the data markers, because names
   are free text and a connected account's address comes from its provider's sign-in.
-- **`create_draft`**, **`draft_reply`**: plain-text drafts saved in Drafts for you to review and
+- **`create_draft`**, **`draft_reply`**: drafts saved in Drafts for you to review and
   send. `draft_reply` works like Reply (or Reply all) in Rave: the sender as recipient, `Re:`,
   threading headers, the original quoted below, and the From address Rave would pick for the
   reply (an identity the mail was sent to, else the connected account that fetched it, else
   your default). The draft keeps that From when you open it in Rave.
+  - **Body**: plain text (`body`), or HTML (`html`). Rave sanitizes the HTML on the server as
+    the app sanitizes HTML it shows in its own pages: no scripts, event handlers, forms, frames,
+    `<style>` or `<link>` (inline styles stay); links and images only `http`, `https` and
+    `mailto`, never relative, so no `cid:` image or Rave's own image URLs. With only `html`, the
+    plain-text version is made from it. In an HTML reply the original is quoted as HTML too (its
+    text, not its HTML, so none of its images come along).
+  - **Attachments** (`attachments`, at most 20 files and 25 MB together): a file from your mail,
+    by `folder`, `uid` and `attachment_id` (or `filename`) as `get_message` lists the message's
+    attachments, which needs **`mail.read`** as well; or a small file given inline (`filename`,
+    `content_type`, default `application/octet-stream`, and `base64`; at most 512 KB each and
+    700 KB together, as a tool call is at most 1 MB). A file name is one name (no folders, no
+    control characters), a type is `type/subtype`. `draft_reply` also takes
+    `forward_attachments: true` (needs `mail.read`): the original's attachments go on the reply,
+    as a forward takes them (not the images in its text, not a PGP signature). The files go on
+    the draft as files you attach in Rave do, so you see them when you open it and they are sent
+    with it; the result says how many and how large, not their names.
 - **`move`**, **`archive`**, **`set_flags`** (read/unread, starred), **`add_tags`**,
   **`remove_tags`** (existing tags), **`snooze`**: at most 100 messages per call.
 - **`send_draft`**: sends a draft an agent made with `create_draft` or `draft_reply` and that is
@@ -170,34 +255,73 @@ UID.
   Outbox and waits at least a minute (or your undo-send delay if longer), so you can still cancel
   it there. There is no tool that sends text in one step, and none that forwards. Messages in
   Drafts are shown without their Message-ID (it carries the draft's id).
+- **`list_calendars`**: the calendars Rave shows (hidden ones left out): Rave's own (`rave`),
+  Google (`google:<account>:<calendar>`), CalDAV (`caldav:<n>`), Outlook / Microsoft 365
+  (`microsoft:<n>`) and subscriptions (`subscription:<n>`), with the account, whether events can
+  be added (`writable`, as the event form's calendar list) and who tells an event's guests
+  (`guests_told_by`). Names come from the calendars' providers, so the list is untrusted data.
 - **`list_events`** (your calendars, recurring events expanded, at most 200),
   **`find_free_time`** (free stretches within working hours, all-day events not counted as busy).
-- **`create_event`**: an event in Rave's own calendar, without attendees (so no invitations).
+- **`create_event`**: an event in the calendar `calendar_id` names (a writable one from
+  `list_calendars`; Rave's own when left out), through the same route as the web's event form,
+  so a connected calendar gets it on its server. `attendees` lists guests' addresses (at most
+  50); see [Events with guests](#events-with-guests).
 - **`update_event`**: changes the title, the time (start and end together, local in
-  `time_zone`, else the event's zone; dates for an all-day event), the location or the
-  description of an event, in Rave's calendar or a connected one (Google, CalDAV, Microsoft),
-  through the same route as the web's event form, so connected calendars are written to their
-  server and a clash with a change made there is refused as a conflict. Only the fields given
-  change. **`delete_event`** deletes one the same way.
+  `time_zone`, else the event's zone; dates for an all-day event), the location, the
+  description or the guests (`attendees` replaces the list, `[]` removes every guest) of an
+  event, in Rave's calendar or a connected one (Google, CalDAV, Microsoft), through the same
+  route as the web's event form, so connected calendars are written to their server and a clash
+  with a change made there is refused as a conflict. Only the fields given change.
+  **`delete_event`** deletes one the same way.
   - A recurring event needs `scope`, as the web asks: `this` (only this occurrence),
     `following` (this one and the later ones) or `all`. Without it the tool refuses and says so,
     rather than guessing.
-  - Events with attendees, invitations (also ones you were sent by mail) and events someone
-    else organizes are refused: changing or deleting a meeting would mean telling the guests,
-    and agents do not send invitations or cancellations. For a connected calendar "someone
-    else organizes it" is what the calendar says (Google's and Microsoft's own organizer mark,
-    for CalDAV the organizer compared with your addresses, connected accounts' included), since
-    Google names an organizer for every event, your own too. With `following` or `all`, the
-    change is refused when any occurrence of the series is a meeting. Read-only calendars
-    (subscriptions, shared calendars you cannot write) are refused by the calendar itself.
+  - Invitations (also ones you were sent by mail) and events someone else organizes are
+    refused: answer them with `respond_to_invitation`, or change them in Rave. For a connected
+    calendar "someone else organizes it" is what the calendar says (Google's and Microsoft's own
+    organizer mark, for CalDAV the organizer compared with your addresses, connected accounts'
+    included), since Google names an organizer for every event, your own too. With `following`
+    or `all`, the change is refused when any occurrence of the series is such a meeting.
+    Read-only calendars (subscriptions, shared calendars you cannot write) are refused by the
+    calendar itself.
 - **`respond_to_invitation`**: accept, tentatively accept or decline, either an event in a
   connected calendar or an invitation mail. The organizer is told (by their calendar or by a
   reply mail), as when you answer in Rave. A reply mail needs `mail.send` too (see
   [Scopes](#scopes)), and is refused when the invitation's organizer is not the mail's From or
   Sender (the reply would go to an address the sender chose).
 
+
+### Events with guests
+
+Rave mails no invitations itself, in the app or for agents: Google and Outlook send their own,
+a CalDAV server that handles invitations (Nextcloud, iCloud, Fastmail: `calendar-auto-schedule`)
+sends them, and Rave's own calendar and other CalDAV servers (Radicale, Baïkal) send none. An
+agent's change follows the same path, with one more rule: mail to the guests is a send, so it
+goes out only if the token also has `mail.send`, and then counts once against the token's send
+limit (whatever the number of guests). A change reaches guests when the event has, or gets,
+guests other than you; with `following` or `all`, when any occurrence of the series has.
+
+| Calendar | With `mail.send` | Without `mail.send` |
+|---|---|---|
+| Rave's own | saved, nobody told | saved, nobody told |
+| Google | saved, Google mails the guests | saved with the guests, Google asked not to mail them (`sendUpdates=none`) |
+| Outlook / Microsoft 365 | saved, Outlook mails the guests | refused (Outlook cannot be asked to keep quiet) |
+| CalDAV, server sends invitations | saved, the server mails the guests | refused |
+| CalDAV, server sends none | saved, nobody told | saved, nobody told |
+
+Rave asks a CalDAV server whether it sends invitations before the change; when it cannot tell,
+the change is refused without `mail.send`, and with it goes through as *may be told*. The result
+says what happened (`guests` with `guests_told`: `true`, `false` or `null` for *may be*, and a
+note the agent can pass on), and so does the activity log (`guests_told`). Changes saved without
+telling the guests are yours to tell them about.
+
 - **`list_tasks`**: the task lists (Rave's own, CalDAV, Google Tasks) and their tasks, open
-  ones by default (`status`, `list_id`, `due_from`, `due_to` to filter), at most 200. Task text
+  ones by default (`status`, `list_id`, `due_from`, `due_to` to filter). Tasks come by list, then
+  card number, at most 200 at a time: when more match, `next_cursor` is set; pass it as `cursor`
+  (with the same filters) for the next page (`null` on the last). The order is by what a change
+  does not move, so a card moved, done or edited between pages is neither skipped nor listed
+  twice; `total` counts every match. `archived`: `include` (the default), `exclude` or `only`
+  the cards taken off their board. Task text
   can come from other apps and other people (a shared list, a task made from a mail), so it is
   wrapped as untrusted data like mail. A list shown as a [board](tasks.md#boards) (or with
   columns set) has its `columns` in order: `id`, `name` (a status column without a name of its
@@ -217,6 +341,10 @@ UID.
   with `list_task_comments`) and `last_comment_at` when the newest was written (RFC 3339, UTC;
   `null` without comments). On a shared board both come from the comments Rave has seen in the
   board's room, not from a request to the chat server.
+  On a shared board `change` says what someone else changed on the card since the user last
+  looked ([Changes since you last looked](tasks.md#changes-since-you-last-looked); `null`:
+  nothing): `new`, `assigned` (to the user), `moved_from` (the column id it left), `comments`
+  (new ones), `edited`, `by` (Matrix ID) and `agent`. Reading it does not mark anything as seen.
 - **`create_task`**: a task in a list (default: Rave's own default list), optionally made from a
   message (`folder`, `uid`; needs `mail.read` too): its subject is the title unless one is given,
   and the task links back to the mail. Due as a date, or a local time in `time_zone`. `column`
@@ -233,6 +361,16 @@ UID.
   card comes back on the board. `column` is a column's id or its name in any case; an unknown
   name, or one that several columns have, is refused with the board's columns, before anything is
   written. Moves work on [shared boards](tasks.md#shared-boards) too, with the same scopes.
+  `archived: true` archives the card (takes it off its board, as *Archive* on the board does; it
+  keeps its column and status), `archived: false` brings it back to its column; with a `column`
+  the card is moved first. It goes the board's own way, so a shared board's room, the card's
+  history and task webhooks see it as when it is archived in Rave.
+  `notes_append` adds text to the notes as they are when the change is written, on a line of its
+  own (a blank line after notes already there), without reading them first: read, changed and
+  written in one step, so a change made meanwhile stays (on a shared board only the notes go to
+  the room, as for any notes change; a CalDAV or Google task is appended to the server's copy). Not
+  together with `notes`; notes that would then be over the limit (50,000 characters, 8,000 on a
+  shared board's card, about 8,000 on Google) are refused, not cut.
   `assignees` sets who the task is assigned to: Matrix IDs of a shared board's members, or `"me"`
   (the user, the only choice on a list that is not shared); `[]` or `null` for no one.
   `list_tasks` shows `assignees` and `assigned_to_me` on every task. `labels` sets all of a
@@ -243,6 +381,13 @@ UID.
   to other cards of its list (`[{type, card}]`; `[]` or `null`: none): a new *blocks* is kept on
   the other card, and a link removed is taken from whichever card holds it. A card number the list
   does not have, the task's own, or another type is refused before anything is written.
+- **`update_tasks`**: several `update_task` changes in one call, for clean-ups: `changes` is a
+  list of `update_task`'s arguments (each with its `task_id`), at most 50. They are made in order,
+  each as `update_task` makes it, and one that fails does not stop the others. The answer gives,
+  per change in order, `ok` and the task (`id`, `number`, `title`, `completed`, `column`,
+  `position`, `archived`, `milestone`) or the `error`, with how many were `changed` and `failed`.
+  It counts as one call against the token's [rate limit](#security-model) and has one row in the audit log
+  (how many changes, which tasks, which failed).
 - **`claim_task`**: takes a task for the token's user before working on it, without taking it
   from someone else: assigned to them only if it is unassigned (or theirs already, `already_yours`),
   else nothing changes and the answer is `taken` with the Matrix IDs that have it. Claims on one
@@ -270,12 +415,28 @@ UID.
   cards. At most 50 of each, names up to 60 characters and different from each other. On a shared
   board only its managers can. Label and milestone names are written by the board's members:
   answers carry them inside the untrusted block, never in the summary.
+- **`release_board`**: *Archive done as release…* for a list's board: every card in its Done
+  column that is not archived yet and has this `milestone` or none gets the milestone (its id or
+  name; a name the board does not have makes a new one) and is archived; cards in Done with
+  another milestone stay there, their milestone untouched. A card whose milestone the board no
+  longer has counts as having none. The milestone is and the milestone is marked released on `date`
+  (`YYYY-MM-DD`; default its own date, else today). The answer says how many cards were archived
+  and gives the milestone (`id`, `name`, `released`: its date). On a shared board only its
+  managers can.
 - **`list_task_comments`**: a task's comments, oldest first (the newest `limit`, default 50, at
   most 200): the author (a Matrix ID and name on a shared board, `"me"` on other lists), the time,
   the text, an attached file's name, type and size (not its contents), who it mentions, and
   whether an agent wrote it. On a shared board they are the card's thread in the board's room,
   written by the board's members, so they come wrapped as untrusted data; the summary only counts
   them.
+- **`list_board_activity`**: a shared board's activity log (`list_id`), newest first: every card's
+  changes (created, moved, assigned, edited, archived or restored, deleted) and comments, each with
+  who (Matrix ID and name), when, whether an agent made it, the card's title and `task_id` (null
+  for a card no longer on the board), a move's columns, an assignment's people and a comment's
+  text (clipped). `kinds` and `person` (a Matrix ID) filter it; `limit` is about how many (default
+  50, at most 100); the answer's `cursor`, passed back, gives older entries (null: none older).
+  Titles, names and comments were written by the board's members: they come inside the untrusted
+  block, and the summary only counts them.
 - **`add_task_comment`**: adds a comment as the user (`text`: Markdown, at most 4 000 characters;
   `mentions`: Matrix IDs of board members, who are notified). On a shared board it goes into the
   card's thread in the room, where every member reads it at once (end-to-end encrypted), marked
@@ -311,14 +472,53 @@ UID.
 
 - **`get_vacation`**: whether the vacation reply is on (and replying today), its first and
   last day, subject, text and how often one sender gets it.
-- **`list_filters`**: your filters in the order they run, readable: name, on or off, whether
+- **`list_filters`**: your filters in the order they run, readable: `id`, name, on or off, whether
   all or any conditions must match, the conditions (`from contains "shop@example.com"`, `has an
-  attachment`) and the actions (`move to "Receipts"`, `tag "Bills"`, `forward to …`). Rules
-  Rave's editor cannot show are given as their Sieve text.
+  attachment`) and the actions (`move to "Receipts"`, `tag "Bills"`, `forward to …`), and `agent`
+  (`true`: an agent made it, see [Filters](#filters)). Rules Rave's editor cannot show are given
+  as their Sieve text.
 - **`list_tags`**: your tags with their colours and message counts.
 
   These three are your own configuration, so they are wrapped with the neutral header that
   `list_accounts` uses.
+
+### Filters
+
+With `filters.write` an agent can set up filters that sort new mail for you: *file mail from the
+shop into Receipts and tag it*. These filters only file and tag, so a token can never send mail
+out, answer it or destroy it through a filter:
+
+- **`create_filter`**: `name`, `conditions` (one to 20, as the filter editor has them: `from`,
+  `to`, `cc`, `subject`, `body` with `contains`, `not_contains`, `equals`, `not_equals`,
+  `starts_with`, `ends_with`, `matches_regex`, and for addresses `domain_contains`,
+  `domain_equals`; `size` with `greater_than` or `less_than` bytes; `has_attachment`,
+  `is_reply`), `match` (`all`, the default, or `any`), `actions`, `stop` (no later filter runs
+  on mail it matched) and `enabled`. The actions are an object with `move_to` (a folder as
+  `list_folders` names it), `tags` (names of existing tags), `mark_read` and `star`; at least
+  one. Anything else (forward, redirect, reply or vacation, delete, discard, reject, Sieve
+  text) is refused, and so is filing into the trash (that would delete the mail). Folders and
+  tags must exist; an agent does not make them. Example arguments:
+  `{"name": "Shop receipts", "conditions": [{"field": "from", "op": "contains", "value": "shop@example.com"}], "actions": {"move_to": "Receipts", "tags": ["Bills"]}}`.
+- **`update_filter`** (`filter_id` from `list_filters`; only the fields given change, a list of
+  conditions or the actions given replace all of them) and **`delete_filter`**.
+
+The filters are made as Rave's filter settings make them: in Rave's own list (pushed to the
+mail server's ManageSieve when it has one) or, with `SIEVE_SCRIPT`, in your Sieve script on the
+mail server, so they run like your own and show in Settings → Filters, marked *agent*. In the
+script the mark is a `# rave:agent` comment before the rule; another Sieve editor (Roundcube)
+may drop it, which makes the rule yours. An agent's filter goes after your own filters; you can
+move, change or delete it like any other.
+
+- **An agent changes or deletes only filters an agent made**, never yours. Once you make an
+  agent's filter do more than file and tag (add a forward, edit it as Sieve text), agents can
+  no longer change it, only delete it.
+- At most 50 filters made by agents at a time.
+- Filters on the mail server, and Rave's own when they are pushed to it, are written with the
+  mail login, so the tools need it (see [The mail login](#the-mail-login)). Filter ids on the
+  mail server go by position: one added, removed or moved changes the ids after it, so an agent
+  lists the filters again just before changing one. Whatever id it gives, the check that the
+  filter is an agent's is made on the filter as it is when it is written.
+- The audit log has each filter an agent made or changed, in words, as its detail.
 
 ### Chat
 
@@ -383,7 +583,9 @@ How chat sending is kept safe:
 - **Sending without a draft**: there is no tool that sends text in one step, and none that
   forwards. An agent writes a draft; `send_draft` sends only drafts agents made, through the
   Outbox.
-- **Meetings**: no tool creates, changes or deletes events with attendees.
+- **Invitations by Rave itself**: agents, like the app, never mail invitations, updates or
+  cancellations from Rave; only a calendar that sends its own does (see
+  [Events with guests](#events-with-guests)).
 - **Chat files and actions**: agents cannot send files, react, edit, delete, forward, leave or
   join chats, or mark them read.
 
@@ -410,17 +612,19 @@ to a chat room. [`contrib/webhook-mcp-mail`](../contrib/webhook-mcp-mail/) is a 
 - **Least privilege**: scopes per token; the default cannot send, organise, or change the
   calendar, tasks or contacts.
 - **Limits**: 60 tool calls per minute per token, counted before anything else (unknown tools
-  and calls outside the token's scopes count too); 10 sends per hour per token (`send_draft` and
-  invitation answers by mail together); 10 chat messages a minute and 100 a day per token; at
+  and calls outside the token's scopes count too; an `update_tasks` call is one, however many
+  changes it holds); 10 sends per hour per token (`send_draft`,
+  invitation answers by mail and event changes whose guests a calendar mails, together); 10 chat messages a minute and 100 a day per token; at
   most 4 requests of one token at a time (more get 429).
   Wrong tokens count against the per-address limit shared with the badge API (20 per 10 minutes,
   then 429); only failures are throttled, so a valid token still works from that address.
   Results are capped (rows, messages, characters), and a long result is shortened before it is
   wrapped, so the untrusted-data markers always close.
 - **Activity log**: every tool call (also refused ones) is logged with the token, the tool, a
-  summary of its arguments (no message bodies; long values cut short), the outcome, how many
-  results and how long it took. A changed or deleted event is logged with its id and the
-  recurrence scope used, a contact or task with its id; a deleted event, task or contact also
+  summary of its arguments (no message bodies, HTML or file contents; long values cut short), the outcome, how many
+  results and how long it took. A created event is logged with its calendar and the number
+  of guests, a changed or deleted event with its id and the recurrence scope used (and whether
+  the guests were told), a contact or task with its id; a deleted event, task or contact also
   with its title or name (cut at 80 characters). A sent draft is logged with its recipients (addresses only), its
   subject (cut at 80 characters) and the Outbox id; an invitation answer with the organizer's
   address and how it went (`mail`, `google`, `caldav`, `microsoft`). Calls refused by the rate
@@ -430,6 +634,28 @@ to a chat room. [`contrib/webhook-mcp-mail`](../contrib/webhook-mcp-mail/) is a 
   out: a page in your browser cannot use your Rave session on it. As a second line, a request
   whose `Origin` is not Rave itself (scheme, host and port; `X-Forwarded-Host` and
   `X-Forwarded-Proto` count only from a proxy in `TRUSTED_PROXIES`) is refused.
+- **OAuth** (claude.ai connectors): a connection is an agent token without a secret of its
+  own, so everything above holds for it. Access tokens (`rvat_…`) last an hour, refresh tokens
+  (`rvrt_…`) rotate on every use and lapse after 90 days unused; codes are single-use and live
+  two minutes. Only SHA-256 hashes of codes and tokens are stored, and they never appear in the
+  log (only the connection's id). A code or refresh token presented a second time revokes the
+  connection (it was stolen or replayed). PKCE S256 is required. A refused authorization
+  request (unknown app, a redirect URI it did not register, no PKCE, another resource) is shown
+  as a page and never sent to the app's redirect URI, so Rave cannot be used as an open
+  redirector by registering one; the browser goes to the app only after you click Allow or
+  Deny. The consent is a signed-in session's request with Rave's CSRF header; allowing sending
+  needs a recent sign-in (the password again). The request is only taken from the mail page's
+  address (`/mail?authorize=…`, where Rave sends it), and the page that shows it can never be
+  framed by another site (`X-Frame-Options: DENY`, even with `CSP_ENABLED=false`; other pages
+  get it too while the CSP is on); the dialog does not show inside a frame either. The app's name is cleaned of control and invisible formatting characters (bidi
+  overrides, zero-width characters) and cut at 64 characters. Registration takes no
+  authentication: 5 per address (IPv6 per /64), then one every 10 minutes; an address may have
+  at most 20 registrations that were never used, and they are dropped after 30 minutes. At most
+  1000 registered apps: at the cap the oldest never-used registration makes room. Token
+  requests are limited per address too. A request to `/api/mcp` without any `Authorization`
+  header (a client discovering OAuth) does not count as a failed token. Changing your password
+  also drops codes you allowed that the app has not exchanged yet. Only the last few used
+  refresh tokens of a connection are kept (to recognise a replay).
 - `MCP_ENABLED=false` turns the endpoint and agent tokens off for the whole server (see
   [configuration](configuration.md)). The public demo (`DEMO_MODE`) refuses MCP entirely.
 
@@ -448,15 +674,17 @@ text can do:
 - Errors that can quote mail (a handler's reason, an attachment name, a header) are wrapped the
   same way. Your own addresses and names (`list_accounts`) use the same markers with a neutral
   header.
-- The tools cannot forward mail. They send only with `mail.send`: drafts an agent made, which
-  wait in the Outbox where you can cancel them, and invitation answers mailed to the organizer
-  who sent the invitation. Both count against the send limit.
+- The tools cannot forward mail as such. An agent can put mail's text, and with `mail.read` its
+  files, into a draft; it sends only with `mail.send`: drafts an agent made, which wait in the
+  Outbox where you can cancel them, and invitation answers mailed to the organizer who sent the
+  invitation. Both count against the send limit.
 
 These reduce the risk; they do not remove it. A model can still be talked into misusing the
 tools it has. So:
 
 - Give each agent only the scopes it needs. Leave **Send drafts** off unless you really want the
-  agent to send without you, and review drafts yourself.
+  agent to send without you, and review drafts yourself. With **Change calendar** it also lets
+  the agent's event changes reach their guests.
 - Be careful with **Organise mail** for agents that read untrusted mail in bulk: a crafted
   message could get an agent to archive or snooze mail you need. The same goes for **Change
   calendar**, **Change tasks** and **Change contacts**, which can delete.
