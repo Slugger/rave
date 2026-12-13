@@ -196,12 +196,15 @@ in a bridged chat Rave shows your name and picture on that network.
 Right-click a chat in the list, long-press it on a phone, or open its ⋮ menu. Choose
 **Remove conversation from Rave** and confirm. This clears its history from your chat list,
 search, saved and kept messages, and identifiable private reminders. New messages bring the
-conversation back with its earlier history hidden. Other participants and the original service
-keep their copies. Copies may also remain on Matrix servers or in backups.
+conversation back with its earlier history hidden, even when a message arrives late with an older
+timestamp. Other participants and the original service keep their copies. Copies may also remain in
+the Rave server's Matrix event cache, on Matrix servers, or in backups.
 
 In Settings → Chat → **Manage chat history**, you can select several conversations, including
 bridged conversations still known to Rave after an account is disconnected. Conversations
-with no reliable account match are listed under **Unknown account**.
+with no reliable account match are listed under **Unknown account**. If the Matrix account itself
+is disconnected, history stays hidden through the first point Rave can verify after reconnecting.
+Messages arriving after that point can bring the conversation back.
 
 ## Remove messages from Rave
 

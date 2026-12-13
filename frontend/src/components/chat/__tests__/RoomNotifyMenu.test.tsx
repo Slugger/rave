@@ -30,12 +30,13 @@ const room = (over: Partial<ChatRoom>): ChatRoom => ({
 
 const PATH = `/chat/rooms/${encodeURIComponent("!club:chat.example.com")}/notify`;
 
-function setup(r: ChatRoom, answer: Partial<ChatRoom> = {}) {
+function setup(r: ChatRoom, answer: Partial<ChatRoom> = {}, demo = false) {
   const fetchMock = stubChatServer({
     "POST /chat/history": () => json(200, { failed: [] }),
     [`PUT ${PATH}`]: () => json(200, { room: { ...r, ...answer } }),
   });
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  client.setQueryData(["health"], { capabilities: demo ? ["demo"] : [] });
   client.setQueryData(CHAT_ROOMS_KEY, { rooms: [r], invites: 0 });
   const onOpen = vi.fn();
   render(
@@ -97,6 +98,13 @@ describe("a chat's notification menu", () => {
 });
 
 describe("removing a conversation", () => {
+  it("hides removal in the demo", () => {
+    setup(room({ history_id: 12 }), {}, true);
+    fireEvent.contextMenu(screen.getByTestId("chat-room-row"), { clientX: 20, clientY: 20 });
+    const menu = screen.getByRole("menu");
+    expect(within(menu).queryByRole("menuitem", { name: "Remove conversation from Rave" })).toBeNull();
+  });
+
   it("asks for confirmation before clearing the chat from the list", async () => {
     vi.mocked(confirmDialog).mockResolvedValueOnce(false).mockResolvedValueOnce(true);
     const { client, fetchMock } = setup(room({ history_id: 12 }));

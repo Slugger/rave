@@ -578,26 +578,19 @@ pub async fn unsave(
 }
 
 pub(super) async fn check_visible(user: &str, c: &UserClient, room: &str, event: &str) -> Result<(), AppError> {
-    let cutoffs = crate::matrix::index::cutoffs(user, &c.client).await.map_err(AppError::InternalError)?;
-    if let Some(cutoff) = cutoffs.get(room) {
+    let histories = crate::matrix::history::rooms(user, &c.client, Some(room.into())).await.map_err(AppError::InternalError)?;
+    if let Some(history) = histories.get(room) {
+        let not_found = || AppError::NotFound("No such message".into());
+        if !history.events.contains(event) { return Err(not_found()) }
         let joined = super::chat::joined_room(&c.client, room)?;
-        let fetch = async {
-            let ev = joined.load_or_fetch_event(&event_id(event)?, None).await
-                .map_err(|_| AppError::NotFound("No such message".into()))?;
-            let raw: Value = ev.raw().deserialize_as().unwrap_or_default();
-            let relation = &raw["content"]["m.relates_to"];
-            if relation["rel_type"] == "m.replace" {
-                let target = relation["event_id"].as_str().ok_or_else(|| AppError::NotFound("No such message".into()))?;
-                let original = joined.load_or_fetch_event(&event_id(target)?, None).await
-                    .map_err(|_| AppError::NotFound("No such message".into()))?;
-                return Ok::<Value, AppError>(original.raw().deserialize_as().unwrap_or_default());
-            }
-            Ok(raw)
-        };
-        let raw = tokio::time::timeout(SAVED_FETCH, fetch).await
-            .map_err(|_| AppError::NotFound("No such message".into()))??;
-        if raw["origin_server_ts"].as_i64().is_none_or(|ts| ts <= *cutoff) {
-            return Err(AppError::NotFound("No such message".into()));
+        let ev = tokio::time::timeout(SAVED_FETCH, joined.load_or_fetch_event(&event_id(event)?, None)).await
+            .map_err(|_| not_found())?.map_err(|_| not_found())?;
+        let raw: Value = ev.raw().deserialize_as().unwrap_or_default();
+        let relation = &raw["content"]["m.relates_to"];
+        if relation["rel_type"] == "m.replace"
+            && relation["event_id"].as_str().is_none_or(|target| !history.events.contains(target))
+        {
+            return Err(not_found());
         }
     }
     if crate::matrix::index::removed(user, &c.client).await.map_err(AppError::InternalError)?.contains(&(room.into(), event.into())) {
@@ -861,6 +854,29 @@ mod tests {
         assert_eq!(linked_tasks(&conn, &b).unwrap()[0]["reminder"], false);
         b.event_ids.clear();
         assert!(linked_tasks(&conn, &b).unwrap().is_empty());
+    }
+
+    #[test]
+    fn clear_room_history_removes_only_saved_messages_and_private_reminders_in_that_room() {
+        let conn = db::pool::open_test_db();
+        conn.execute_batch("INSERT INTO task_lists(id,kind,name) VALUES(100,'local','Tasks'),(101,'matrix','Shared');
+            INSERT INTO tasks(id,list_id,uid,raw,title,notes) VALUES
+            ('private',100,'private','','Reminder','https://mail.example.com/mail#/chat/!r%3Aexample.com/%24a'),
+            ('other',100,'other','','Reminder','https://mail.example.com/mail#/chat/!s%3Aexample.com/%24b'),
+            ('shared',101,'shared','','Shared','https://mail.example.com/mail#/chat/!r%3Aexample.com/%24a');
+            INSERT INTO chat_reminders VALUES('private'),('other');").unwrap();
+        write_saved(&conn, &[
+            Saved { room: "!r:example.com".into(), event_id: "$a".into(), saved_at: 1 },
+            Saved { room: "!s:example.com".into(), event_id: "$b".into(), saved_at: 2 },
+        ]).unwrap();
+
+        clear_room_history(&conn, "!r:example.com").unwrap();
+
+        let tasks: Vec<String> = conn.prepare("SELECT id FROM tasks ORDER BY id").unwrap()
+            .query_map([], |row| row.get(0)).unwrap().collect::<Result<_, _>>().unwrap();
+        assert_eq!(tasks, ["other", "shared"]);
+        assert_eq!(read_saved(&conn).unwrap()[0].event_id, "$b");
+        assert_eq!(read_saved(&conn).unwrap().len(), 1);
     }
 
     #[test]

@@ -1023,16 +1023,23 @@ impl RoomMeta {
     /// is the event's `origin_server_ts` (for bridged history the time on the
     /// network), never that of state events after it; `None` for a room with
     /// no message, which goes to the end of the list without a time.
-    async fn last(&self, room: &Room) -> Option<(Value, u64)> {
+    async fn last(&self, room: &Room, history: Option<&super::history::Visibility>) -> Option<(Value, u64)> {
         let latest = match room.latest_event() {
             LatestEventValue::Remote(ev) => {
                 let mut v: Value = ev.raw().deserialize_as().unwrap_or_default();
                 self.vet_event(&mut v);
-                let shown = event_shown(&v, ev.kind.is_utd());
+                let shown = if history.is_none() {
+                    event_shown(&v, ev.kind.is_utd()).or_else(|| edit_shown(&v))
+                } else {
+                    super::history::visible(history, v["event_id"].as_str())
+                        .then(|| event_shown(&v, ev.kind.is_utd())).flatten()
+                };
                 let ts = v["origin_server_ts"].as_u64();
-                v["sender"].as_str().map(|s| (s.to_string(), v["type"].clone(), v["event_id"].clone())).zip(shown).zip(ts)
+                let relation = &v["content"]["m.relates_to"];
+                let id = if relation["rel_type"] == "m.replace" { &relation["event_id"] } else { &v["event_id"] };
+                v["sender"].as_str().map(|s| (s.to_string(), v["type"].clone(), id.clone())).zip(shown).zip(ts)
             }
-            LatestEventValue::LocalIsSending(l) | LatestEventValue::LocalCannotBeSent(l) | LatestEventValue::LocalHasBeenSent { value: l, .. } => {
+            LatestEventValue::LocalIsSending(l) | LatestEventValue::LocalCannotBeSent(l) | LatestEventValue::LocalHasBeenSent { value: l, .. } if history.is_none() => {
                 let (raw, t) = l.content.raw();
                 let content: Value = raw.deserialize_as().unwrap_or_default();
                 let v = json!({ "type": t, "content": content });
@@ -1043,9 +1050,16 @@ impl RoomMeta {
         };
         let (((sender, etype, event_id), shown), ts) = match latest {
             Some(l) => l,
-            None => match self.last_loaded(room).await {
+            None => match self.last_loaded(room, history).await {
                 Some(l) => l,
-                None => self.last_paginated(room).await?,
+                None => match history {
+                    None => self.last_paginated(room).await?,
+                    Some(history) => {
+                        let id = <&matrix_sdk::ruma::EventId>::try_from(history.latest.as_deref()?).ok()?;
+                        let event = tokio::time::timeout(LAST_PAGINATION_TIMEOUT, room.load_or_fetch_event(id, None)).await.ok()?.ok()?;
+                        found(&event, &|sender| self.trusts_markers(sender))?
+                    }
+                },
             },
         };
         // A bridge's notice that says what it is only in its text (see
@@ -1066,7 +1080,7 @@ impl RoomMeta {
     }
 
     /// The newest showable event among the room's events in memory.
-    async fn last_loaded(&self, room: &Room) -> Option<Found> {
+    async fn last_loaded(&self, room: &Room, history: Option<&super::history::Visibility>) -> Option<Found> {
         let (cache, _handles) = self.client.event_cache()?.room(room.room_id()).await.ok()?;
         // Newest first: an edit seen before the message it corrects shows
         // instead of it.
@@ -1074,6 +1088,7 @@ impl RoomMeta {
         cache
             .rfind_map_event_in_memory_by(|ev| {
                 let mut v: Value = ev.raw().deserialize_as().ok()?;
+                if !super::history::visible(history, v["event_id"].as_str()) { return None }
                 self.vet_event(&mut v);
                 if let (Some(target), Some(shown)) = (v["content"]["m.relates_to"]["event_id"].as_str(), edit_shown(&v)) {
                     edits.entry(target.to_string()).or_insert(shown);
@@ -1172,12 +1187,25 @@ impl RoomMeta {
     /// Apply the same history boundary to individual live updates as to GET /rooms.
     pub async fn visible_summary(&self, user: &str, room: &Room) -> Option<Value> {
         let identity = self.client.user_id()?.to_string();
-        let summary = self.summary(room).await;
-        crate::routes::chat_history::observe(user, identity, self.account(), vec![summary]).await.ok()?.pop()
+        let histories = match super::history::rooms(user, &self.client, Some(room.room_id().to_string())).await {
+            Ok(histories) => histories,
+            Err(error) => {
+                tracing::warn!(%error, "Chat: could not read room visibility");
+                return None;
+            }
+        };
+        let summary = self.summary(room, histories.get(room.room_id().as_str())).await;
+        match crate::routes::chat_history::observe(user, identity, self.account(), vec![summary]).await {
+            Ok(mut summaries) => summaries.pop(),
+            Err(error) => {
+                tracing::warn!(%error, "Chat: could not record room metadata");
+                None
+            }
+        }
     }
 
     /// The room as `/api/chat/rooms` and `ChatRoomUpdate` give it.
-    pub async fn summary(&self, room: &Room) -> Value {
+    pub async fn summary(&self, room: &Room, history: Option<&super::history::Visibility>) -> Value {
         let bridge = self.bridge(room).await;
         let direct = room.is_direct().await.unwrap_or(false);
         let mut bots: Vec<&str> = self.bots.iter().map(String::as_str).collect();
@@ -1204,7 +1232,7 @@ impl RoomMeta {
         }
         let room_type = bridge.info.as_ref().and_then(|i| i.room_type.as_deref());
         let group = is_group(room_type, direct, room.name().is_some_and(|n| !n.is_empty()), room.joined_members_count(), bots_joined);
-        let (last, ts) = self.last(room).await.unzip();
+        let (last, ts) = self.last(room, history).await.unzip();
         let (notify, notify_custom) = self.mute.level(room).await;
         json!({
             "id": room.room_id().as_str(),

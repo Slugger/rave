@@ -2,6 +2,7 @@
 
 import { useMemo } from "react";
 import { useRemoveHistory } from "@/hooks/useChatHistory";
+import { useDemo } from "@/components/shared/DemoLocked";
 import { roomTitle } from "@/lib/chat";
 import { usePersonLinkItems } from "./ContactLink";
 import { AtSign, BellOff, Check, Trash2 } from "lucide-react";
@@ -42,6 +43,7 @@ export function useRoomNotifyMenu(room: ChatRoom) {
   const t = useTranslations("chat");
   const set = useSetRoomNotify();
   const removeHistory = useRemoveHistory();
+  const demo = useDemo();
   const untilLabel = useSnoozedUntilLabel();
   const snoozed = isSnoozed(room);
   const level = roomNotify(room);
@@ -85,13 +87,13 @@ export function useRoomNotifyMenu(room: ChatRoom) {
       }
     }
     const key = room.history_id;
-    if (key) out.push({
+    if (key && !demo) out.push({
       key: "remove-history", label: t("removeConversation"),
       icon: <Trash2 className="size-4 shrink-0 text-destructive" aria-hidden />,
       onSelect: () => void removeHistory([key], roomTitle(room)),
     });
     return out;
-  }, [room, removeHistory, snoozed, level, set, t, untilLabel]);
+  }, [room, removeHistory, demo, snoozed, level, set, t, untilLabel]);
   const person = usePersonLinkItems(room.is_group ? null : room.partner, roomTitle(room));
   const all = useMemo(() => (person.items.length ? [...items, ...person.items] : items), [items, person.items]);
   const menu = useNavItemMenu(all);

@@ -43,6 +43,7 @@ pub mod boards;
 pub mod bridges;
 pub mod external;
 pub mod gone;
+pub mod history;
 pub mod index;
 pub mod internal;
 pub mod media;
@@ -522,7 +523,13 @@ impl MatrixManager {
     pub async fn badge_unread(&self, user: &str, muted_networks: &[String], muted_logins: &[String]) -> u64 {
         let mut n = 0;
         for c in self.all(user).await {
-            let Ok(cutoffs) = index::cutoffs(user, &c.client).await else { continue };
+            let histories = match history::rooms(user, &c.client, None).await {
+                Ok(histories) => histories,
+                Err(error) => {
+                    tracing::warn!(%error, "Chat: could not read visibility for unread badge");
+                    continue;
+                }
+            };
             for room in c.client.joined_rooms().into_iter().filter(|r| !boards::is_board(r)) {
                 let (unread, notifications) = (room.num_unread_messages(), room.num_unread_notifications());
                 if crate::unread_badge::chat_room_unread(unread, notifications) == 0 || room.is_low_priority() {
@@ -532,9 +539,7 @@ impl MatrixManager {
                 if c.meta.bridge_room(&room).await.is_some() {
                     continue;
                 }
-                if let Some(cutoff) = cutoffs.get(room.room_id().as_str())
-                    && c.meta.summary(&room).await["ts"].as_i64().is_none_or(|ts| ts <= *cutoff)
-                {
+                if histories.get(room.room_id().as_str()).is_some_and(|h| h.latest.is_none()) {
                     continue;
                 }
                 let (level, _) = c.meta.mute.level(&room).await;
@@ -724,15 +729,13 @@ impl MatrixManager {
         let connected_at = MilliSecondsSinceUnixEpoch::now();
         {
             let (bus, user, stats, meta) = (self.event_bus.clone(), user.to_string(), stats.clone(), meta.clone());
-            client.add_event_handler(move |ev: OriginalSyncRoomMessageEvent, room: Room, raw: RawEvent, client: Client| {
+            client.add_event_handler(move |ev: OriginalSyncRoomMessageEvent, room: Room, raw: RawEvent| {
                 let (bus, user, stats, meta) = (bus.clone(), user.clone(), stats.clone(), meta.clone());
                 async move {
                     stats.lock().unwrap().messages_seen += 1;
-                    if ev.origin_server_ts < connected_at || boards::is_board(&room) {
-                        return;
-                    }
-                    let Ok(cutoffs) = index::cutoffs(&user, &client).await else { return };
-                    if cutoffs.get(room.room_id().as_str()).is_some_and(|ts| u64::from(ev.origin_server_ts.0) <= *ts as u64) {
+                    if boards::is_board(&room)
+                        || !history::live(&user, &room, meta.account(), ev.event_id.as_str(), ev.origin_server_ts.0.into(), connected_at.0.into()).await
+                    {
                         return;
                     }
                     let latency = now_ms().saturating_sub(u64::from(ev.origin_server_ts.0));
@@ -751,8 +754,11 @@ impl MatrixManager {
                         Some(s) => s.kind,
                         None => "other",
                     };
-                    if kind == "edit" && cutoffs.contains_key(room.room_id().as_str()) {
-                        return;
+                    if kind == "edit" {
+                        let Some(target) = content["m.relates_to"]["event_id"].as_str() else { return };
+                        if !history::known(&user, &room, target).await.unwrap_or(false) {
+                            return;
+                        }
                     }
                     let sender = ev.sender.to_string();
                     bus.publish(
@@ -1600,7 +1606,9 @@ async fn notify(
     let matrix_sdk::deserialized_responses::RawAnySyncOrStrippedTimelineEvent::Sync(raw) = &n.event else { return };
     let Ok(ev) = raw.deserialize() else { return };
     meta.learn_own(ev.sender().as_str()).await;
-    if ev.origin_server_ts() < connected_at || meta.is_own(ev.sender().as_str()) {
+    if meta.is_own(ev.sender().as_str())
+        || !history::live(user, &room, meta.account(), ev.event_id().as_str(), ev.origin_server_ts().0.into(), connected_at.0.into()).await
+    {
         return;
     }
     // Snoozed, or muted a moment ago (the rules here may lag behind).
@@ -1629,7 +1637,9 @@ async fn notify_mentions_mode(
     let Ok(v) = serde_json::from_str::<serde_json::Value>(raw.get()) else { return };
     let sender = v["sender"].as_str().unwrap_or_default();
     meta.learn_own(sender).await;
-    if v["origin_server_ts"].as_u64().is_none_or(|ts| ts < u64::from(connected_at.0)) || meta.is_own(sender) {
+    let Some(event) = v["event_id"].as_str() else { return };
+    let sent_at = v["origin_server_ts"].as_u64().unwrap_or_default();
+    if meta.is_own(sender) || !history::live(user, &room, meta.account(), event, sent_at, connected_at.0.into()).await {
         return;
     }
     let (level, _) = meta.mute.level(&room).await;
@@ -1672,7 +1682,9 @@ async fn webhook_event(
     connected_at: MilliSecondsSinceUnixEpoch,
 ) {
     let Some(hooks) = crate::webhooks::global() else { return };
-    if ev.origin_server_ts < connected_at || boards::is_board(&room) || meta.bridge_room(&room).await.is_some() || !hooks.wants_chat(user).await {
+    if boards::is_board(&room) || meta.bridge_room(&room).await.is_some() || !hooks.wants_chat(user).await
+        || !history::live(user, &room, meta.account(), ev.event_id.as_str(), ev.origin_server_ts.0.into(), connected_at.0.into()).await
+    {
         return;
     }
     let sender = ev.sender.to_string();
