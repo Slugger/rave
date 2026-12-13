@@ -575,8 +575,9 @@ impl Indexer {
         let tika = crate::search::tika::global().cloned();
         let _guard = history_lock(&self.user, self.acct()).await;
         let hidden = removed_or_empty(&self.user, &self.client).await;
+        let cutoffs = cutoffs(&self.user, &self.client).await?;
         let ops: Vec<_> = ops.into_iter().filter(|op| match op {
-            Op::Upsert { doc, .. } => !hidden.contains(&(doc.room.clone(), doc.event_id.clone())),
+            Op::Upsert { doc, .. } => cutoffs.get(&doc.room).is_none_or(|ts| doc.ts > *ts) && !hidden.contains(&(doc.room.clone(), doc.event_id.clone())),
             Op::Delete { room, event_id, .. } | Op::Utd { room, event_id, .. } => !hidden.contains(&(room.clone(), event_id.clone())),
         }).collect();
         let keep = self.keeps(&ops).await;
@@ -609,6 +610,10 @@ impl Indexer {
                     }
                 }
                 Op::Upsert { doc, file, source, media } => {
+                    // An edit sent after removal can refer to an older original.
+                    if doc.is_edit && cutoffs.contains_key(&doc.room) && self.indexed(&upserts, &doc.event_id).await.is_none() {
+                        continue;
+                    }
                     if keep && !doc.own && !doc.is_edit
                         && let Some(m) = media
                     {
@@ -1200,7 +1205,15 @@ pub async fn forget(user: &str, account: Account, other_connected: bool) {
     if !matches!(removed, Ok(Ok(()))) {
         tracing::warn!(user = %short(user), "Chat index: could not remove a disconnected account's messages");
     }
-    if let Err(e) = db::pool::with_user_db(&db, user, move |c| chat_index::clear_account(c, a)).await {
+    if let Err(e) = db::pool::with_user_db(&db, user, move |c| {
+        // Full Matrix sign-out discards the local account. Keep only the
+        // cutoff needed if the same identity reconnects, never its titles.
+        let tx = db::write_tx(c).map_err(|e| e.to_string())?;
+        tx.execute("DELETE FROM chat_history WHERE account=? AND cutoff=0", [a]).map_err(|e| e.to_string())?;
+        tx.execute("UPDATE chat_history SET name='',receiver='',latest=0 WHERE account=?", [a]).map_err(|e| e.to_string())?;
+        chat_index::clear_account(&tx, a)?;
+        tx.commit().map_err(|e| e.to_string())
+    }).await {
         tracing::warn!(user = %short(user), error = %e, "Chat index: could not clear its state");
     }
 }
@@ -1212,6 +1225,27 @@ static WRITES: LazyLock<std::sync::Mutex<HashMap<String, Arc<tokio::sync::Mutex<
 pub async fn history_lock(user: &str, account: &str) -> tokio::sync::OwnedMutexGuard<()> {
     let lock = WRITES.lock().unwrap_or_else(|e| e.into_inner()).entry(format!("{user}|{account}")).or_default().clone();
     lock.lock_owned().await
+}
+
+pub fn history_db() -> Result<&'static db::pool::DbPoolManager, String> {
+    DB.get().map(Arc::as_ref).ok_or_else(|| "Chat database unavailable".into())
+}
+
+pub fn remove_room_index(user: &str, account: &str, room: &str) -> Result<(), String> {
+    let engine = ENGINE.get().ok_or("Chat search unavailable")?;
+    if engine.has_chat_index(user) {
+        engine.open_chat_index(user)?.delete_room(account, room)?;
+    }
+    Ok(())
+}
+
+pub async fn cutoffs(user: &str, client: &Client) -> Result<HashMap<String, i64>, String> {
+    let identity = client.user_id().ok_or("Chat identity unavailable")?.to_string();
+    db::pool::with_user_db(history_db()?, user, move |conn| {
+        let mut stmt = conn.prepare("SELECT room,cutoff FROM chat_history WHERE identity=? AND cutoff>0").map_err(|e| e.to_string())?;
+        stmt.query_map([identity], |r| Ok((r.get(0)?, r.get(1)?))).map_err(|e| e.to_string())?
+            .collect::<Result<HashMap<_,_>,_>>().map_err(|e| e.to_string())
+    }).await
 }
 
 pub type Removed = std::collections::HashSet<(String, String)>;

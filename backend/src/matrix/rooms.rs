@@ -1028,12 +1028,9 @@ impl RoomMeta {
             LatestEventValue::Remote(ev) => {
                 let mut v: Value = ev.raw().deserialize_as().unwrap_or_default();
                 self.vet_event(&mut v);
-                let shown = event_shown(&v, ev.kind.is_utd()).or_else(|| edit_shown(&v));
+                let shown = event_shown(&v, ev.kind.is_utd());
                 let ts = v["origin_server_ts"].as_u64();
-                v["sender"].as_str().map(|s| (s.to_string(), v["type"].clone(),
-                    if v["content"]["m.relates_to"]["rel_type"] == "m.replace" {
-                        v["content"]["m.relates_to"]["event_id"].clone()
-                    } else { v["event_id"].clone() } )).zip(shown).zip(ts)
+                v["sender"].as_str().map(|s| (s.to_string(), v["type"].clone(), v["event_id"].clone())).zip(shown).zip(ts)
             }
             LatestEventValue::LocalIsSending(l) | LatestEventValue::LocalCannotBeSent(l) | LatestEventValue::LocalHasBeenSent { value: l, .. } => {
                 let (raw, t) = l.content.raw();
@@ -1157,6 +1154,28 @@ impl RoomMeta {
         bots
     }
 
+    /// Metadata still available from a previously disconnected bridge portal.
+    pub async fn left_bridge_history(&self, room: &Room) -> Option<Value> {
+        if super::boards::is_board(room) || self.bridge_room(room).await.is_some() {
+            return None;
+        }
+        let info = self.bridge(room).await.info?;
+        Some(json!({
+            "id": room.room_id().as_str(),
+            "name": self.room_name(room).await,
+            "network": info.network,
+            "history_receiver": info.receiver,
+            "is_group": info.room_type.as_deref() != Some("dm"),
+        }))
+    }
+
+    /// Apply the same history boundary to individual live updates as to GET /rooms.
+    pub async fn visible_summary(&self, user: &str, room: &Room) -> Option<Value> {
+        let identity = self.client.user_id()?.to_string();
+        let summary = self.summary(room).await;
+        crate::routes::chat_history::observe(user, identity, self.account(), vec![summary]).await.ok()?.pop()
+    }
+
     /// The room as `/api/chat/rooms` and `ChatRoomUpdate` give it.
     pub async fn summary(&self, room: &Room) -> Value {
         let bridge = self.bridge(room).await;
@@ -1217,6 +1236,7 @@ impl RoomMeta {
             // there instead of moving it up with new messages.
             "muted_since": if notify == super::mute::Level::Off { super::mute::muted_since(room).await } else { None },
             "logins": self.logins(room).await,
+            "history_receiver": bridge.info.as_ref().and_then(|i| i.receiver.as_deref()),
             "low_priority": room.is_low_priority(),
             // Marked unread by the user (here or in another client).
             "marked_unread": room.is_marked_unread(),

@@ -610,7 +610,9 @@ pub async fn rooms(Extension(session): Extension<SessionState>) -> Result<Respon
         // Shared task boards are in Tasks, not here.
         let joined: Vec<Room> = c.client.joined_rooms().into_iter().filter(|r| !crate::matrix::boards::is_board(r)).collect();
         let hidden = crate::matrix::index::removed_or_empty(&session.user_hash, &c.client).await;
-        for mut summary in futures::future::join_all(joined.iter().map(|r| c.meta.summary(r))).await {
+        let summaries = futures::future::join_all(joined.iter().map(|r| c.meta.summary(r))).await;
+        let identity = c.client.user_id().ok_or_else(|| AppError::NotFound("No account".into()))?.to_string();
+        for mut summary in super::chat_history::observe(&session.user_hash, identity, c.account.as_str(), summaries).await? {
             if hidden.contains(&(summary["id"].as_str().unwrap_or_default().into(), summary["last"]["event_id"].as_str().unwrap_or_default().into())) {
                 summary["last"] = serde_json::Value::Null;
             }
@@ -739,7 +741,7 @@ pub async fn timeline(
         let fetch = missing.iter().take(10).map(|e| t.fetch_details_for_event(e));
         let _ = tokio::time::timeout(std::time::Duration::from_secs(2), futures::future::join_all(fetch)).await;
     }
-    let (mut messages, mut utd) = (Vec::new(), 0);
+    let (mut messages, mut utd) = (Vec::new(), 0usize);
     let other = |kind: &'static str| Shown { kind, ..Default::default() };
     let mut names: std::collections::HashMap<String, String> = std::collections::HashMap::new();
     let mut avatars: std::collections::HashMap<String, Option<String>> = std::collections::HashMap::new();
@@ -855,6 +857,23 @@ pub async fn timeline(
         }));
     }
     let hidden = crate::matrix::index::removed_or_empty(&session.user_hash, &c.client).await;
+    let cutoffs = crate::matrix::index::cutoffs(&session.user_hash, &c.client).await.map_err(AppError::InternalError)?;
+    if let Some(cutoff) = cutoffs.get(&id) {
+        let before = messages.len();
+        messages.retain(|m| m["ts"].as_i64().is_some_and(|ts| ts > *cutoff));
+        if messages.len() < before { hit_start = true; }
+        let visible: std::collections::HashSet<_> = messages.iter()
+            .filter_map(|m| m["event_id"].as_str().map(str::to_owned)).collect();
+        for m in &mut messages {
+            if m["in_reply_to"]["event_id"].as_str().is_some_and(|event| !visible.contains(event) || hidden.contains(&(id.clone(), event.into()))) {
+                m["in_reply_to"] = serde_json::Value::Null;
+            }
+            if m["thread_root"].as_str().is_some_and(|event| !visible.contains(event) || hidden.contains(&(id.clone(), event.into()))) {
+                m["thread_root"] = serde_json::Value::Null;
+            }
+        }
+        utd = messages.iter().filter(|m| m["kind"].as_str().is_some_and(|s| s.starts_with("utd"))).count();
+    }
     messages.retain_mut(|m| {
         let removed = |field: &str| m[field].as_str().is_some_and(|event| hidden.contains(&(id.clone(), event.into())));
         if removed("event_id") {

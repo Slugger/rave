@@ -6,6 +6,8 @@ version may change configuration or behaviour. Details of each change are in
 
 ## [Unreleased]
 
+- **Chat** lets you remove a whole conversation from your own Rave history using the chat-list menu or Settings → Chat → Manage chat history.
+
 ## [0.15.0] – 2026-12-12
 
 ### Added

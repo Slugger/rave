@@ -520,6 +520,7 @@ impl MatrixManager {
     pub async fn badge_unread(&self, user: &str, muted_networks: &[String], muted_logins: &[String]) -> u64 {
         let mut n = 0;
         for c in self.all(user).await {
+            let Ok(cutoffs) = index::cutoffs(user, &c.client).await else { continue };
             for room in c.client.joined_rooms().into_iter().filter(|r| !boards::is_board(r)) {
                 let (unread, notifications) = (room.num_unread_messages(), room.num_unread_notifications());
                 if crate::unread_badge::chat_room_unread(unread, notifications) == 0 || room.is_low_priority() {
@@ -527,6 +528,11 @@ impl MatrixManager {
                 }
                 // A bridge's notices ("State update …") are not chat.
                 if c.meta.bridge_room(&room).await.is_some() {
+                    continue;
+                }
+                if let Some(cutoff) = cutoffs.get(room.room_id().as_str())
+                    && c.meta.summary(&room).await["ts"].as_i64().is_none_or(|ts| ts <= *cutoff)
+                {
                     continue;
                 }
                 let (level, _) = c.meta.mute.level(&room).await;
@@ -716,11 +722,15 @@ impl MatrixManager {
         let connected_at = MilliSecondsSinceUnixEpoch::now();
         {
             let (bus, user, stats, meta) = (self.event_bus.clone(), user.to_string(), stats.clone(), meta.clone());
-            client.add_event_handler(move |ev: OriginalSyncRoomMessageEvent, room: Room, raw: RawEvent| {
+            client.add_event_handler(move |ev: OriginalSyncRoomMessageEvent, room: Room, raw: RawEvent, client: Client| {
                 let (bus, user, stats, meta) = (bus.clone(), user.clone(), stats.clone(), meta.clone());
                 async move {
                     stats.lock().unwrap().messages_seen += 1;
                     if ev.origin_server_ts < connected_at || boards::is_board(&room) {
+                        return;
+                    }
+                    let Ok(cutoffs) = index::cutoffs(&user, &client).await else { return };
+                    if cutoffs.get(room.room_id().as_str()).is_some_and(|ts| u64::from(ev.origin_server_ts.0) <= *ts as u64) {
                         return;
                     }
                     let latency = now_ms().saturating_sub(u64::from(ev.origin_server_ts.0));
@@ -739,6 +749,9 @@ impl MatrixManager {
                         Some(s) => s.kind,
                         None => "other",
                     };
+                    if kind == "edit" && cutoffs.contains_key(room.room_id().as_str()) {
+                        return;
+                    }
                     let sender = ev.sender.to_string();
                     bus.publish(
                         &user,
@@ -974,7 +987,7 @@ impl MatrixManager {
                                 if room.state() != RoomState::Joined || boards::is_board(&room) {
                                     continue;
                                 }
-                                let summary = meta.summary(&room).await;
+                                let Some(summary) = meta.visible_summary(&user, &room).await else { continue };
                                 if sent.get(&id) == Some(&summary) {
                                     continue;
                                 }

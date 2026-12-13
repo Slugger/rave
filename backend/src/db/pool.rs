@@ -396,6 +396,7 @@ const MIGRATIONS: &[(u32, &str)] = &[
     (133, include_str!("../../migrations/V133__mail_review_fixes.sql")),
     (134, include_str!("../../migrations/V134__fetch_trust_token.sql")),
     (135, include_str!("../../migrations/V135__chat_removed.sql")),
+    (136, include_str!("../../migrations/V136__chat_history.sql")),
 ];
 
 #[cfg(test)]
