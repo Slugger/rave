@@ -1,16 +1,16 @@
 "use client";
 
 import { useState } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Loader2 } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/Dialog";
-import { useRemoveBridgeAccount } from "@/hooks/useChat";
+import { CHAT_BRIDGES_KEY, useRemoveBridgeAccount } from "@/hooks/useChat";
 import { useClearHistory, type HistoryRoom } from "@/hooks/useChatHistory";
 import { apiGet } from "@/lib/api";
 import { useTranslations } from "@/lib/i18n";
-import type { BridgeLogin } from "@/types/chat";
+import type { BridgeLogin, ChatBridgesResponse } from "@/types/chat";
 
 export type DisconnectTarget = { bridge: string; network: string; login: BridgeLogin };
 type Room = HistoryRoom & { matched: boolean };
@@ -21,6 +21,7 @@ export function DisconnectDialog({ target, onClose }: { target: DisconnectTarget
   const tc = useTranslations("common");
   const settings = useTranslations("settings.chat");
   const logout = useRemoveBridgeAccount(bridge);
+  const qc = useQueryClient();
   const clear = useClearHistory();
   const [busy, setBusy] = useState(false);
   const [removed, setRemoved] = useState(0);
@@ -40,6 +41,17 @@ export function DisconnectDialog({ target, onClose }: { target: DisconnectTarget
   const selected = rooms.filter((r) => failed || (cleanup && (selection?.includes(r.history_id) ?? (r.matched && !r.shared))));
   const count = t("selectionCount", { count: selected.length });
 
+  // A logout whose answer was lost (the bridge took longer than Rave waits)
+  // may still have happened: the login no longer in the bridge's list counts
+  // as logged out, so the cleanup goes on instead of a logout that cannot work.
+  const loginGone = async () => {
+    const data = await qc
+      .fetchQuery({ queryKey: CHAT_BRIDGES_KEY, queryFn: () => apiGet<ChatBridgesResponse>("/chat/bridges"), staleTime: 0 })
+      .catch(() => null);
+    const current = data?.bridges.find((b) => b.id === bridge);
+    return !!current && !current.error && !(current.logins ?? []).some((l) => l.id === login.id);
+  };
+
   const submit = async () => {
     setBusy(true);
     try {
@@ -47,8 +59,10 @@ export function DisconnectDialog({ target, onClose }: { target: DisconnectTarget
         try {
           await logout.mutateAsync(login.id);
         } catch (error) {
-          toast.error(settings("removeFailed", { error: (error as Error).message }));
-          return;
+          if (!(await loginGone())) {
+            toast.error(settings("removeFailed", { error: (error as Error).message }));
+            return;
+          }
         }
         toast.success(settings("removed"));
       }

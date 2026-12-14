@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { MessageSquare, Plus } from "lucide-react";
 import { toast } from "sonner";
@@ -168,7 +168,17 @@ function Networks() {
   const bridges = useChatBridges();
   const [adding, setAdding] = useState<string | null>(null);
   const [removing, setRemoving] = useState<DisconnectTarget | null>(null);
+  const opener = useRef<HTMLElement | null>(null);
   const addingBridge = bridges.data?.bridges.find((b) => b.id === adding) ?? null;
+  // Focus goes back to Remove (the dialog does that); once the account is
+  // gone, its Remove button is too, and focus goes to the network's card.
+  const closeRemoving = (bridge: string) => {
+    setRemoving(null);
+    setTimeout(() => {
+      if (opener.current?.isConnected) return;
+      document.querySelector<HTMLElement>(`[data-testid="chat-bridge"][data-bridge="${bridge}"] button:not([disabled])`)?.focus();
+    }, 0);
+  };
 
   return (
     <SettingsSection id="setting-chat-networks" title={t("networksTitle")} description={t("networksDescription")}>
@@ -178,13 +188,16 @@ function Networks() {
         </div>
       )}
       {bridges.isError && <p className="p-4 text-sm text-destructive">{t("loadFailed")}</p>}
-      {bridges.data?.bridges.map((b) => <BridgeCard key={b.id} bridge={b} onRemove={setRemoving} onAdd={() => setAdding(b.id)} />)}
+      {bridges.data?.bridges.map((b) => <BridgeCard key={b.id} bridge={b} onRemove={(target) => {
+        opener.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+        setRemoving(target);
+      }} onAdd={() => setAdding(b.id)} />)}
       {bridges.data && (
         <MoreNetworks
           have={bridges.data.bridges.flatMap((b) => [b.id.toLowerCase(), String(typeof b.network === "string" ? b.network : b.id).toLowerCase()])}
         />
       )}
-      {removing && <DisconnectDialog target={removing} onClose={() => setRemoving(null)} />}
+      {removing && <DisconnectDialog target={removing} onClose={() => closeRemoving(removing.bridge)} />}
       {addingBridge && <BridgeLoginDialog bridge={addingBridge} onClose={() => setAdding(null)} />}
     </SettingsSection>
   );
