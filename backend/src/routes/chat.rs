@@ -620,7 +620,7 @@ pub async fn rooms(Extension(session): Extension<SessionState>) -> Result<Respon
         // Shared task boards are in Tasks, not here.
         let joined: Vec<Room> = c.client.joined_rooms().into_iter().filter(|r| !crate::matrix::boards::is_board(r)).collect();
         let hidden = crate::matrix::index::removed_or_empty(&session.user_hash, &c.client).await;
-        let summaries = futures::future::join_all(joined.iter().map(|r| c.meta.summary(r, histories.get(r.room_id().as_str())))).await;
+        let summaries = futures::future::join_all(joined.iter().map(|r| c.meta.summary(&session.user_hash, r, histories.get(r.room_id().as_str())))).await;
         let summaries = match super::chat_history::observe(&session.user_hash, identity.to_string(), c.account.as_str(), summaries).await {
             Ok(summaries) => summaries,
             Err(error) => {
@@ -876,7 +876,12 @@ pub async fn timeline(
         }));
     }
     let hidden = crate::matrix::index::removed_or_empty(&session.user_hash, &c.client).await;
-    let histories = crate::matrix::history::rooms(&session.user_hash, &c.client, Some(id.clone())).await.map_err(AppError::InternalError)?;
+    let candidates = messages.iter().flat_map(|message| [
+        message["event_id"].as_str(),
+        message["in_reply_to"]["event_id"].as_str(),
+        message["thread_root"].as_str(),
+    ]).flatten().map(str::to_owned).collect();
+    let histories = crate::matrix::history::for_events(&session.user_hash, &c.client, candidates).await.map_err(AppError::InternalError)?;
     if let Some(history) = histories.get(&id) {
         let before = messages.len();
         messages.retain(|m| crate::matrix::history::visible(Some(history), m["event_id"].as_str()));

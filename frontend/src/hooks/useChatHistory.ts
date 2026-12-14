@@ -1,5 +1,6 @@
 "use client";
 
+import { useCallback } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { confirmDialog } from "@/components/shared/ConfirmDialog";
@@ -21,7 +22,7 @@ export function useRemoveHistory() {
   const t = useTranslations("chat");
   const qc = useQueryClient();
 
-  return async (ids: number[], name?: string) => {
+  return useCallback(async (ids: number[], name?: string) => {
     if (!ids.length || !await confirmDialog({
       message: t("confirmHistory", { selection: name || t("selectionCount", { count: ids.length }) }),
       confirmLabel: t("removeLocal"),
@@ -51,5 +52,5 @@ export function useRemoveHistory() {
     if (failed.length) toast.error(t("historyFailed", { count: failed.length }));
     await qc.invalidateQueries({ predicate: ({ queryKey }) => /chat|task|board|search/i.test(String(queryKey[0])) });
     return failed;
-  };
+  }, [qc, t]);
 }

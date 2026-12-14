@@ -727,14 +727,22 @@ impl MatrixManager {
 
         // Every new message to the user's WebSocket.
         let connected_at = MilliSecondsSinceUnixEpoch::now();
+        let (history_delivery, mut history_jobs) = tokio::sync::mpsc::channel::<history::Delivery>(256);
+        tasks.push(tokio::spawn(async move {
+            while let Some(job) = history_jobs.recv().await {
+                job.await;
+            }
+        }));
         {
+            let history_delivery = history_delivery.clone();
             let (bus, user, stats, meta) = (self.event_bus.clone(), user.to_string(), stats.clone(), meta.clone());
             client.add_event_handler(move |ev: OriginalSyncRoomMessageEvent, room: Room, raw: RawEvent| {
                 let (bus, user, stats, meta) = (bus.clone(), user.clone(), stats.clone(), meta.clone());
-                async move {
+                let queue = history_delivery.clone();
+                async move { history::dispatch(user, room, &queue, |user, room, background| async move {
                     stats.lock().unwrap().messages_seen += 1;
                     if boards::is_board(&room)
-                        || !history::live(&user, &room, meta.account(), ev.event_id.as_str(), ev.origin_server_ts.0.into(), connected_at.0.into()).await
+                        || !history::live(&user, &room, meta.account(), ev.event_id.as_str(), ev.origin_server_ts.0.into(), (connected_at.0.into(), background)).await
                     {
                         return;
                     }
@@ -781,7 +789,7 @@ impl MatrixManager {
                         },
                     )
                     .await;
-                }
+                }).await }
             });
         }
 
@@ -872,10 +880,14 @@ impl MatrixManager {
         let viewing = Arc::new(Viewing::default());
         {
             let (user, stats, meta, viewing) = (user.to_string(), stats.clone(), meta.clone(), viewing.clone());
+            let history_delivery = history_delivery.clone();
             client
                 .register_notification_handler(move |n: Notification, room: Room, _client: Client| {
                     let (user, stats, meta, viewing) = (user.clone(), stats.clone(), meta.clone(), viewing.clone());
-                    async move { notify(&user, n, room, &meta, &viewing, connected_at, stats).await }
+                    let queue = history_delivery.clone();
+                    async move { history::dispatch(user, room, &queue, |user, room, background| async move {
+                        notify(&user, n, room, &meta, &viewing, (connected_at, background), stats).await;
+                    }).await }
                 })
                 .await;
         }
@@ -884,9 +896,13 @@ impl MatrixManager {
         // ([`mute::extra_push`]).
         {
             let (user, stats, meta, viewing) = (user.to_string(), stats.clone(), meta.clone(), viewing.clone());
+            let history_delivery = history_delivery.clone();
             client.add_event_handler(move |_: OriginalSyncRoomMessageEvent, room: Room, raw: RawEvent| {
                 let (user, stats, meta, viewing) = (user.clone(), stats.clone(), meta.clone(), viewing.clone());
-                async move { notify_mentions_mode(&user, raw, room, &meta, &viewing, connected_at, stats).await }
+                let queue = history_delivery.clone();
+                async move { history::dispatch(user, room, &queue, |user, room, background| async move {
+                    notify_mentions_mode(&user, raw, room, &meta, &viewing, (connected_at, background), stats).await;
+                }).await }
             });
         }
 
@@ -896,7 +912,10 @@ impl MatrixManager {
             let (user, meta) = (user.to_string(), meta.clone());
             client.add_event_handler(move |ev: OriginalSyncRoomMessageEvent, room: Room, raw: RawEvent| {
                 let (user, meta) = (user.clone(), meta.clone());
-                async move { webhook_event(&user, account, ev, raw, room, &meta, connected_at).await }
+                let queue = history_delivery.clone();
+                async move { history::dispatch(user, room, &queue, |user, room, background| async move {
+                    webhook_event(&user, account, ev, raw, room, &meta, (connected_at, background)).await;
+                }).await }
             });
         }
 
@@ -1597,7 +1616,7 @@ async fn notify(
     room: Room,
     meta: &RoomMeta,
     viewing: &Viewing,
-    connected_at: MilliSecondsSinceUnixEpoch,
+    (connected_at, background): (MilliSecondsSinceUnixEpoch, bool),
     stats: Arc<std::sync::Mutex<SyncStats>>,
 ) {
     if !n.actions.iter().any(|a| a.should_notify()) || boards::is_board(&room) || meta.bridge_room(&room).await.is_some() {
@@ -1607,7 +1626,7 @@ async fn notify(
     let Ok(ev) = raw.deserialize() else { return };
     meta.learn_own(ev.sender().as_str()).await;
     if meta.is_own(ev.sender().as_str())
-        || !history::live(user, &room, meta.account(), ev.event_id().as_str(), ev.origin_server_ts().0.into(), connected_at.0.into()).await
+        || !history::live(user, &room, meta.account(), ev.event_id().as_str(), ev.origin_server_ts().0.into(), (connected_at.0.into(), background)).await
     {
         return;
     }
@@ -1628,7 +1647,7 @@ async fn notify_mentions_mode(
     room: Room,
     meta: &RoomMeta,
     viewing: &Viewing,
-    connected_at: MilliSecondsSinceUnixEpoch,
+    (connected_at, background): (MilliSecondsSinceUnixEpoch, bool),
     stats: Arc<std::sync::Mutex<SyncStats>>,
 ) {
     if boards::is_board(&room) || meta.bridge_room(&room).await.is_some() {
@@ -1639,7 +1658,7 @@ async fn notify_mentions_mode(
     meta.learn_own(sender).await;
     let Some(event) = v["event_id"].as_str() else { return };
     let sent_at = v["origin_server_ts"].as_u64().unwrap_or_default();
-    if meta.is_own(sender) || !history::live(user, &room, meta.account(), event, sent_at, connected_at.0.into()).await {
+    if meta.is_own(sender) || !history::live(user, &room, meta.account(), event, sent_at, (connected_at.0.into(), background)).await {
         return;
     }
     let (level, _) = meta.mute.level(&room).await;
@@ -1679,11 +1698,11 @@ async fn webhook_event(
     raw: RawEvent,
     room: Room,
     meta: &RoomMeta,
-    connected_at: MilliSecondsSinceUnixEpoch,
+    (connected_at, background): (MilliSecondsSinceUnixEpoch, bool),
 ) {
     let Some(hooks) = crate::webhooks::global() else { return };
     if boards::is_board(&room) || meta.bridge_room(&room).await.is_some() || !hooks.wants_chat(user).await
-        || !history::live(user, &room, meta.account(), ev.event_id.as_str(), ev.origin_server_ts.0.into(), connected_at.0.into()).await
+        || !history::live(user, &room, meta.account(), ev.event_id.as_str(), ev.origin_server_ts.0.into(), (connected_at.0.into(), background)).await
     {
         return;
     }

@@ -206,8 +206,8 @@ the Rave server's Matrix event cache, on Matrix servers, or in backups.
 In Settings → Chat → **Manage chat history**, you can select several conversations, including
 bridged conversations still known to Rave after an account is disconnected. Conversations
 with no reliable account match are listed under **Unknown account**. If the Matrix account itself
-is disconnected, history stays hidden through the first point Rave can verify after reconnecting.
-Messages arriving after that point can bring the conversation back.
+is disconnected or Rave cannot verify the room’s current position, the conversation stays selected
+for retry. Reconnect the account and try again.
 
 ## Remove messages from Rave
 

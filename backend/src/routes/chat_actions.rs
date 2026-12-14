@@ -578,7 +578,7 @@ pub async fn unsave(
 }
 
 pub(super) async fn check_visible(user: &str, c: &UserClient, room: &str, event: &str) -> Result<(), AppError> {
-    let histories = crate::matrix::history::rooms(user, &c.client, Some(room.into())).await.map_err(AppError::InternalError)?;
+    let histories = crate::matrix::history::for_events(user, &c.client, vec![event.into()]).await.map_err(AppError::InternalError)?;
     if let Some(history) = histories.get(room) {
         let not_found = || AppError::NotFound("No such message".into());
         if !history.events.contains(event) { return Err(not_found()) }
@@ -587,10 +587,11 @@ pub(super) async fn check_visible(user: &str, c: &UserClient, room: &str, event:
             .map_err(|_| not_found())?.map_err(|_| not_found())?;
         let raw: Value = ev.raw().deserialize_as().unwrap_or_default();
         let relation = &raw["content"]["m.relates_to"];
-        if relation["rel_type"] == "m.replace"
-            && relation["event_id"].as_str().is_none_or(|target| !history.events.contains(target))
-        {
-            return Err(not_found());
+        if relation["rel_type"] == "m.replace" {
+            let target = relation["event_id"].as_str().ok_or_else(not_found)?;
+            if !crate::matrix::history::known(user, &joined, target).await.map_err(AppError::InternalError)? {
+                return Err(not_found());
+            }
         }
     }
     if crate::matrix::index::removed(user, &c.client).await.map_err(AppError::InternalError)?.contains(&(room.into(), event.into())) {

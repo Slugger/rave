@@ -379,7 +379,7 @@ pub fn spawn(client: &Client, meta: Arc<RoomMeta>, user: &str, account: Account)
         files_wake: Notify::new(),
         generation: generation(user, account.as_str()),
     });
-    let (tx, rx) = mpsc::unbounded_channel::<(Option<Room>, Parsed)>();
+    let (tx, rx) = mpsc::channel::<(Room, String, Parsed)>(1024);
     {
         let (tx, ix) = (tx.clone(), ix.clone());
         client.add_event_handler(move |ev: AnySyncTimelineEvent, room: Room, raw: RawEvent| {
@@ -392,13 +392,8 @@ pub fn spawn(client: &Client, meta: Arc<RoomMeta>, user: &str, account: Account)
                 }
                 let Ok(v) = serde_json::from_str::<Value>(raw.get()) else { return };
                 let parsed = parse_event(&v);
-                if parsed != Parsed::Skip
-                    && super::history::refresh(&ix.user, &room, ix.acct(), Some(ev.event_id().as_str())).await.unwrap_or_else(|error| {
-                        tracing::warn!(%error, "Chat index: could not verify live history");
-                        false
-                    })
-                {
-                    let _ = tx.send((Some(room), parsed));
+                if parsed != Parsed::Skip && tx.try_send((room, ev.event_id().to_string(), parsed)).is_err() {
+                    tracing::warn!("Chat index: live queue full; catch-up will check the room");
                 }
             }
         });
@@ -476,7 +471,8 @@ impl Indexer {
                 return;
             }
         };
-        let Ok(histories) = super::history::rooms(&self.user, &self.client, None).await else { return };
+        let ids = rows.iter().map(|row| row.event_id.clone()).collect();
+        let Ok(histories) = super::history::for_events(&self.user, &self.client, ids).await else { return };
         let docs: Vec<ChatDoc> = rows.into_iter().filter(|row| {
             super::history::visible(histories.get(&row.room_id), Some(&row.event_id))
         }).map(kept_doc).collect();
@@ -523,7 +519,7 @@ impl Indexer {
     }
 
     /// Live events, written in batches.
-    async fn live(&self, mut rx: mpsc::UnboundedReceiver<(Option<Room>, Parsed)>) {
+    async fn live(&self, mut rx: mpsc::Receiver<(Room, String, Parsed)>) {
         loop {
             let Some(first) = rx.recv().await else { return };
             let mut batch = vec![first];
@@ -536,10 +532,12 @@ impl Indexer {
             }
             let mut names = Names::default();
             let mut ops = Vec::new();
-            for (room, parsed) in batch {
-                if let Some(room) = room
-                    && let Some(op) = self.op(&room, parsed, &mut names).await
-                {
+            for (room, event, parsed) in batch {
+                let visible = super::history::refresh(&self.user, &room, self.acct(), Some(&event)).await.unwrap_or_else(|error| {
+                    tracing::warn!(%error, "Chat index: could not verify live history");
+                    false
+                });
+                if visible && let Some(op) = self.op(&room, parsed, &mut names).await {
                     ops.push(op);
                 }
             }
@@ -909,7 +907,7 @@ impl Indexer {
                 .map_err(|_| PageError::Failed("Timed out reading verified chat event".into()))?;
             let raw = match raw {
                 Ok(raw) => raw,
-                Err(error) if error.client_api_error_kind() == Some(&ErrorKind::NotFound) => continue,
+                Err(error) if error.as_client_api_error().is_some_and(|error| matches!(error.status_code.as_u16(), 400 | 403 | 404 | 410)) => continue,
                 Err(error) => return Err(PageError::Failed(error.to_string())),
             };
             if let Ok(value) = raw.raw().deserialize_as()
@@ -1293,6 +1291,9 @@ pub async fn forget(user: &str, account: Account, other_connected: bool) {
         let tx = db::write_tx(c).map_err(|e| e.to_string())?;
         tx.execute("DELETE FROM chat_history WHERE account=? AND cutoff=0", [a]).map_err(|e| e.to_string())?;
         tx.execute("UPDATE chat_history SET name='',receiver='',latest=0,active=0 WHERE account=?", [a]).map_err(|e| e.to_string())?;
+        tx.execute("UPDATE chat_history_events SET indexed=0 WHERE indexed=1 AND EXISTS (
+            SELECT 1 FROM chat_history h WHERE h.identity=chat_history_events.identity
+            AND h.room=chat_history_events.room AND h.account=?)", [a]).map_err(|e| e.to_string())?;
         chat_index::clear_account(&tx, a)?;
         tx.commit().map_err(|e| e.to_string())
     }).await {
