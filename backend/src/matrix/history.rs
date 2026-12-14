@@ -14,6 +14,13 @@ use super::index;
 const PAGE_LIMIT: usize = 4;
 /// Most refreshes find a few new events or none: keep the first page small.
 const FIRST_PAGE: u32 = 20;
+/// The newest few events at a removal or scan. Any of them stops the next
+/// scan, so one that the homeserver stops returning (its sender is ignored,
+/// or it was purged) does not leave the room without a stop.
+const ANCHORS: usize = 3;
+/// A scan that has gone this far back without reaching a stop starts again
+/// from its own newest event.
+const SCAN_LIMIT: i64 = 10_000;
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(5);
 
 #[derive(Default)]
@@ -80,24 +87,31 @@ fn read_rooms(conn: &Connection, identity: &str, room: Option<&str>, events: Opt
     Ok(rooms)
 }
 
-/// Capture an event in the room at the position being removed. Keep the
-/// newest event as the stop, including state and encrypted events.
+/// Capture the events in the room at the position being removed: the
+/// newest [`ANCHORS`], including state and encrypted events, as stops.
 ///
 /// Page back from the live end of the room (`/messages` without `from`), not
 /// from a `/sync` token: Synapse caches identical `/sync` responses (two
 /// minutes by default), so a token read that way can be older than events
 /// the user has already seen.
 pub async fn anchor(room: &Room) -> Result<String, String> {
+    let mut stops = Vec::new();
     let mut from = None;
     for _ in 0..PAGE_LIMIT {
-        let page = backward(room, from.as_deref(), 1).await?;
-        if let Some(id) = page.chunk.iter().find_map(|event| event.event_id()) {
-            return Ok(id.to_string());
-        }
+        let page = backward(room, from.as_deref(), ANCHORS as u32).await?;
+        stops.extend(page.chunk.iter().filter_map(|event| event.event_id()).map(|id| id.to_string()));
+        if stops.len() >= ANCHORS { break }
         let Some(next) = page.end.filter(|next| Some(next) != from.as_ref()) else { break };
         from = Some(next);
     }
-    Err("No room event available to anchor the removal".into())
+    if stops.is_empty() { return Err("No room event available to anchor the removal".into()) }
+    stops.truncate(ANCHORS);
+    serde_json::to_string(&stops).map_err(|e| e.to_string())
+}
+
+/// The stored stops: a JSON list, or a single event ID from before the list.
+fn stops(saved: &str) -> Vec<String> {
+    serde_json::from_str(saved).unwrap_or_else(|_| vec![saved.to_owned()])
 }
 
 /// Page back from `from`, or from the live end of the room.
@@ -138,12 +152,41 @@ async fn position(db: &db::pool::DbPoolManager, user: &str, identity: &str, room
 type HistoryEvent = (String, Option<i64>, u8);
 
 struct Scan {
-    newest: Option<String>,
+    /// The newest events of this scan, newest first.
+    newest: Vec<String>,
 }
 
+impl Scan {
+    fn saved(saved: Option<&str>) -> Self {
+        Scan { newest: saved.map(stops).unwrap_or_default() }
+    }
+    fn json(&self) -> Option<String> {
+        (!self.newest.is_empty()).then(|| serde_json::to_string(&self.newest).unwrap_or_default())
+    }
+    fn see(&mut self, event: &str) {
+        if self.newest.len() < ANCHORS { self.newest.push(event.to_owned()) }
+    }
+    /// The stops for the next scan: this scan's newest events, then the
+    /// stops it reached, which come right before them. The newest of them
+    /// arrived after the removal, so older stops can go.
+    fn anchors(&self, stops: &[String]) -> String {
+        if self.newest.is_empty() { return serde_json::to_string(stops).unwrap_or_default() }
+        serde_json::to_string(&self.with(stops, ANCHORS)).unwrap_or_default()
+    }
+    fn with(&self, stops: &[String], limit: usize) -> Vec<String> {
+        let mut anchors = self.newest.clone();
+        for stop in stops {
+            if anchors.len() < limit && !anchors.contains(stop) { anchors.push(stop.clone()) }
+        }
+        anchors
+    }
+}
+
+/// Store a page of a scan. Returns the number of events the unfinished scan
+/// holds so far.
 fn record_page(
-    conn: &Connection, identity: &str, room: &str, events: &[HistoryEvent], scan: &Scan, next: Option<&str>,
-) -> Result<(), String> {
+    conn: &Connection, identity: &str, room: &str, events: &[HistoryEvent], scan: &Scan, stops: &[String], next: Option<&str>,
+) -> Result<i64, String> {
     let tx = db::write_tx(conn).map_err(|e| e.to_string())?;
     {
         let mut insert = tx.prepare("INSERT OR IGNORE INTO chat_history_events(identity,room,event,preview_ts,observed_at,indexable,verified)
@@ -152,15 +195,36 @@ fn record_page(
             insert.execute(params![identity, room, event, preview, super::now_ms(), indexable]).map_err(|e| e.to_string())?;
         }
     }
+    let mut pending = 0;
     if let Some(next) = next {
         tx.execute("UPDATE chat_history SET page_from=?1,page_anchor=?2 WHERE identity=?3 AND room=?4",
-            params![next,scan.newest,identity,room]).map_err(|e| e.to_string())?;
+            params![next,scan.json(),identity,room]).map_err(|e| e.to_string())?;
+        pending = tx.query_row("SELECT COUNT(*) FROM chat_history_events WHERE identity=? AND room=? AND verified=0",
+            [identity,room], |r| r.get(0)).map_err(|e| e.to_string())?;
     } else {
         tx.execute("UPDATE chat_history_events SET verified=1 WHERE identity=? AND room=? AND verified=0",
             [identity,room]).map_err(|e| e.to_string())?;
-        tx.execute("UPDATE chat_history SET anchor=COALESCE(?1,anchor),page_from=NULL,page_anchor=NULL
-            WHERE identity=?2 AND room=?3", params![scan.newest,identity,room]).map_err(|e| e.to_string())?;
+        tx.execute("UPDATE chat_history SET anchor=?1,page_from=NULL,page_anchor=NULL
+            WHERE identity=?2 AND room=?3", params![scan.anchors(stops),identity,room]).map_err(|e| e.to_string())?;
     }
+    tx.commit().map_err(|e| e.to_string())?;
+    Ok(pending)
+}
+
+/// No stop was found: the homeserver no longer returns those events (their
+/// sender is ignored, or they were purged), or a scan went back too far.
+/// Nothing in this scan can be shown to come after the removal, so it is
+/// discarded, and the scan's newest events are added to the stops. That
+/// hides everything up to now. The old stops stay: an ignored sender's
+/// events, older ones from before the removal included, come back when the
+/// sender is no longer ignored, and the scan must stop above them again.
+fn reanchor(conn: &Connection, identity: &str, room: &str, scan: &Scan, stops: &[String]) -> Result<(), String> {
+    let tx = db::write_tx(conn).map_err(|e| e.to_string())?;
+    tx.execute("DELETE FROM chat_history_events WHERE identity=? AND room=? AND verified=0", [identity,room])
+        .map_err(|e| e.to_string())?;
+    let anchors = serde_json::to_string(&scan.with(stops, 4 * ANCHORS)).map_err(|e| e.to_string())?;
+    tx.execute("UPDATE chat_history SET anchor=?1,page_from=NULL,page_anchor=NULL WHERE identity=?2 AND room=?3",
+        params![anchors,identity,room]).map_err(|e| e.to_string())?;
     tx.commit().map_err(|e| e.to_string())
 }
 
@@ -178,40 +242,40 @@ async fn refresh_with_db(db: &db::pool::DbPoolManager, user: &str, room: &Room, 
     let Some(saved) = position(db, user, identity, id, event).await? else { return Ok(true) };
     if saved.observed_at.is_some() { return Ok(true) }
     let mut stop = match saved.anchor {
-        Some(stop) => stop,
+        Some(saved) => stops(&saved),
         // Earlier versions allowed removal with a disconnected account.
         None => {
-            let stop = anchor(room).await?;
+            let saved = anchor(room).await?;
             // Discard documents previously indexed with an unverified boundary.
             index::remove_room_index(user, account, id)?;
-            let (identity, id, stop_for_db) = (identity.to_owned(), id.to_owned(), stop.clone());
+            let (identity, id, saved_for_db) = (identity.to_owned(), id.to_owned(), saved.clone());
             db::pool::with_user_db(db, user, move |conn| {
                 conn.execute("UPDATE chat_history SET anchor=? WHERE identity=? AND room=?",
-                    params![stop_for_db,identity,id]).map(|_| ()).map_err(|e| e.to_string())
+                    params![saved_for_db,identity,id]).map(|_| ()).map_err(|e| e.to_string())
             }).await?;
-            stop
+            stops(&saved)
         }
     };
     let mut follow_pending = saved.pending.is_some() && event.is_some();
     // A scan starts at the live end of the room and goes back to the anchor.
     // An unfinished one continues from where it stopped.
     let mut from = saved.pending;
-    let mut scan = Scan { newest: saved.page_anchor };
+    let mut scan = Scan::saved(saved.page_anchor.as_deref());
     for _ in 0..PAGE_LIMIT {
         let page = backward(room, from.as_deref(), if from.is_none() { FIRST_PAGE } else { 100 }).await?;
         // The newest event is still the anchor: nothing new since the last scan.
-        if from.is_none() && page.chunk.iter().find_map(|ev| ev.event_id()).is_some_and(|id| id.as_str() == stop) {
+        if from.is_none() && page.chunk.iter().find_map(|ev| ev.event_id()).is_some_and(|id| stop.iter().any(|s| s == id.as_str())) {
             return Ok(event.is_none());
         }
         let mut reached = false;
         let mut events = Vec::new();
         for ev in &page.chunk {
             let Some(id) = ev.event_id() else { continue };
-            if id.as_str() == stop {
+            if stop.iter().any(|s| s == id.as_str()) {
                 reached = true;
                 break;
             }
-            scan.newest.get_or_insert_with(|| id.to_string());
+            scan.see(id.as_str());
             let Ok(raw) = ev.raw().deserialize_as::<serde_json::Value>() else { continue };
             if raw.get("state_key").is_some() { continue }
             let preview = super::rooms::event_shown(&raw, ev.kind.is_utd()).and_then(|_| raw["origin_server_ts"].as_i64());
@@ -223,31 +287,20 @@ async fn refresh_with_db(db: &db::pool::DbPoolManager, user: &str, room: &Room, 
             };
             events.push((id.to_string(), preview, indexable));
         }
-        let next = if reached {
-            None
-        } else if let Some(next) = page.end.filter(|next| Some(next) != from.as_ref()) {
-            Some(next)
-        } else {
-            // A missing anchor cannot prove that any of these events came
-            // after removal. Discard the provisional rows as well.
-            let (identity, id) = (identity.to_owned(), id.to_owned());
-            db::pool::with_user_db(db, user, move |conn| {
-                let tx = db::write_tx(conn).map_err(|e| e.to_string())?;
-                tx.execute("DELETE FROM chat_history_events WHERE identity=? AND room=? AND verified=0", [&identity,&id])
-                    .map_err(|e| e.to_string())?;
-                tx.execute("UPDATE chat_history SET page_from=NULL,page_anchor=NULL WHERE identity=? AND room=?",
-                    [&identity,&id]).map_err(|e| e.to_string())?;
-                tx.commit().map_err(|e| e.to_string())
-            }).await?;
-            return Err("Chat history anchor was not found".into());
-        };
+        let next = if reached { None } else { page.end.filter(|next| Some(next) != from.as_ref()) };
+        if !reached && next.is_none() {
+            return restart(db, user, identity, id, scan, &stop, event).await;
+        }
         events.reverse();
-        let (identity_owned, room_owned, next_for_db, scan_for_db) =
-            (identity.to_owned(), id.to_owned(), next.clone(), Scan { newest: scan.newest.clone() });
-        db::pool::with_user_db(db, user, move |conn| {
-            record_page(conn, &identity_owned, &room_owned, &events, &scan_for_db, next_for_db.as_deref())
+        let (identity_owned, room_owned, next_for_db, scan_for_db, stop_for_db) =
+            (identity.to_owned(), id.to_owned(), next.clone(), Scan { newest: scan.newest.clone() }, stop.clone());
+        let pending = db::pool::with_user_db(db, user, move |conn| {
+            record_page(conn, &identity_owned, &room_owned, &events, &scan_for_db, &stop_for_db, next_for_db.as_deref())
         }).await?;
         if let Some(next) = next {
+            if pending >= SCAN_LIMIT {
+                return restart(db, user, identity, id, scan, &stop, event).await;
+            }
             from = Some(next);
         } else {
             if event.is_none() || position(db, user, identity, id, event).await?.is_some_and(|p| p.observed_at.is_some()) {
@@ -257,12 +310,22 @@ async fn refresh_with_db(db: &db::pool::DbPoolManager, user: &str, room: &Room, 
             // The event arrived after the scan that was being continued
             // began: scan again from the live end.
             follow_pending = false;
-            stop = scan.newest.unwrap_or(stop);
+            stop = stops(&scan.anchors(&stop));
             from = None;
-            scan = Scan { newest: None };
+            scan = Scan { newest: Vec::new() };
         }
     }
     Ok(false)
+}
+
+async fn restart(
+    db: &db::pool::DbPoolManager, user: &str, identity: &str, room: &str, scan: Scan, stops: &[String], event: Option<&str>,
+) -> Result<bool, String> {
+    tracing::warn!(user = %super::short(user), "Chat: removed history stop not found; hiding the room's history up to now");
+    let (identity, room, stops) = (identity.to_owned(), room.to_owned(), stops.to_vec());
+    db::pool::with_user_db(db, user, move |conn| reanchor(conn, &identity, &room, &scan, &stops)).await?;
+    // The event that started this refresh is part of what is now hidden.
+    Ok(event.is_none())
 }
 
 /// Once history is removed, the index works through verified event IDs.
@@ -381,6 +444,8 @@ mod tests {
     struct Homeserver {
         client: Client,
         timeline: Timeline,
+        /// Events the homeserver leaves out, as for an ignored sender.
+        hidden: Arc<std::sync::Mutex<HashSet<String>>>,
         requests: Arc<AtomicUsize>,
         server: tokio::task::JoinHandle<()>,
     }
@@ -394,8 +459,9 @@ mod tests {
     async fn homeserver(membership: &'static str) -> Homeserver {
         let room_id = room_id!("!room:example.com");
         let timeline: Timeline = Default::default();
+        let hidden: Arc<std::sync::Mutex<HashSet<String>>> = Default::default();
         let requests = Arc::new(AtomicUsize::new(0));
-        let (events, count) = (timeline.clone(), requests.clone());
+        let (events, count, filtered) = (timeline.clone(), requests.clone(), hidden.clone());
         let member = json!({"type":"m.room.member","state_key":ALICE,"sender":ALICE,"event_id":"$member",
             "origin_server_ts":1,"content":{"membership":membership}});
         let rooms = match membership {
@@ -409,12 +475,14 @@ mod tests {
                 async move { Json(json!({"next_batch":"sdk","rooms":rooms})) }
             }))
             .route("/_matrix/client/v3/rooms/{room}/messages", get(move |Query(q): Query<HashMap<String,String>>| {
-                let (events, count) = (events.clone(), count.clone());
+                let (events, count, filtered) = (events.clone(), count.clone(), filtered.clone());
                 async move {
                     count.fetch_add(1, Ordering::SeqCst);
                     assert_eq!(q["dir"], "b");
                     assert!(!q.contains_key("to"));
-                    let events = events.lock().unwrap();
+                    let filtered = filtered.lock().unwrap();
+                    let events: Vec<_> = events.lock().unwrap().iter()
+                        .filter(|ev| !filtered.contains(ev["event_id"].as_str().unwrap())).cloned().collect();
                     let high = q.get("from").map_or(events.len(), |from| from[1..].parse().unwrap());
                     let low = high.saturating_sub(q["limit"].parse().unwrap());
                     let chunk: Vec<_> = events[low..high].iter().rev().cloned().collect();
@@ -433,12 +501,13 @@ mod tests {
             tokens: matrix_sdk::SessionTokens { access_token: "test".into(), refresh_token: None },
         }).await.unwrap();
         client.sync_once(matrix_sdk::config::SyncSettings::default()).await.unwrap();
-        Homeserver { client, timeline, requests, server }
+        Homeserver { client, timeline, hidden, requests, server }
     }
 
     impl Homeserver {
         fn room(&self) -> Room { self.client.get_room(room_id!("!room:example.com")).unwrap() }
         fn send(&self, events: impl IntoIterator<Item = serde_json::Value>) { self.timeline.lock().unwrap().extend(events) }
+        fn hide(&self, events: &[&str]) { self.hidden.lock().unwrap().extend(events.iter().map(|id| id.to_string())) }
     }
 
     fn user_db(user: &str) -> (tempfile::TempDir, db::pool::DbPoolManager) {
@@ -474,9 +543,9 @@ mod tests {
         // the live end of /messages, which is not cached.
         let hs = homeserver("join").await;
         hs.send([message("$m0", 1)]);
-        assert_eq!(anchor(&hs.room()).await.unwrap(), "$m0");
+        assert_eq!(stops(&anchor(&hs.room()).await.unwrap()), ["$m0"]);
         hs.send([message("$m1", 2)]);
-        assert_eq!(anchor(&hs.room()).await.unwrap(), "$m1");
+        assert_eq!(stops(&anchor(&hs.room()).await.unwrap()), ["$m1", "$m0"]);
     }
 
     #[tokio::test]
@@ -487,7 +556,7 @@ mod tests {
         let room = hs.room();
         hs.send([message("$older", 1), message("$future", 9000)]);
         let stop = anchor(&room).await.unwrap();
-        assert_eq!(stop, "$future");
+        assert_eq!(stops(&stop), ["$future", "$older"]);
         remove(&db, USER, Some(stop)).await;
 
         // Nothing new: one small request, nothing shown.
@@ -509,6 +578,43 @@ mod tests {
         hs.send([message("$next", 3)]);
         assert!(refresh_with_db(&db, USER, &room, "main", Some("$next")).await.unwrap());
         assert_eq!(shown(&db, USER, &["$older", "$future", "$late", "$next"]).await, ["$late", "$next"]);
+    }
+
+    #[tokio::test]
+    async fn history_stops_at_an_older_anchor_or_starts_again_when_none_is_returned() {
+        const USER: &str = "ignored-test";
+        let (_temp, db) = user_db(USER);
+        let hs = homeserver("join").await;
+        let room = hs.room();
+        hs.send((0..5).map(|i| message(&format!("$old{i}"), i)));
+        let saved = anchor(&room).await.unwrap();
+        assert_eq!(stops(&saved), ["$old4", "$old3", "$old2"]);
+        remove(&db, USER, Some(saved)).await;
+
+        // The newest anchor's sender is ignored: the next anchor stops the scan.
+        hs.hide(&["$old4"]);
+        hs.send([message("$new0", 10)]);
+        assert!(refresh_with_db(&db, USER, &room, "main", Some("$new0")).await.unwrap());
+        assert_eq!(shown(&db, USER, &["$old0", "$old2", "$old3", "$new0"]).await, ["$new0"]);
+
+        // No stop is returned any more, and the newest event is hidden too
+        // (all from an ignored sender): nothing is shown, and the scan's
+        // newest events are added to the stops.
+        hs.hide(&["$new0", "$old3", "$old2", "$new1"]);
+        hs.send([message("$new1", 11)]);
+        assert!(refresh_with_db(&db, USER, &room, "main", None).await.unwrap());
+        let before = hs.requests.load(Ordering::SeqCst);
+        assert!(refresh_with_db(&db, USER, &room, "main", None).await.unwrap());
+        assert_eq!(hs.requests.load(Ordering::SeqCst), before + 1, "no paging back to the room start again");
+        assert_eq!(shown(&db, USER, &["$old0", "$old1", "$new0", "$new1"]).await, ["$new0"]);
+
+        // The sender is no longer ignored: the old stops end the scan above
+        // the removed events that come back.
+        hs.hidden.lock().unwrap().clear();
+        hs.send([message("$new2", 12)]);
+        assert!(refresh_with_db(&db, USER, &room, "main", Some("$new2")).await.unwrap());
+        let all = ["$old0", "$old1", "$old2", "$old3", "$old4", "$new0", "$new1", "$new2"];
+        assert_eq!(shown(&db, USER, &all).await, ["$new0", "$new1", "$new2"]);
     }
 
     #[tokio::test]
@@ -536,12 +642,15 @@ mod tests {
         conn.execute("INSERT INTO chat_history(identity,account,room,name,network,receiver,shared,latest,cutoff,anchor,active)
             VALUES (?,'main',?,'','matrix','',1,0,10,'$old',0)", params![identity,room]).unwrap();
         db::chat_index::clear_history(&conn, "main", room).unwrap();
-        let scan = Scan { newest: Some("$late".into()) };
-        record_page(&conn, identity, room, &[("$late".into(), Some(2), 1)], &scan, Some("more")).unwrap();
+        let scan = Scan { newest: vec!["$late".into()] };
+        let stops = ["$old".to_owned()];
+        assert_eq!(record_page(&conn, identity, room, &[("$late".into(), Some(2), 1)], &scan, &stops, Some("more")).unwrap(), 1);
         assert!(read_rooms(&conn, identity, None, None).unwrap()[room].latest.is_none());
         assert!(!visible(read_rooms(&conn, identity, None, Some(r#"["$late"]"#)).unwrap().get(room), Some("$late")));
         assert!(pending_index(&conn, identity, "main").unwrap().is_none());
-        record_page(&conn, identity, room, &[], &scan, None).unwrap();
+        record_page(&conn, identity, room, &[], &scan, &stops, None).unwrap();
+        let anchor: String = conn.query_row("SELECT anchor FROM chat_history", [], |r| r.get(0)).unwrap();
+        assert_eq!(super::stops(&anchor), ["$late", "$old"]);
         assert_eq!(read_rooms(&conn, identity, None, None).unwrap()[room].latest.as_deref(), Some("$late"));
         assert_eq!(pending_index(&conn, identity, "main").unwrap(), Some((room.into(), vec!["$late".into()])));
     }
