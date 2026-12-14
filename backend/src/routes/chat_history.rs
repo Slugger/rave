@@ -10,6 +10,7 @@ use crate::auth::session::SessionState;
 use crate::db::{self, pool::DbPoolManager};
 use crate::error::AppError;
 use crate::realtime::events::{EventBus, MailEvent};
+use crate::matrix::bridges::{BridgeLogins, LoginError};
 use crate::matrix::{self, history, index};
 
 fn remember(conn: &Connection, identity: &str, account: &str, rooms: &mut [Value]) -> Result<(), String> {
@@ -109,23 +110,40 @@ pub async fn preview(
     axum::extract::Path((id, login)): axum::extract::Path<(String, String)>,
 ) -> Result<Json<Value>, AppError> {
     let (bridges, identity) = super::chat::bridge_ctx(&session.user_hash).await?;
-    let prov = bridges.provisioner(&id).ok_or_else(|| AppError::NotFound("No such bridge".into()))?;
-    let who = prov.whoami(&identity).await.map_err(|_| AppError::BadRequest("Bridge unavailable".into()))?;
+    let target = preview_target(bridges, &id, identity, login).await?;
+    history_list(session, pool, Some(target)).await
+}
+
+/// The login being disconnected, checked against the bridge's whoami for
+/// this Matrix user: an unknown bridge or a login that is not the user's is
+/// a 404; a bridge that fails answers as the logout next to it does.
+async fn preview_target(bridges: &BridgeLogins, id: &str, identity: String, login: String) -> Result<Target, AppError> {
+    let prov = bridges.provisioner(id).ok_or_else(|| AppError::NotFound("No such bridge".into()))?;
+    let who = prov.whoami(&identity).await.map_err(|e| super::chat::login_error(LoginError::Bridge(e)))?;
     if login.is_empty() || !who["logins"].as_array().is_some_and(|ls| ls.iter().any(|l| l["id"].as_str() == Some(login.as_str()))) {
         return Err(AppError::NotFound("No such login".into()));
     }
-    let network = matrix::rooms::canonical_network(who["network"]["network_id"].as_str().unwrap_or(&id)).to_owned();
-    history_list(session, pool, Some(Target { identity, network, login })).await
+    let network = matrix::rooms::canonical_network(who["network"]["network_id"].as_str().unwrap_or(id)).to_owned();
+    Ok(Target { identity, network, login })
+}
+
+/// Refreshing the joined rooms first: a preview for one login must not
+/// answer from a stale list, the full list may (it says so in the log).
+fn refreshed(result: Result<(), AppError>, scoped: bool) -> Result<(), AppError> {
+    match result {
+        Ok(()) | Err(AppError::NotFound(_)) => Ok(()),
+        Err(error) if scoped => Err(error),
+        Err(error) => {
+            tracing::warn!(%error, "Chat history: could not refresh joined rooms");
+            Ok(())
+        }
+    }
 }
 
 async fn history_list(session: SessionState, pool: Arc<DbPoolManager>, target: Option<Target>) -> Result<Json<Value>, AppError> {
     // Refresh even if the user opened Settings before opening the chat tab.
     if matrix::global().is_some() {
-        match super::chat::rooms(Extension(session.clone())).await {
-            Ok(_) | Err(AppError::NotFound(_)) => {}
-            Err(error) if target.is_some() => return Err(error),
-            Err(error) => tracing::warn!(%error, "Chat history: could not refresh joined rooms"),
-        }
+        refreshed(super::chat::rooms(Extension(session.clone())).await.map(drop), target.is_some())?;
     }
     // Upgrades can encounter portals that were already left. Recover their
     // metadata when the SDK still knows them, without joining or importing.
@@ -261,6 +279,41 @@ mod tests {
         assert_eq!(rooms.len(), 2);
         assert_eq!(rooms[0]["matched"], json!(false));
         assert_eq!(rooms[1]["matched"], json!(true));
+    }
+
+    #[tokio::test]
+    async fn preview_takes_only_the_users_own_login_on_that_bridge() {
+        use crate::matrix::bridges::{parse_bridges, tests as mock};
+        let url = mock::mock(Arc::new(mock::Mock::default())).await;
+        let (bridges, _rx) = BridgeLogins::new(parse_bridges(&mock::bridges_json(&url)).unwrap()).unwrap();
+        let target = |id: &'static str, identity: &'static str, login: &'static str| {
+            let bridges = bridges.clone();
+            async move { preview_target(&bridges, id, identity.into(), login.into()).await }
+        };
+        let own = target("whatsapp", mock::ALICE, "46700000000").await.unwrap();
+        assert_eq!((own.identity.as_str(), own.network.as_str(), own.login.as_str()), (mock::ALICE, "whatsapp", "46700000000"));
+        // Not in this user's whoami (someone else's login, or gone), no login,
+        // or a bridge this server does not run.
+        for (id, login) in [("whatsapp", "46700000001"), ("whatsapp", ""), ("signal", "46700000000")] {
+            let error = target(id, mock::ALICE, login).await.err().unwrap();
+            assert_eq!(error.status_code(), axum::http::StatusCode::NOT_FOUND, "{id}/{login}");
+        }
+        // The bridge refuses the user: as the logout does, a 400 with its code.
+        let refused = target("whatsapp", "@bob:chat.example.com", "46700000000").await.err().unwrap();
+        assert_eq!((refused.status_code(), refused.error_code()), (axum::http::StatusCode::BAD_REQUEST, "CHAT_BRIDGE_FAILED"));
+        // A bridge that does not answer is a bad gateway, as for the logout.
+        let (down, _rx) = BridgeLogins::new(parse_bridges(&mock::bridges_json("http://127.0.0.1:9")).unwrap()).unwrap();
+        let error = preview_target(&down, "whatsapp", mock::ALICE.into(), "46700000000".into()).await.err().unwrap();
+        assert_eq!((error.status_code(), error.error_code()), (axum::http::StatusCode::BAD_GATEWAY, "CHAT_BRIDGE_FAILED"));
+    }
+
+    #[test]
+    fn a_failed_refresh_fails_the_preview_but_not_the_full_list() {
+        let failed = || Err(AppError::InternalError("homeserver down".into()));
+        assert_eq!(refreshed(failed(), true).err().unwrap().status_code(), axum::http::StatusCode::INTERNAL_SERVER_ERROR);
+        assert!(refreshed(failed(), false).is_ok());
+        assert!(refreshed(Err(AppError::NotFound("Matrix is not connected".into())), true).is_ok());
+        assert!(refreshed(Ok(()), true).is_ok());
     }
 
     fn summary(ts: i64, event: &str) -> Value {
