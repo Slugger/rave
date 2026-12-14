@@ -1,6 +1,6 @@
 "use client";
 
-import { Fragment, useEffect, useMemo, useRef, useState, type DragEvent, type KeyboardEvent } from "react";
+import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, type DragEvent, type KeyboardEvent } from "react";
 import { Archive, CheckCheck, CheckSquare, Columns3, Flag, Loader2, Mail, MessageSquare, PackageCheck, Plus, Sparkles, Tags, UserCheck } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { useArchiveCard, useBoard, useMoveCard } from "@/hooks/useTasks";
@@ -310,7 +310,25 @@ function ColumnView({
   const tm = useTranslations("tasks.marks");
   const tch = useTranslations("tasks.changes");
   const columnName = useColumnName();
-  const [limit, setLimit] = useState(PAGE);
+  // Where this column was scrolled, and how many cards it showed, kept across
+  // the board being replaced by a card on a phone (and any other remount).
+  const scrollKey = `${board.list_id}:${column.id}`;
+  const [limit, setLimitState] = useState(() => columnLimit.get(scrollKey) ?? PAGE);
+  const setLimit = (f: (n: number) => number) =>
+    setLimitState((n) => {
+      const next = f(n);
+      columnLimit.set(scrollKey, next);
+      return next;
+    });
+  const scroller = useRef<HTMLUListElement>(null);
+  const restored = useRef(false);
+  useLayoutEffect(() => {
+    const el = scroller.current;
+    const top = columnScroll.get(scrollKey);
+    if (restored.current || !el || !top || cards.length === 0) return;
+    restored.current = true;
+    el.scrollTop = top;
+  }, [scrollKey, cards.length]);
   const name = columnName(column);
   const changed = cards.filter((c) => c.change).length;
   const shown = cards.slice(0, Math.max(limit, cards.findIndex((c) => c.id === focusId || c.id === activeId) + 1));
@@ -356,7 +374,11 @@ function ColumnView({
           {tm("release")}
         </Button>
       )}
-      <ul className="flex min-h-12 flex-1 flex-col gap-2 overflow-y-auto p-2">
+      <ul
+        ref={scroller}
+        onScroll={(e) => columnScroll.set(scrollKey, e.currentTarget.scrollTop)}
+        className="flex min-h-12 flex-1 flex-col gap-2 overflow-y-auto p-2"
+      >
         {shown.map((c, i) => (
           <Fragment key={c.id}>
             {drop?.column === column.id && drop.index === i && line}
@@ -424,6 +446,21 @@ interface CardRefs {
  * before or after, Alt+↑/↓ within one) or with the card's Move to… menu.
  * On a phone one column at a time, picked above it.
  */
+/** The column last shown on a phone, per board (list id), for this page's life. */
+const shownColumns = new Map<number, string>();
+
+/** How far each column's cards were scrolled ("<list id>:<column id>"), for this page's life. */
+const columnScroll = new Map<string, number>();
+/** How many cards each column showed ("Show more"), likewise. */
+const columnLimit = new Map<string, number>();
+
+/** Forgets the columns shown and how far they were scrolled (tests). */
+export function forgetShownColumns(): void {
+  shownColumns.clear();
+  columnScroll.clear();
+  columnLimit.clear();
+}
+
 export function BoardView({
   list,
   activeId,
@@ -484,7 +521,13 @@ export function BoardView({
   const [drop, setDrop] = useState<Drop | null>(null);
   const [focusId, setFocusId] = useState<string | null>(null);
   const [said, setSaid] = useState("");
-  const [shownColumn, setShownColumn] = useState<string | null>(null);
+  // The column shown on a phone, per board: kept while a card is open (which
+  // replaces the board), so going back lands on the same column.
+  const [shownColumn, setShownColumnState] = useState<string | null>(() => shownColumns.get(list.id) ?? null);
+  const setShownColumn = (id: string) => {
+    shownColumns.set(list.id, id);
+    setShownColumnState(id);
+  };
   const [showArchived, setShowArchived] = useState(false);
   const [editing, setEditing] = useState(false);
   const [editingMarks, setEditingMarks] = useState(false);

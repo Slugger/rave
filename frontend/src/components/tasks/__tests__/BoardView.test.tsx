@@ -5,6 +5,7 @@ import { renderWithIntl } from "@/test/intl";
 import { useUiStore } from "@/stores/useUiStore";
 import type { Board, BoardCard, Task, TaskList } from "@/types/task";
 import { TasksPanel } from "../TasksPanel";
+import { forgetShownColumns } from "../BoardView";
 import { checklist, moveLocally, notesExcerpt, spotAt } from "../boardUtils";
 
 const api = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn(), put: vi.fn(), patch: vi.fn(), del: vi.fn() }));
@@ -136,6 +137,7 @@ function lastPlace(): [string, Record<string, unknown>] {
 describe("board view", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    forgetShownColumns();
     env.mobile = false;
     act(() => useUiStore.setState({ taskListId: 1, taskId: null, viewMode: "tasks" }));
   });
@@ -247,6 +249,49 @@ describe("board view", () => {
     expect(titles(column(/^In progress/))).toEqual(["Ship it"]);
     fireEvent.change(box, { target: { value: "" } });
     expect(titles(column(/^To do/))).toEqual(["Draft the plan", "Book a room"]);
+  });
+
+  it("on a phone keeps the column shown while a card is open, so going back lands on it", async () => {
+    env.mobile = true;
+    setup();
+    await screen.findByTestId("task-board");
+    fireEvent.click(screen.getByRole("tab", { name: /In progress/ }));
+    expect(screen.getByRole("tab", { name: /In progress/ }).getAttribute("aria-selected")).toBe("true");
+    act(() => useUiStore.setState({ taskId: "c" }));
+    await waitFor(() => expect(screen.queryByTestId("task-board")).toBeNull());
+    act(() => useUiStore.setState({ taskId: null }));
+    await screen.findByTestId("task-board");
+    expect(screen.getByRole("tab", { name: /In progress/ }).getAttribute("aria-selected")).toBe("true");
+  });
+
+  it("keeps a column's scroll position while a card is open on a phone", async () => {
+    // jsdom keeps no scroll position: a plain property stands in for it.
+    const original = Object.getOwnPropertyDescriptor(Element.prototype, "scrollTop");
+    Object.defineProperty(Element.prototype, "scrollTop", {
+      configurable: true,
+      get(this: Element & { _top?: number }) {
+        return this._top ?? 0;
+      },
+      set(this: Element & { _top?: number }, v: number) {
+        this._top = v;
+      },
+    });
+    try {
+      env.mobile = true;
+      setup();
+      await screen.findByTestId("task-board");
+      fireEvent.click(screen.getByRole("tab", { name: /In progress/ }));
+      const list = () => within(screen.getByTestId("board-column")).getByRole("list");
+      list().scrollTop = 240;
+      fireEvent.scroll(list());
+      act(() => useUiStore.setState({ taskId: "c" }));
+      await waitFor(() => expect(screen.queryByTestId("task-board")).toBeNull());
+      act(() => useUiStore.setState({ taskId: null }));
+      await screen.findByTestId("task-board");
+      await waitFor(() => expect(list().scrollTop).toBe(240));
+    } finally {
+      if (original) Object.defineProperty(Element.prototype, "scrollTop", original);
+    }
   });
 
   it("on a phone lists the search's matches from every column, named, and clearing it shows the column again", async () => {
