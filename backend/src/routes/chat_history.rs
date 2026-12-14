@@ -1,5 +1,4 @@
 //! Personal history only. Never leave a Matrix room or redact an event.
-use std::collections::HashMap;
 use std::sync::Arc;
 
 use axum::{Extension, Json};
@@ -36,18 +35,17 @@ fn remember_rooms(conn: &Connection, identity: &str, account: &str, rooms: &mut 
         let shared = room["is_group"].as_bool().unwrap_or(true);
         let event = room["last"]["event_id"].as_str();
         let mut cutoff = 0;
-        let mut cursor: Option<String> = None;
-        let mut boundary: (Option<String>, Option<String>, Option<String>, Option<String>) = (None, None, None, None);
+        let mut position: (Option<String>, Option<String>, Option<String>) = (None, None, None);
         let existing = conn.query_row(
-            "SELECT id,cutoff,active,cursor,anchor,page_from,page_end,page_anchor,
+            "SELECT id,cutoff,active,anchor,page_from,page_anchor,
                 (name,network,receiver,shared,latest) != (?3,?4,?5,?6,?7),
                 EXISTS(SELECT 1 FROM chat_history_events WHERE identity=?1 AND room=?2 AND event=?8 AND verified=1)
              FROM chat_history WHERE identity=?1 AND room=?2",
             params![identity,id,name,network,receiver,shared,latest,event],
             |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?, r.get::<_, bool>(2)?,
-                r.get::<_, Option<String>>(3)?, (r.get(4)?, r.get(5)?, r.get(6)?, r.get(7)?), r.get::<_, bool>(8)?, r.get::<_, bool>(9)?)),
+                (r.get(3)?, r.get(4)?, r.get(5)?), r.get::<_, bool>(6)?, r.get::<_, bool>(7)?)),
         ).optional().map_err(|e| e.to_string())?;
-        if let Some((key, through, active, saved_cursor, saved_boundary, different, visible)) = existing {
+        if let Some((key, through, active, saved_position, different, visible)) = existing {
             if through > 0 && !visible {
                 *room = Value::Null;
                 continue;
@@ -63,16 +61,15 @@ fn remember_rooms(conn: &Connection, identity: &str, account: &str, rooms: &mut 
             }
             // A delayed retry using an old selection cannot remove new events.
             cutoff = through;
-            cursor = saved_cursor;
-            boundary = saved_boundary;
+            position = saved_position;
             if write {
                 conn.execute("DELETE FROM chat_history WHERE id=?", [key]).map_err(|e| e.to_string())?;
             }
         }
         changed = true;
         if write {
-            conn.execute("INSERT INTO chat_history(identity,account,room,name,network,receiver,shared,latest,cutoff,cursor,anchor,page_from,page_end,page_anchor)
-                VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)", params![identity,account,id,name,network,receiver,shared,latest,cutoff,cursor,boundary.0,boundary.1,boundary.2,boundary.3])
+            conn.execute("INSERT INTO chat_history(identity,account,room,name,network,receiver,shared,latest,cutoff,anchor,page_from,page_anchor)
+                VALUES (?,?,?,?,?,?,?,?,?,?,?,?)", params![identity,account,id,name,network,receiver,shared,latest,cutoff,position.0,position.1,position.2])
                 .map_err(|e| e.to_string())?;
             room["history_id"] = json!(conn.last_insert_rowid());
         }
@@ -131,7 +128,7 @@ pub struct Selection {
     ids: Vec<i64>,
 }
 
-async fn remove_one(pool: &DbPoolManager, user: &str, id: i64, positions: &mut HashMap<String, String>) -> Result<Option<String>, String> {
+async fn remove_one(pool: &DbPoolManager, user: &str, id: i64) -> Result<Option<String>, String> {
     let (account, identity, room_id, active): (String, String, String, bool) = db::pool::with_user_db(pool, user, move |conn| {
         conn.query_row("SELECT account,identity,room,active FROM chat_history WHERE id=?", [id],
             |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?))).map_err(|e| e.to_string())
@@ -146,20 +143,12 @@ async fn remove_one(pool: &DbPoolManager, user: &str, id: i64, positions: &mut H
         .ok_or("Matrix account unavailable; retry after reconnecting")?;
     let room_id = <&matrix_sdk::ruma::RoomId>::try_from(room_id.as_str()).map_err(|e| e.to_string())?;
     let room = client.client.get_room(room_id).ok_or("Matrix room unavailable")?;
-    let cursor = match positions.get(&identity) {
-        Some(cursor) => cursor.clone(),
-        None => {
-            let cursor = history::boundary(&client.client).await?;
-            positions.insert(identity, cursor.clone());
-            cursor
-        }
-    };
-    let anchor = history::anchor(&room, &cursor).await?;
+    let anchor = history::anchor(&room).await?;
     let owner = user.to_owned();
     db::pool::with_user_db(pool, user, move |conn| {
         let _guard = guard;
         let tx = db::write_tx(conn).map_err(|e| e.to_string())?;
-        let Some(room) = clear(&tx, id, &account, matrix::now_ms() as i64, (&cursor, &anchor))? else { return Ok(None) };
+        let Some(room) = clear(&tx, id, &account, matrix::now_ms() as i64, &anchor)? else { return Ok(None) };
         // A failed index write rolls back the selection so it remains retryable.
         index::remove_room_index(&owner, &account, &room)?;
         tx.commit().map_err(|e| e.to_string())?;
@@ -167,11 +156,11 @@ async fn remove_one(pool: &DbPoolManager, user: &str, id: i64, positions: &mut H
     }).await
 }
 
-fn clear(conn: &Connection, id: i64, account: &str, now: i64, (cursor, anchor): (&str, &str)) -> Result<Option<String>, String> {
+fn clear(conn: &Connection, id: i64, account: &str, now: i64, anchor: &str) -> Result<Option<String>, String> {
     let cleared: Option<(String, String)> = conn.query_row(
-        "UPDATE chat_history SET cutoff=?,cursor=?,anchor=?,page_from=NULL,page_end=NULL,page_anchor=NULL,active=0,name='',receiver=''
+        "UPDATE chat_history SET cutoff=?,cursor=NULL,anchor=?,page_from=NULL,page_end=NULL,page_anchor=NULL,active=0,name='',receiver=''
          WHERE id=? AND account=? AND active=1 RETURNING identity,room",
-        params![now,cursor,anchor,id,account], |r| Ok((r.get(0)?,r.get(1)?))).optional().map_err(|e| e.to_string())?;
+        params![now,anchor,id,account], |r| Ok((r.get(0)?,r.get(1)?))).optional().map_err(|e| e.to_string())?;
     let Some((identity, room)) = cleared else { return Ok(None) };
     conn.execute("DELETE FROM chat_history_events WHERE identity=? AND room=?", [&identity,&room]).map_err(|e| e.to_string())?;
     super::chat_actions::clear_room_history(conn, &room)?;
@@ -191,9 +180,8 @@ pub async fn remove(
         return Err(AppError::BadRequest("Select 1 to 100 conversations".into()));
     }
     let mut failed = Vec::new();
-    let mut positions = HashMap::new();
     for id in b.ids {
-        match remove_one(&pool, &session.user_hash, id, &mut positions).await {
+        match remove_one(&pool, &session.user_hash, id).await {
             Ok(Some(room)) => { bus.publish(&session.user_hash, MailEvent::ChatRoomGone { room }).await; }
             Ok(None) => {}
             Err(_) => failed.push(id),
@@ -220,8 +208,8 @@ mod tests {
         let id = rooms[0]["history_id"].as_i64().unwrap();
         let receiver: String = conn.query_row("SELECT receiver FROM chat_history", [], |r| r.get(0)).unwrap();
         assert!(receiver.is_empty()); // The only login left is not a reliable match.
-        assert_eq!(clear(&conn, id, "main", 20, ("pos", "$before")).unwrap().as_deref(), Some("!r:example.com"));
-        assert!(clear(&conn, id, "main", 30, ("pos", "$before")).unwrap().is_none());
+        assert_eq!(clear(&conn, id, "main", 20, "$before").unwrap().as_deref(), Some("!r:example.com"));
+        assert!(clear(&conn, id, "main", 30, "$before").unwrap().is_none());
         remember(&conn, alice, "main", &mut rooms).unwrap();
         assert!(rooms[0].is_null());
         let mut other = [summary(9_000, "$before")];
@@ -232,7 +220,7 @@ mod tests {
         let mut new = [summary(3, "$after")];
         remember(&conn, alice, "main", &mut new).unwrap();
         assert_ne!(new[0]["history_id"], id);
-        assert!(clear(&conn, id, "main", 40, ("pos", "$before")).unwrap().is_none());
+        assert!(clear(&conn, id, "main", 40, "$before").unwrap().is_none());
         let cutoff: i64 = conn.query_row("SELECT cutoff FROM chat_history WHERE identity=?", [alice], |r| r.get(0)).unwrap();
         assert_eq!(cutoff, 20);
     }
@@ -246,7 +234,7 @@ mod tests {
         remember(&conn, "@alice:example.com", "main", &mut rooms).unwrap();
         db::chat_index::add_rooms(&conn, "main", &[("!r:example.com".into(), 10), ("!other:example.com".into(), 15)]).unwrap();
         db::chat_index::add_utd(&conn, "main", "!r:example.com", "$old", "key", 0).unwrap();
-        clear(&conn, rooms[0]["history_id"].as_i64().unwrap(), "main", 20, ("pos", "$one")).unwrap();
+        clear(&conn, rooms[0]["history_id"].as_i64().unwrap(), "main", 20, "$one").unwrap();
         db::chat_index::page_read(&conn, "main", "!r:example.com", Some("old-page"), 1, false, 1).unwrap();
         assert_eq!(db::chat_index::next_room(&conn, "main").unwrap(), Some(("!other:example.com".into(), None)));
         assert_eq!(db::chat_index::progress(&conn, &["main"]).unwrap().pending_decrypt, 0);

@@ -6,14 +6,14 @@ use std::collections::{HashMap, HashSet};
 use std::time::Duration;
 
 use matrix_sdk::{Client, Room, room::MessagesOptions};
-use matrix_sdk::ruma::api::client::{filter::FilterDefinition, sync::sync_events::v3};
-use matrix_sdk::ruma::presence::PresenceState;
 use rusqlite::{Connection, OptionalExtension, params};
 
 use crate::db;
 use super::index;
 
 const PAGE_LIMIT: usize = 4;
+/// Most refreshes find a few new events or none: keep the first page small.
+const FIRST_PAGE: u32 = 20;
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(5);
 
 #[derive(Default)]
@@ -80,37 +80,30 @@ fn read_rooms(conn: &Connection, identity: &str, room: Option<&str>, events: Opt
     Ok(rooms)
 }
 
-/// Get a live stream token without changing the SDK's sliding sync state
-/// or requesting any room data from the homeserver.
-pub async fn boundary(client: &Client) -> Result<String, String> {
-    let mut request = v3::Request::new();
-    request.filter = Some(FilterDefinition::ignore_all().into());
-    request.set_presence = PresenceState::Offline;
-    let response = tokio::time::timeout(REQUEST_TIMEOUT, client.send(request)).await
-        .map_err(|_| "Timed out reading the chat position".to_string())?
-        .map_err(|e| e.to_string())?;
-    if response.next_batch.is_empty() { return Err("No chat position returned".into()) }
-    Ok(response.next_batch)
-}
-
 /// Capture an event in the room at the position being removed. Keep the
 /// newest event as the stop, including state and encrypted events.
-pub async fn anchor(room: &Room, cursor: &str) -> Result<String, String> {
-    let mut from = cursor.to_owned();
+///
+/// Page back from the live end of the room (`/messages` without `from`), not
+/// from a `/sync` token: Synapse caches identical `/sync` responses (two
+/// minutes by default), so a token read that way can be older than events
+/// the user has already seen.
+pub async fn anchor(room: &Room) -> Result<String, String> {
+    let mut from = None;
     for _ in 0..PAGE_LIMIT {
-        let page = backward(room, &from, 1).await?;
+        let page = backward(room, from.as_deref(), 1).await?;
         if let Some(id) = page.chunk.iter().find_map(|event| event.event_id()) {
             return Ok(id.to_string());
         }
-        let Some(next) = page.end.filter(|next| *next != from) else { break };
-        from = next;
+        let Some(next) = page.end.filter(|next| Some(next) != from.as_ref()) else { break };
+        from = Some(next);
     }
     Err("No room event available to anchor the removal".into())
 }
 
-async fn backward(room: &Room, from: &str, limit: u32) -> Result<matrix_sdk::room::Messages, String> {
+/// Page back from `from`, or from the live end of the room.
+async fn backward(room: &Room, from: Option<&str>, limit: u32) -> Result<matrix_sdk::room::Messages, String> {
     let mut request = MessagesOptions::backward();
-    request.from = Some(from.to_owned());
+    request.from = from.map(str::to_owned);
     request.limit = limit.into();
     tokio::time::timeout(REQUEST_TIMEOUT, room.messages(request)).await
         .map_err(|_| "Timed out reading chat history".to_string())?
@@ -118,9 +111,8 @@ async fn backward(room: &Room, from: &str, limit: u32) -> Result<matrix_sdk::roo
 }
 
 struct Position {
-    cursor: Option<String>,
     anchor: Option<String>,
-    pending: Option<(String, String)>,
+    pending: Option<String>,
     page_anchor: Option<String>,
     observed_at: Option<u64>,
 }
@@ -129,16 +121,15 @@ async fn position(db: &db::pool::DbPoolManager, user: &str, identity: &str, room
     let (identity, room, event) = (identity.to_owned(), room.to_owned(), event.map(str::to_owned));
     db::pool::with_user_db(db, user, move |conn| {
         conn.query_row(
-            "SELECT cursor,anchor,page_from,page_end,page_anchor,
+            "SELECT anchor,page_from,page_anchor,
              (SELECT e.observed_at FROM chat_history_events e WHERE
               e.identity=h.identity AND e.room=h.room AND e.event=?3 AND e.verified=1)
              FROM chat_history h WHERE identity=?1 AND room=?2 AND cutoff>0",
             params![identity, room, event], |r| Ok(Position {
-                cursor: r.get(0)?,
-                anchor: r.get(1)?,
-                pending: r.get::<_, Option<String>>(2)?.zip(r.get(3)?),
-                page_anchor: r.get(4)?,
-                observed_at: r.get(5)?,
+                anchor: r.get(0)?,
+                pending: r.get(1)?,
+                page_anchor: r.get(2)?,
+                observed_at: r.get(3)?,
             }),
         ).optional().map_err(|e| e.to_string())
     }).await
@@ -147,7 +138,6 @@ async fn position(db: &db::pool::DbPoolManager, user: &str, identity: &str, room
 type HistoryEvent = (String, Option<i64>, u8);
 
 struct Scan {
-    end: String,
     newest: Option<String>,
 }
 
@@ -163,13 +153,13 @@ fn record_page(
         }
     }
     if let Some(next) = next {
-        tx.execute("UPDATE chat_history SET page_from=?1,page_end=?2,page_anchor=?3 WHERE identity=?4 AND room=?5",
-            params![next,scan.end,scan.newest,identity,room]).map_err(|e| e.to_string())?;
+        tx.execute("UPDATE chat_history SET page_from=?1,page_anchor=?2 WHERE identity=?3 AND room=?4",
+            params![next,scan.newest,identity,room]).map_err(|e| e.to_string())?;
     } else {
         tx.execute("UPDATE chat_history_events SET verified=1 WHERE identity=? AND room=? AND verified=0",
             [identity,room]).map_err(|e| e.to_string())?;
-        tx.execute("UPDATE chat_history SET cursor=?1,anchor=COALESCE(?2,anchor),page_from=NULL,page_end=NULL,page_anchor=NULL
-            WHERE identity=?3 AND room=?4", params![scan.end,scan.newest,identity,room]).map_err(|e| e.to_string())?;
+        tx.execute("UPDATE chat_history SET anchor=COALESCE(?1,anchor),page_from=NULL,page_anchor=NULL
+            WHERE identity=?2 AND room=?3", params![scan.newest,identity,room]).map_err(|e| e.to_string())?;
     }
     tx.commit().map_err(|e| e.to_string())
 }
@@ -187,38 +177,32 @@ async fn refresh_with_db(db: &db::pool::DbPoolManager, user: &str, room: &Room, 
     let _guard = index::history_lock(user, account).await;
     let Some(saved) = position(db, user, identity, id, event).await? else { return Ok(true) };
     if saved.observed_at.is_some() { return Ok(true) }
-    let mut cursor = match saved.cursor {
-        Some(cursor) => cursor,
-        // Earlier versions allowed removal with a disconnected account.
-        None => boundary(&room.client()).await?,
-    };
     let mut stop = match saved.anchor {
         Some(stop) => stop,
+        // Earlier versions allowed removal with a disconnected account.
         None => {
-            let stop = anchor(room, &cursor).await?;
+            let stop = anchor(room).await?;
             // Discard documents previously indexed with an unverified boundary.
             index::remove_room_index(user, account, id)?;
-            let (identity, id, stop_for_db, cursor_for_db) =
-                (identity.to_owned(), id.to_owned(), stop.clone(), cursor.clone());
+            let (identity, id, stop_for_db) = (identity.to_owned(), id.to_owned(), stop.clone());
             db::pool::with_user_db(db, user, move |conn| {
-                conn.execute("UPDATE chat_history SET cursor=?,anchor=? WHERE identity=? AND room=?",
-                    params![cursor_for_db,stop_for_db,identity,id]).map(|_| ()).map_err(|e| e.to_string())
+                conn.execute("UPDATE chat_history SET anchor=? WHERE identity=? AND room=?",
+                    params![stop_for_db,identity,id]).map(|_| ()).map_err(|e| e.to_string())
             }).await?;
             stop
         }
     };
     let mut follow_pending = saved.pending.is_some() && event.is_some();
-    let (mut from, end) = match saved.pending {
-        Some(pending) => pending,
-        None => {
-            let end = boundary(&room.client()).await?;
-            if cursor == end { return Ok(event.is_none()) }
-            (end.clone(), end)
-        }
-    };
-    let mut scan = Scan { end, newest: saved.page_anchor };
+    // A scan starts at the live end of the room and goes back to the anchor.
+    // An unfinished one continues from where it stopped.
+    let mut from = saved.pending;
+    let mut scan = Scan { newest: saved.page_anchor };
     for _ in 0..PAGE_LIMIT {
-        let page = backward(room, &from, 100).await?;
+        let page = backward(room, from.as_deref(), if from.is_none() { FIRST_PAGE } else { 100 }).await?;
+        // The newest event is still the anchor: nothing new since the last scan.
+        if from.is_none() && page.chunk.iter().find_map(|ev| ev.event_id()).is_some_and(|id| id.as_str() == stop) {
+            return Ok(event.is_none());
+        }
         let mut reached = false;
         let mut events = Vec::new();
         for ev in &page.chunk {
@@ -241,7 +225,7 @@ async fn refresh_with_db(db: &db::pool::DbPoolManager, user: &str, room: &Room, 
         }
         let next = if reached {
             None
-        } else if let Some(next) = page.end.filter(|next| *next != from) {
+        } else if let Some(next) = page.end.filter(|next| Some(next) != from.as_ref()) {
             Some(next)
         } else {
             // A missing anchor cannot prove that any of these events came
@@ -251,7 +235,7 @@ async fn refresh_with_db(db: &db::pool::DbPoolManager, user: &str, room: &Room, 
                 let tx = db::write_tx(conn).map_err(|e| e.to_string())?;
                 tx.execute("DELETE FROM chat_history_events WHERE identity=? AND room=? AND verified=0", [&identity,&id])
                     .map_err(|e| e.to_string())?;
-                tx.execute("UPDATE chat_history SET page_from=NULL,page_end=NULL,page_anchor=NULL WHERE identity=? AND room=?",
+                tx.execute("UPDATE chat_history SET page_from=NULL,page_anchor=NULL WHERE identity=? AND room=?",
                     [&identity,&id]).map_err(|e| e.to_string())?;
                 tx.commit().map_err(|e| e.to_string())
             }).await?;
@@ -259,24 +243,23 @@ async fn refresh_with_db(db: &db::pool::DbPoolManager, user: &str, room: &Room, 
         };
         events.reverse();
         let (identity_owned, room_owned, next_for_db, scan_for_db) =
-            (identity.to_owned(), id.to_owned(), next.clone(), Scan { end: scan.end.clone(), newest: scan.newest.clone() });
+            (identity.to_owned(), id.to_owned(), next.clone(), Scan { newest: scan.newest.clone() });
         db::pool::with_user_db(db, user, move |conn| {
             record_page(conn, &identity_owned, &room_owned, &events, &scan_for_db, next_for_db.as_deref())
         }).await?;
         if let Some(next) = next {
-            from = next;
+            from = Some(next);
         } else {
             if event.is_none() || position(db, user, identity, id, event).await?.is_some_and(|p| p.observed_at.is_some()) {
                 return Ok(true);
             }
             if !follow_pending { return Ok(false) }
+            // The event arrived after the scan that was being continued
+            // began: scan again from the live end.
             follow_pending = false;
-            cursor = scan.end;
             stop = scan.newest.unwrap_or(stop);
-            let end = boundary(&room.client()).await?;
-            if cursor == end { return Ok(false) }
-            from = end.clone();
-            scan = Scan { end, newest: None };
+            from = None;
+            scan = Scan { newest: None };
         }
     }
     Ok(false)
@@ -386,45 +369,59 @@ mod tests {
     use serde_json::json;
     use matrix_sdk::ruma::{room_id, user_id};
 
-    #[tokio::test]
-    async fn history_position_hides_future_dated_events_and_accepts_late_arrivals() {
-        const USER: &str = "position-test";
-        let room_id = room_id!("!room:example.com");
-        let temp = tempfile::tempdir().unwrap();
-        let data = temp.path().to_str().unwrap();
-        crate::auth::user_data::provision_user_data(data, USER).unwrap();
-        let db = db::pool::DbPoolManager::new(data.into(), 1, Duration::from_secs(60), 1);
+    type Timeline = Arc<std::sync::Mutex<Vec<serde_json::Value>>>;
 
-        let calls = Arc::new(AtomicUsize::new(0));
+    const ALICE: &str = "@alice:example.com";
+
+    fn message(id: &str, ts: u64) -> serde_json::Value {
+        json!({"type":"m.room.message","event_id":id,"room_id":"!room:example.com","sender":"@bob:example.com",
+            "origin_server_ts":ts,"content":{"msgtype":"m.text","body":id}})
+    }
+
+    struct Homeserver {
+        client: Client,
+        timeline: Timeline,
+        requests: Arc<AtomicUsize>,
+        server: tokio::task::JoinHandle<()>,
+    }
+
+    impl Drop for Homeserver {
+        fn drop(&mut self) { self.server.abort() }
+    }
+
+    /// A homeserver whose `/messages` pages back through `timeline` (oldest
+    /// first); `from` is `t<n>`, the index above the next event to return.
+    async fn homeserver(membership: &'static str) -> Homeserver {
+        let room_id = room_id!("!room:example.com");
+        let timeline: Timeline = Default::default();
+        let requests = Arc::new(AtomicUsize::new(0));
+        let (events, count) = (timeline.clone(), requests.clone());
+        let member = json!({"type":"m.room.member","state_key":ALICE,"sender":ALICE,"event_id":"$member",
+            "origin_server_ts":1,"content":{"membership":membership}});
+        let rooms = match membership {
+            "join" => json!({"join":{(room_id.as_str()):{"state":{"events":[member]}}}}),
+            _ => json!({"leave":{(room_id.as_str()):{"timeline":{"events":[member]}}}}),
+        };
         let app = Router::new()
             .route("/_matrix/client/versions", get(|| async { Json(json!({"versions":["v1.11"]})) }))
-            .route("/_matrix/client/v3/sync", get(move |Query(q): Query<HashMap<String,String>>| {
-                let calls = calls.clone();
-                async move {
-                    if q.get("filter").is_some_and(|filter| filter.contains(r#""rooms":[]"#)) {
-                        let token = if calls.fetch_add(1, Ordering::SeqCst) == 0 { "cut" } else { "high" };
-                        return Json(json!({"next_batch":token}));
-                    }
-                    Json(json!({"next_batch":"sdk", "rooms":{"join":{(room_id.as_str()):{
-                        "state":{"events":[{"type":"m.room.member","state_key":"@alice:example.com",
-                            "sender":"@alice:example.com","event_id":"$join","origin_server_ts":1,"content":{"membership":"join"}}]},
-                        "timeline":{"events":[{"type":"m.room.message","event_id":"$future","sender":"@bob:example.com",
-                            "origin_server_ts":9000,"content":{"msgtype":"m.text","body":"Earlier arrival"}}]}
-                    }}}}))
-                }
+            .route("/_matrix/client/v3/sync", get(move || {
+                let rooms = rooms.clone();
+                async move { Json(json!({"next_batch":"sdk","rooms":rooms})) }
             }))
-            .route("/_matrix/client/v3/rooms/{room}/messages", get(move |Query(q): Query<HashMap<String,String>>| async move {
-                assert!(!q.contains_key("to"));
-                assert_eq!(q["dir"], "b");
-                let message = |id: &str, ts: u64| json!({"type":"m.room.message","event_id":id,
-                    "room_id":room_id.as_str(),"sender":"@bob:example.com","origin_server_ts":ts,
-                    "content":{"msgtype":"m.text","body":"Message"}});
-                match q["from"].as_str() {
-                    "cut" => Json(json!({"start":"cut","end":"older","chunk":[message("$future", 9000)]})),
-                    "high" => Json(json!({"start":"high","end":"more","chunk":[message("$late", 2)]})),
-                    "more" => Json(json!({"start":"more","end":"older","chunk":[message("$future", 9000),message("$older",1)]})),
-                    "older" => Json(json!({"start":"older","chunk":[]})),
-                    other => panic!("Unexpected position {other}"),
+            .route("/_matrix/client/v3/rooms/{room}/messages", get(move |Query(q): Query<HashMap<String,String>>| {
+                let (events, count) = (events.clone(), count.clone());
+                async move {
+                    count.fetch_add(1, Ordering::SeqCst);
+                    assert_eq!(q["dir"], "b");
+                    assert!(!q.contains_key("to"));
+                    let events = events.lock().unwrap();
+                    let high = q.get("from").map_or(events.len(), |from| from[1..].parse().unwrap());
+                    let low = high.saturating_sub(q["limit"].parse().unwrap());
+                    let chunk: Vec<_> = events[low..high].iter().rev().cloned().collect();
+                    match low {
+                        0 => Json(json!({"start":format!("t{high}"),"chunk":chunk})),
+                        _ => Json(json!({"start":format!("t{high}"),"end":format!("t{low}"),"chunk":chunk})),
+                    }
                 }
             }));
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -436,47 +433,110 @@ mod tests {
             tokens: matrix_sdk::SessionTokens { access_token: "test".into(), refresh_token: None },
         }).await.unwrap();
         client.sync_once(matrix_sdk::config::SyncSettings::default()).await.unwrap();
-        let room = client.get_room(room_id).unwrap();
-        let cut = boundary(&client).await.unwrap();
-        assert_eq!(cut, "cut");
-        let anchor = anchor(&room, &cut).await.unwrap();
-        assert_eq!(anchor, "$future");
-        db::pool::with_user_db(&db, USER, move |conn| {
-            conn.execute("INSERT INTO chat_history(identity,account,room,name,network,receiver,shared,latest,cutoff,cursor,anchor,active)
-                VALUES ('@alice:example.com','main',?,'','matrix','',1,9000,10,?,?,0)", params![room_id.as_str(),cut,anchor])
+        Homeserver { client, timeline, requests, server }
+    }
+
+    impl Homeserver {
+        fn room(&self) -> Room { self.client.get_room(room_id!("!room:example.com")).unwrap() }
+        fn send(&self, events: impl IntoIterator<Item = serde_json::Value>) { self.timeline.lock().unwrap().extend(events) }
+    }
+
+    fn user_db(user: &str) -> (tempfile::TempDir, db::pool::DbPoolManager) {
+        let temp = tempfile::tempdir().unwrap();
+        let data = temp.path().to_str().unwrap();
+        crate::auth::user_data::provision_user_data(data, user).unwrap();
+        let db = db::pool::DbPoolManager::new(data.into(), 1, Duration::from_secs(60), 1);
+        (temp, db)
+    }
+
+    async fn remove(db: &db::pool::DbPoolManager, user: &str, anchor: Option<String>) {
+        db::pool::with_user_db(db, user, move |conn| {
+            conn.execute("INSERT INTO chat_history(identity,account,room,name,network,receiver,shared,latest,cutoff,anchor,active)
+                VALUES (?,'main','!room:example.com','','matrix','',1,0,10,?,0)", params![ALICE,anchor])
                 .map(|_| ()).map_err(|e| e.to_string())
         }).await.unwrap();
+    }
 
+    async fn shown(db: &db::pool::DbPoolManager, user: &str, events: &[&str]) -> Vec<String> {
+        let events = serde_json::to_string(events).unwrap();
+        let rooms = db::pool::with_user_db(db, user, move |conn| read_rooms(conn, ALICE, None, Some(&events))).await.unwrap();
+        let mut shown: Vec<_> = rooms["!room:example.com"].events.iter().cloned().collect();
+        shown.sort();
+        shown
+    }
+
+    #[tokio::test]
+    async fn anchor_follows_the_live_end_of_the_room() {
+        // Synapse answers an identical /sync request from a cache for two
+        // minutes (caches.sync_response_cache_duration), so a stream token
+        // read twice can be the same stale one and miss $m1 here. The mock
+        // cannot reproduce that cache: it checks that the anchor comes from
+        // the live end of /messages, which is not cached.
+        let hs = homeserver("join").await;
+        hs.send([message("$m0", 1)]);
+        assert_eq!(anchor(&hs.room()).await.unwrap(), "$m0");
+        hs.send([message("$m1", 2)]);
+        assert_eq!(anchor(&hs.room()).await.unwrap(), "$m1");
+    }
+
+    #[tokio::test]
+    async fn history_position_hides_future_dated_events_and_accepts_late_arrivals() {
+        const USER: &str = "position-test";
+        let (_temp, db) = user_db(USER);
+        let hs = homeserver("join").await;
+        let room = hs.room();
+        hs.send([message("$older", 1), message("$future", 9000)]);
+        let stop = anchor(&room).await.unwrap();
+        assert_eq!(stop, "$future");
+        remove(&db, USER, Some(stop)).await;
+
+        // Nothing new: one small request, nothing shown.
+        let before = hs.requests.load(Ordering::SeqCst);
+        assert!(refresh_with_db(&db, USER, &room, "main", None).await.unwrap());
+        assert_eq!(hs.requests.load(Ordering::SeqCst), before + 1);
+
+        hs.send([message("$late", 2)]);
         assert!(live_with_db(&db, USER, &room, "main", "$late", 2, (10, true)).await.unwrap());
         assert!(!live_with_db(&db, USER, &room, "main", "$future", 9000, (10, true)).await.unwrap());
-        let rooms = db::pool::with_user_db(&db, USER, |conn| read_rooms(conn, "@alice:example.com", None, None)).await.unwrap();
-        let history = rooms.get(room_id.as_str()).unwrap();
+        let rooms = db::pool::with_user_db(&db, USER, |conn| read_rooms(conn, ALICE, None, None)).await.unwrap();
+        let history = rooms.get("!room:example.com").unwrap();
         assert!(visible(Some(history), Some("$late")));
         assert!(!visible(Some(history), Some("$future")));
         assert!(!visible(Some(history), Some("$older")));
         assert_eq!(history.latest.as_deref(), Some("$late"));
 
-        db::pool::with_user_db(&db, USER, |conn| {
-            conn.execute("UPDATE chat_history SET cursor='cut',anchor='$missing'", [])
-                .map(|_| ()).map_err(|e| e.to_string())
-        }).await.unwrap();
-        let error = refresh_with_db(&db, USER, &room, "main", Some("$older")).await.unwrap_err();
-        assert_eq!(error, "Chat history anchor was not found");
-        let still_hidden = db::pool::with_user_db(&db, USER, |conn| {
-            read_rooms(conn, "@alice:example.com", None, Some(r#"["$older","$future"]"#))
-        }).await.unwrap();
-        assert!(still_hidden[room_id.as_str()].events.is_empty());
-        server.abort();
+        // The second scan stops at the first one's newest event.
+        hs.send([message("$next", 3)]);
+        assert!(refresh_with_db(&db, USER, &room, "main", Some("$next")).await.unwrap());
+        assert_eq!(shown(&db, USER, &["$older", "$future", "$late", "$next"]).await, ["$late", "$next"]);
     }
+
+    #[tokio::test]
+    async fn history_scan_crosses_pages_back_to_the_anchor() {
+        const USER: &str = "pages-test";
+        let (_temp, db) = user_db(USER);
+        let hs = homeserver("join").await;
+        let room = hs.room();
+        hs.send((0..250).map(|i| message(&format!("$old{i}"), i)));
+        remove(&db, USER, Some(anchor(&room).await.unwrap())).await;
+        hs.send((0..130).map(|i| message(&format!("$new{i}"), 1000 + i)));
+        assert!(refresh_with_db(&db, USER, &room, "main", Some("$new129")).await.unwrap());
+        let ids: Vec<String> = (0..250).map(|i| format!("$old{i}")).chain((0..130).map(|i| format!("$new{i}"))).collect();
+        let ids: Vec<&str> = ids.iter().map(String::as_str).collect();
+        let shown = shown(&db, USER, &ids).await;
+        assert_eq!(shown.len(), 130);
+        assert!(shown.iter().all(|id| id.starts_with("$new")));
+    }
+
     #[test]
     fn provisional_events_stay_hidden_until_the_room_anchor_is_reached() {
         let conn = db::pool::open_test_db();
         let identity = "@alice:example.com";
         let room = "!room:example.com";
-        conn.execute("INSERT INTO chat_history(identity,account,room,name,network,receiver,shared,latest,cutoff,cursor,anchor,active)
-            VALUES (?,'main',?,'','matrix','',1,0,10,'cut','$old',0)", params![identity,room]).unwrap();
+        conn.execute("INSERT INTO chat_history(identity,account,room,name,network,receiver,shared,latest,cutoff,anchor,active)
+            VALUES (?,'main',?,'','matrix','',1,0,10,'$old',0)", params![identity,room]).unwrap();
         db::chat_index::clear_history(&conn, "main", room).unwrap();
-        let scan = Scan { end: "high".into(), newest: Some("$late".into()) };
+        let scan = Scan { newest: Some("$late".into()) };
         record_page(&conn, identity, room, &[("$late".into(), Some(2), 1)], &scan, Some("more")).unwrap();
         assert!(read_rooms(&conn, identity, None, None).unwrap()[room].latest.is_none());
         assert!(!visible(read_rooms(&conn, identity, None, Some(r#"["$late"]"#)).unwrap().get(room), Some("$late")));
