@@ -53,8 +53,9 @@ More in [other accounts](other-accounts.md).
   folders, shows none; only a connected account is ever named (an `X-Rave-Fetched-From` header in
   mail delivered directly is ignored unless it names one).
 - Each address sends through its own account's SMTP server, or one you choose.
-- Import a whole Gmail account once: All Mail with labels as tags, in the background within
-  Gmail's daily limit, with an estimate first, progress on the card, Stop and Resume.
+- Import a whole account once: Gmail's All Mail with labels as tags, or every folder of any
+  other IMAP account (you pick the folders; Trash and Junk only when ticked), in the background
+  within a daily download limit, with an estimate first, progress on the card, Stop and Resume.
 - Optional cleanup at the source after N days, off by default and with a preview first.
 
 <p align="center">
@@ -158,6 +159,30 @@ More in [attachment search](attachment-search.md).
   when the server's full-text search added hits of its own to the results, *Select all N
   matching* is not offered. A job takes up to 100,000 messages; one job runs at a time (tag jobs
   included). Not in the demo.
+- *Empty Trash and Junk automatically* (Settings → Accounts, the mailbox card): a period for each
+  folder, Off (the default), 7, 14, 30, 60 or 90 days. Once a day, messages that have been in the
+  folder longer than that are deleted for good, on any IMAP server. The age counts from when the
+  message was put in the folder where the server records that (Dovecot's save date, `SAVEDATE`),
+  else from its received date: there an old message moved to the Trash today can go at the next
+  run, and Settings says so. Only the folder the server marks as Trash or Junk, or the one with a
+  common whole name (*Trash*, *Junk*, *Spam*, ...) when none is marked; with none or more than one
+  that folder is skipped, never another one (never the Inbox). Only the messages found are
+  removed, by UID: other mail marked deleted in the folder stays (a server without UIDPLUS gets the
+  folder skipped while any is). Before a folder is turned on or its period shortened, Settings
+  counts the messages that would go right away, per folder (zero too), and saving asks first when
+  any would; turning it off or lengthening needs no count. The server takes a folder turned on or
+  shortened only after that count, and a change from a page showing old settings (another window)
+  is refused and the page shows the current ones. By received date a message stays a day longer
+  (servers compare that date in the message's own time zone). A removal that fails after
+  marking the messages takes the marks off again, and a server clock far ahead of the last run
+  and of the newest mail deletes nothing. Under the setting, the last run's
+  outcome per folder; a folder that failed is tried again within the hour. With no Rave window
+  open it runs as long as Rave keeps your login for work in the background (the same as for push
+  and scheduled mail), otherwise at your next sign-in. For [connected accounts](other-accounts.md),
+  mail expiring from the Trash counts as deleted on purpose, as when you empty the Trash, so
+  cleanup and *Delete at the source too* follow it (with their usual exceptions); mail expiring
+  from Junk does not, so a message wrongly in Junk never takes its original at the source with it.
+  Not in the demo.
 - A long subject in the reading pane is cut at two lines; a click or tap unfolds it.
 - After Delete or Junk the reader opens the next message, or with Settings → Reading → *After
   Delete or Junk* set to *Return to message list*, goes back to the list with nothing open (also
@@ -454,10 +479,43 @@ Your chats next to your mail, in the same app. The full guide: [Chat](chat.md).
   "does not contain"), `has:attachment` the attachment check, and free text "subject or body
   contains" per word (a condition Rave's own filters check, on the subject and the preview); folders, dates, read state, tags, attachment names and invitations have no filter
   equivalent and are listed as not used. *Filter messages like this* in a message's ⋯ menu starts
-  with its sender, or anyone at the sender's domain. *Also apply to the N messages that match now*
+  with its sender, or anyone at the sender's domain. Such a rule (and one from a filter
+  suggestion) is named after what it does
+  (*From @example.com → tag Receipts*) until you type a name, goes before the other rules (in a
+  server-side Sieve script after *Spam senders*), and stops further rules when it moves or deletes
+  (unless you untick it). The editor warns when a rule above already moves the same messages or
+  stops further rules for them. *Also apply to the N messages that match now*
   runs the new rule over the mail already there as a job with progress, Stop and Undo for the move
-  (forwarding only for new mail). A rule Sieve cannot hold (body, subject-or-body or regex conditions, tags) says
+  (forwarding only for new mail). It takes only what the filter would have seen on arrival: mail in
+  the inbox (and in the folder the search names with `in:`), never Sent, Drafts, Archive or other
+  folders, and never mail from your own addresses. "From contains" looks at the sender's name as
+  well as the address, so a filter from `from:"Alice Smith"` files Alice's later mail; "is",
+  "starts with" and "ends with" compare the address. When your filters also run on the mail
+  server (ManageSieve), the editor warns when a rule the server runs would file the mail before a
+  rule only Rave can run sees it, wherever that rule is in the list; with *Stop processing further
+  rules* ticked it says when a rule below forwards or answers mail. Filters made first go below
+  the *Spam senders* rule and spam tests at the top of a server-side script. If the mail server
+  does not take the filters (ManageSieve down or refusing the script), Rave runs all of them on new
+  mail until it does. A rule that deletes moves the mail to the Trash, also in a server-side Sieve
+  script (it was discarded there); a filter's folder with non-ASCII letters (*Räkningar*) is
+  written as such for the server. When the server-side script has changed since Settings listed
+  it (another tab, Roundcube), changing or deleting a rule there says so instead of hitting
+  another rule. A rule Sieve cannot hold (body, subject-or-body or regex conditions, tags) says
   in the editor that it runs only in Rave, while Rave is connected.
+- *Filter suggestions*: when you keep moving mail from the same sender to the same folder (or
+  giving it the same tag), a note after the move asks "You often move mail from X to Y. Create a
+  filter?" *Create filter* opens the editor with the sender (or its domain) and the move or tag,
+  and *Also apply to existing messages* on offer; *Not for this sender* and *Never ask* turn it
+  down. It takes at least 3 times to the same place within 30 days, and that place at least 80 % of
+  where that sender's mail went (folders and tags are counted apart). A whole domain is suggested
+  when at least 2 of its senders go there, never for webmail domains (gmail.com, outlook.com,
+  hotmail, yahoo, icloud.com, proton.me, gmx, web.de, …). Not when a filter with that sender or
+  domain and that action exists, and at most once a week per sender. Only your own moves into your
+  own folders and the tags you add count: not Archive, Delete, Junk or the Inbox, not mail from
+  your own addresses or moved out of Sent or Drafts (and never anyone at your own domain), not filters,
+  *Select all N matching* jobs or AI agents. The counts stay in your own database, per sender, for
+  90 days. Settings → Filters has the *Suggest filters* switch (off forgets the counts) and the
+  senders and domains you turned down, each with Undo.
 - Filters an AI agent made are marked *agent* in the list; agents can make filters that only file
   and tag, and change or delete only those ([MCP](mcp.md#filters)).
 - A vacation reply with a subject, a message, optional dates and how often one sender gets it.

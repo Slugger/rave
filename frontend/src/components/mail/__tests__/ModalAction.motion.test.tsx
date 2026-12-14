@@ -195,6 +195,7 @@ vi.mock("@/hooks/useIdentities", () => ({
   useIdentities: () => ({ data: [] }),
 }));
 
+vi.mock("@/hooks/useMyAddresses", () => ({ useMyAddresses: () => new Set(["me@example.com"]) }));
 vi.mock("@/hooks/useReplyIdentity", () => ({
   useReplyIdentity: () => () => null,
 }));
@@ -428,7 +429,7 @@ describe("Modal and action motion transitions", () => {
     mockUiState.effectiveAnimationMode = "medium";
     const { rerender } = render(<AddAccountModal open onClose={vi.fn()} />);
 
-    expect(screen.getByTestId("add-account-overlay-transition")).toBeTruthy();
+    expect(screen.getByTestId("dialog-overlay-transition")).toBeTruthy();
     expect(screen.getByTestId("add-account-content-transition")).toBeTruthy();
 
     rerender(<AddAccountModal open={false} onClose={vi.fn()} />);
@@ -436,14 +437,14 @@ describe("Modal and action motion transitions", () => {
 
     mockUiState.effectiveAnimationMode = "off";
     rerender(<AddAccountModal open onClose={vi.fn()} />);
-    expect(screen.queryByTestId("add-account-overlay-transition")).toBeNull();
+    expect(screen.queryByTestId("dialog-overlay-transition")).toBeNull();
   });
 
   it("applies CreateFolderDialog transitions and keeps static off-mode path", () => {
     mockUiState.effectiveAnimationMode = "medium";
     const { rerender } = render(<CreateFolderDialog open onClose={vi.fn()} />);
 
-    expect(screen.getByTestId("create-folder-overlay-transition")).toBeTruthy();
+    expect(screen.getByTestId("dialog-overlay-transition")).toBeTruthy();
     expect(screen.getByTestId("create-folder-content-transition")).toBeTruthy();
 
     rerender(<CreateFolderDialog open={false} onClose={vi.fn()} />);
@@ -459,7 +460,7 @@ describe("Modal and action motion transitions", () => {
     mockUiState.commandPaletteOpen = true;
     const { rerender } = render(<CommandPalette />);
 
-    expect(screen.getByTestId("command-palette-overlay-transition")).toBeTruthy();
+    expect(screen.getByTestId("dialog-overlay-transition")).toBeTruthy();
     expect(screen.getByTestId("command-palette-content-transition")).toBeTruthy();
 
     mockUiState.commandPaletteOpen = false;

@@ -115,10 +115,12 @@ Options:
   any incoming mail. Without LMTP, mail goes straight into Inbox (spam into Junk), and server-side
   filters do not run on it.
 - **Existing mail**: *Only new mail* (the default: only mail that arrives from now on is fetched),
-  *The last N days* (mail of the last N days is fetched once, skipping what this mailbox already
-  has, matched by Message-ID; what you want when moving from another fetching setup), or, for
-  Gmail, *The whole account* (see [Importing a whole Gmail account](#importing-a-whole-gmail-account);
-  it is never preselected, and starts only after its estimate on the account's card).
+  *The last N days* (the inbox's mail of the last N days is fetched once, skipping what this
+  mailbox already has, matched by Message-ID; what you want when moving from another fetching
+  setup), or *The whole account* (every folder, see [Importing a whole Gmail
+  account](#importing-a-whole-gmail-account) and [Importing a whole account from another
+  server](#importing-a-whole-account-from-another-server); it is never preselected, and starts only
+  after its estimate on the account's card).
 - **Clean up at the source, keep N days**: see below. Off by default; 7 days is suggested.
 - **Deliver to folder**: fetched mail goes into this folder here (e.g. "Work") instead of the
   Inbox, by IMAP APPEND; the folder is made if it is missing. Spam from the source still goes to
@@ -312,7 +314,10 @@ at the source too](#delete-at-the-source-too). The first run is a day after the 
     here (same Message-ID, sender, Date and about the same size, in any folder, Trash included)
     or you deleted it here on purpose: deleted for good in Rave (*Delete forever*, emptying the
     Trash, deleting a folder), or it went from the Trash here (emptied or expired by the server or
-    another mail program). Rave records those deletions for fetched mail (V071). Or, when the
+    another mail program, or by [Empty Trash and Junk automatically](features.md#reading-and-writing)).
+    Rave records those deletions for fetched mail (V071). Mail that went from Junk here (expired
+    by that setting, or deleted by another mail program) is not a deliberate deletion: a message
+    wrongly taken for spam never takes its original at the source with it. Or, when the
     ledger does not have it,
   - the mailbox here has a copy with the same Message-ID, **and** the same sender, the same Date
     and about the same size. Mail you sent yourself counts only with its copy in Sent here. A
@@ -355,8 +360,8 @@ at the source too](#delete-at-the-source-too). The first run is a day after the 
   send through them from Rave (below). Rave saves its own copy in Sent here with the same
   Message-ID, so cleanup recognises those copies as present here.
 
-- **Imported mail is never cleaned up.** Mail that [Import the whole
-  account](#importing-a-whole-gmail-account) brought (or looked at and found here) is listed as
+- **Imported mail is never cleaned up.** Mail that *Import the whole account*
+  ([Gmail](#importing-a-whole-gmail-account), [other servers](#importing-a-whole-account-from-another-server)) brought (or looked at and found here) is listed as
   "kept: brought by an import": its ledger result `import` is not a delivered one, and the
   copy-here rule leaves out every Message-ID an import has. Removing the archive at Gmail after an
   import is a separate, confirmed action: [Remove imported mail at the
@@ -396,7 +401,8 @@ deleting at the source is not something to find out about afterwards.
 
 - **What counts**: a fetched message you delete for good here: *Delete forever*, emptying the
   Trash, deleting a folder, or gone from the Trash here (emptied or expired by the server or
-  another mail program), with no copy of it left here. Only deletions from when you turned it on
+  another mail program, or by *Empty Trash and Junk automatically*), with no copy of it left here.
+  Mail that went from Junk here, also by that setting, never counts. Only deletions from when you turned it on
   count; mail deleted before stays at the source, as it did. Mail that was already in the Trash
   here when you turned it on stays at the source too, also when the Trash is emptied later: it
   was put there before you chose this (Rave notes those messages when the setting is saved, from
@@ -505,11 +511,79 @@ ongoing fetch of new mail.
 
 **What is not imported**: chats, drafts, snoozes, the Important marker, label colours (not
 available over IMAP), Gmail's filters, inbox categories as such (they become tags on mail in
-Archive), and anything changed in Gmail after a message was imported. Other providers than Gmail
-are not offered the import; copy their old mail with `imapsync` (see the stack's README).
+Archive), and anything changed in Gmail after a message was imported. Other providers are
+imported folder by folder: see the next section.
 
 **Summary**: when it is done the card lists what was imported, what was here already, drafts
 skipped, mail too large, and failures with the latest reasons.
+
+### Importing a whole account from another server
+
+For every other IMAP server (Outlook / Microsoft 365, Yahoo, iCloud, Fastmail, Proton Mail
+Bridge, Dovecot, your hosting provider) *The whole account* imports the account **folder by
+folder** ([#97](https://github.com/henrikekblad/rave/issues/97)). It works like the
+Gmail import above (background job, Stop and Resume, the daily download budget, quiet import, the
+progress and summary on the card, nothing twice); what differs:
+
+- **The folders.** Before it starts, the card lists the account's folders with their number of
+  messages and the folder each goes to here, each with a tick box:
+  - the inbox goes to the **Inbox**; **Sent**, **Archive**, **Junk** and **Trash** go to the folders
+    here with the same use, found by their SPECIAL-USE mark (`\Sent`, `\Archive`, ...) or, on servers
+    without it, by a well-known name (`Sent Items`, `Deleted Messages`, `INBOX.Junk`, `Skickat`, ...);
+  - every other folder goes to a folder of the **same name** here, made when it is missing, with
+    its hierarchy (`Work/Clients`) and its name as it is (`Räkningar`). Servers that keep every
+    folder under the inbox (`INBOX.Work`, cPanel and Courier) get their folders at the top here
+    (unless the account also has a `Work` at the top: then `INBOX/Work` stays a folder of its own); a
+    folder under a special one goes under that one's folder here (`Sent Items/2019` → `Sent/2019`);
+  - **Trash and Junk are not ticked** (tick them to bring them in), nor a second folder with such a
+    name (`Deleted Messages` beside `Trash`), folders under them (deleted folders live under the
+    trash), or a folder that would land in the Trash or Junk here; **Drafts are never imported**
+    (they are counted); virtual folders that show mail of the others (`\All`, `\Flagged`) are left
+    out.
+  - *Put the account's own folders under* (optional, e.g. `Old mail`) puts the folders without a
+    special use under one folder here, so they do not mix with folders of the same name that are
+    here already. Without it, a folder that is here already gets the imported mail too.
+
+  The estimate (messages, size, days at the daily limit, room here) follows the ticks. The choice
+  is kept with the import; a folder made at the source later is imported when it is not Trash or
+  Junk.
+- **Order**: the inbox first, then Sent, Archive, the other folders, Junk and Trash; each folder
+  newest first, then once more for mail filed there while it ran. The inbox's new mail is left to
+  the ongoing fetch.
+- **Nothing twice**: Rave keeps, per source folder, which messages it looked at (by the folder's
+  UIDVALIDITY and the message's UID), with the Message-ID, size and Date as a cross-check. A folder
+  the server renumbers (a new UIDVALIDITY) is gone through again, and what was imported before is
+  recognised by that cross-check. As for Gmail, a message is also skipped when the ongoing fetch
+  or *The last N days* already brought it (mail without a Message-ID too, by its place in the
+  inbox), when a matching copy is here, or when you deleted it here on purpose.
+- **Labels**: on servers where one message can be in several folders (Fastmail, Proton Mail
+  Bridge) it comes into each of its folders here, unless the server says they are one message
+  (OBJECTID, RFC 8474): then once, into the first folder.
+- **Flags and keywords**: read, starred and answered carry over, and so do the keywords other mail
+  programs use as tags (Thunderbird's `$label1`–`$label5`, Apple Mail's and others' own), in
+  folders here that take new keywords; the card says when some do not. The original arrival time
+  is kept. Each imported message gets `X-Rave-Fetched-From:` and `X-Rave-Import-Id:` headers at the
+  top (the second, keyed with a secret of this server per user and account, finds a message here
+  again after a crash between storing it and recording it).
+- **Read-only at the source**: folders are opened with EXAMINE and messages read with BODY.PEEK;
+  nothing is marked read, moved or deleted there. Messages marked deleted there (by a mail program
+  that removes them later) are not imported; the summary counts them, and one undeleted there is
+  imported by a later run.
+- **Limits**: the same `FETCH_IMPORT_DAILY_MB` budget. When the server throttles (Outlook's and
+  Yahoo's limits) or has too many connections open for the account (`[LIMIT]`, `[INUSE]`,
+  "Too many connections", Dovecot's `mail_max_userip_connections`), the import waits 5 minutes,
+  then 10, up to 2 hours. A single message the server answers that way every time (Exchange's
+  "Server Unavailable. 15" for a damaged item) is recorded as failed after four such answers in a
+  row, and the import goes on.
+- **Folders left out**: a folder the server will not open for now (`[UNAVAILABLE]`, `[INUSE]`,
+  `[SERVERBUG]`, a connection limit) is waited for and tried again. A folder it refuses for good
+  (`[NOPERM]`, `[CANNOT]`, or the same refusal without a reason on three runs in a row), and a
+  folder that cannot be made here, is left out; the card then says *Not everything was imported*
+  and lists those folders with the reason, also once the import is done. *Import again* tries them
+  again. A folder deleted at the source while the import runs is simply passed.
+
+`imapsync` (see the stack's README) remains an alternative for a one-off copy into Rave's mail
+server, e.g. for servers Rave cannot log in to with IMAP.
 
 #### Remove imported mail at the source
 
@@ -713,7 +787,7 @@ GreenMail test account fails; real servers (Gmail, Outlook, Dovecot, ...) send t
 | `FETCH_MAX_MESSAGE_MB` | `50` | Larger messages are not fetched (they stay at the source). |
 | `FETCH_MAX_ACCOUNTS` | `10` | Most other accounts per user. |
 | `FETCH_MAX_PARALLEL_DOWNLOADS` | `4` | Message bodies fetched at once, server-wide. |
-| `FETCH_IMPORT_DAILY_MB` | `2048` | *Import the whole account*: the most downloaded from one account in 24 hours (import and ongoing fetch together). Gmail allows about 2500 MB a day. |
+| `FETCH_IMPORT_DAILY_MB` | `2048` | *Import the whole account* (Gmail and other servers): the most downloaded from one account in 24 hours (import and ongoing fetch together). Gmail allows about 2500 MB a day. |
 | `LMTP_HOST` | none | Deliver fetched mail over LMTP to this host (recommended; see above). |
 | `LMTP_PORT` | `24` | |
 | `LMTP_RECIPIENT` | `{login}` | The LMTP recipient: `{login}` (the user's login), `{local}` (before the @). |

@@ -16,8 +16,10 @@
 //!   most 100 (default 20). Every room the index holds is searched, muted
 //!   and low-priority ones too.
 //! - `GET /chat/search/status` → `{rooms_total, rooms_done, percent,
-//!   messages, pending_decrypt, pending_files, done}`: how far history has
-//!   been read into the index.
+//!   messages, pending_decrypt, pending_files, history_scans, done}`: how
+//!   far history has been read into the index; `history_scans` counts removed
+//!   conversations still scanning for where their removal ends (their new
+//!   messages show when that is done).
 
 use axum::extract::Query;
 use axum::response::{IntoResponse, Response};
@@ -88,7 +90,7 @@ pub async fn search(
     let (mut hits, mut total) = if mail_only || !engine.has_chat_index(&user) {
         (Vec::new(), 0)
     } else {
-        tokio::task::spawn_blocking(move || engine.open_chat_index(&user)?.search(&query))
+        crate::matrix::timing::phase("index", tokio::task::spawn_blocking(move || engine.open_chat_index(&user)?.search(&query)))
             .await
             .map_err(|e| AppError::InternalError(e.to_string()))?
             .map_err(AppError::InternalError)?
@@ -102,7 +104,7 @@ pub async fn search(
             let events: Vec<_> = hits.iter().filter(|hit| hit.account == account)
                 .map(|hit| hit.event_id.clone()).collect();
             if events.is_empty() { continue }
-            match crate::matrix::history::for_events(&session.user_hash, &client.client, events).await {
+            match crate::matrix::timing::phase("history", crate::matrix::history::for_events(&session.user_hash, &client.client, events)).await {
                 Ok(histories) => hits.retain(|hit| hit.account != account
                     || crate::matrix::history::visible(histories.get(&hit.room), Some(&hit.event_id))),
                 Err(error) => {
@@ -180,6 +182,7 @@ pub async fn status(
         "messages": messages,
         "pending_decrypt": progress.pending_decrypt,
         "pending_files": progress.pending_files,
+        "history_scans": progress.history_scans,
         "done": done,
     }))
     .into_response())

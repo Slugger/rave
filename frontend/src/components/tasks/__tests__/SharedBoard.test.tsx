@@ -7,12 +7,14 @@ import { ApiRequestError } from "@/lib/apiErrors";
 import { applyBoardUpdate } from "@/hooks/useBoards";
 import type { Board, BoardMembers, TaskChange, TaskList, TaskListShared } from "@/types/task";
 import { TasksPanel } from "../TasksPanel";
+import { expectFocusTrapped, expectModalDialog, expectNoAxeViolations } from "@/test/dialog";
 
 const api = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn(), put: vi.fn(), patch: vi.fn(), del: vi.fn() }));
 vi.mock("@/lib/api", () => ({ apiGet: api.get, apiPost: api.post, apiPut: api.put, apiPatch: api.patch, apiDelete: api.del }));
 const toast = vi.hoisted(() => Object.assign(vi.fn(), { success: vi.fn(), error: vi.fn(), warning: vi.fn(), info: vi.fn() }));
 vi.mock("sonner", () => ({ toast }));
-vi.mock("@/hooks/useIsMobile", () => ({ useIsMobile: () => false }));
+const env = vi.hoisted(() => ({ mobile: false }));
+vi.mock("@/hooks/useIsMobile", () => ({ useIsMobile: () => env.mobile }));
 
 const all = { priority: true, due_time: true, reminders: true };
 const shared = (over: Partial<TaskListShared> = {}): TaskListShared => ({
@@ -169,6 +171,7 @@ function setup(s: TaskListShared, can_write = true, invites: unknown[] = [], cha
 describe("shared boards", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    env.mobile = false;
     cardAssignees = [];
     cardChange = null;
     otherCard = false;
@@ -231,6 +234,39 @@ describe("shared boards", () => {
     fireEvent.click(screen.getByTestId("board-mark-seen"));
     await waitFor(() => expect(screen.getAllByTestId("board-card")).toHaveLength(2));
     expect(screen.queryByTestId("board-filter-changed")).toBeNull();
+  });
+
+  it("on a phone shows the changed cards' count and Mark all read above the cards, only while some are changed", async () => {
+    env.mobile = true;
+    cardChange = { new: true, assigned: false, moved_from: null, comments: 0, edited: false, by: "@bo:chat.example.com", agent: false, at: 1 };
+    otherCard = true;
+    api.post.mockResolvedValue({ seen: true });
+    setup(shared({ changed: 1 }));
+    const pill = await screen.findByTestId("board-changed-pill");
+    // No column heading with its own changed badge, no toolbar button: the pill.
+    expect(screen.queryByTestId("column-changed")).toBeNull();
+    expect(screen.queryByTestId("board-mark-seen")).toBeNull();
+    const only = within(pill).getByRole("button", { name: "1 changed card, show only changed cards" });
+    expect(only.textContent).toBe("1 changed");
+    fireEvent.click(only);
+    expect(only.getAttribute("aria-pressed")).toBe("true");
+    await waitFor(() => expect(screen.getAllByTestId("board-card").map((c) => c.dataset.card)).toEqual(["c1"]));
+    cardChange = null;
+    fireEvent.click(within(pill).getByRole("button", { name: "Mark all read" }));
+    await waitFor(() => expect(api.post).toHaveBeenCalledWith("/tasks/lists/9/seen", {}));
+    // All seen: the pill goes, the Changed filter with it, every card is back.
+    await waitFor(() => expect(screen.queryByTestId("board-changed-pill")).toBeNull());
+    expect(screen.queryByTestId("card-change")).toBeNull();
+    expect(screen.getAllByTestId("board-card")).toHaveLength(2);
+  });
+
+  it("on a phone shows no Mark all read when nothing changed", async () => {
+    env.mobile = true;
+    otherCard = true;
+    setup(shared());
+    await waitFor(() => expect(screen.getAllByTestId("board-card")).toHaveLength(2));
+    expect(screen.queryByTestId("board-changed-pill")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Mark all read" })).toBeNull();
   });
 
   it("opens with Changed on when the Tasks icon asked for it", async () => {
@@ -341,6 +377,9 @@ describe("shared boards", () => {
     });
     fireEvent.click(await screen.findByRole("button", { name: "New shared board" }));
     const dialog = await screen.findByTestId("new-board-dialog");
+    await waitFor(() => expectModalDialog(dialog, { name: "New shared board" }));
+    expectFocusTrapped(dialog);
+    await expectNoAxeViolations(dialog);
     expect(within(dialog).getByTestId("board-privacy").textContent).toBe("Shared with people on this Rave server.");
     fireEvent.change(within(dialog).getByRole("textbox", { name: "Board name" }), { target: { value: "Holiday" } });
     fireEvent.change(within(dialog).getByRole("textbox", { name: "Find people or type a Matrix ID" }), { target: { value: "bo" } });
@@ -378,6 +417,10 @@ describe("shared boards", () => {
     api.put.mockResolvedValue({ status: "ok" });
     fireEvent.click(await screen.findByTestId("board-people"));
     const dialog = await screen.findByTestId("board-sharing-dialog");
+    await within(dialog).findByRole("combobox", { name: "Role of Bo" });
+    expectModalDialog(dialog, { name: /Garden/ });
+    expectFocusTrapped(dialog);
+    await expectNoAxeViolations(dialog);
     fireEvent.change(await within(dialog).findByRole("combobox", { name: "Role of Bo" }), { target: { value: "viewer" } });
     await waitFor(() => expect(api.put).toHaveBeenCalledWith("/tasks/lists/9/members/%40bo%3Achat.example.com", { role: "viewer" }));
     fireEvent.click(within(dialog).getByRole("switch", { name: "Change notices in the chat" }));
@@ -414,6 +457,9 @@ describe("sharing a list", () => {
     api.post.mockResolvedValue({ list: { ...boardList(shared({ sharing: { sent: 0, total: 3 } })), id: 1 }, copied: false });
     fireEvent.click(await screen.findByTestId("share-list"));
     const dialog = await screen.findByTestId("share-list-dialog");
+    await waitFor(() => expectModalDialog(dialog, { name: /Tasks/ }));
+    expectFocusTrapped(dialog);
+    await expectNoAxeViolations(dialog);
     expect((within(dialog).getByRole("textbox", { name: "Board name" }) as HTMLInputElement).value).toBe("Tasks");
     expect(within(dialog).getByText(/The list becomes a shared board/)).toBeDefined();
     expect(within(dialog).getByText("Done tasks left out move to a list of your own, “Tasks (done)”.")).toBeDefined();

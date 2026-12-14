@@ -1,11 +1,11 @@
 "use client";
 
 import { useEffect, useRef, useState, useSyncExternalStore, type FormEvent } from "react";
-import { Dialog } from "radix-ui";
 import QRCode from "react-qr-code";
-import { AlertTriangle, Check, CheckCircle2, Circle, ExternalLink, Loader2, Smartphone, X } from "lucide-react";
+import { AlertTriangle, Check, CheckCircle2, Circle, ExternalLink, Loader2, Smartphone } from "lucide-react";
 import { useQueryClient } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
+import { Dialog } from "@/components/ui/Dialog";
 import { Input } from "@/components/ui/input";
 import {
   bridgeLoginKey,
@@ -23,7 +23,19 @@ import { networkName } from "@/lib/chat";
 import { useTranslations } from "@/lib/i18n";
 import type { BridgeCookiesParams, BridgeInputAttachment, BridgeInputField, BridgeStep, ChatBridge } from "@/types/chat";
 import { NetworkIcon } from "@/components/chat/NetworkIcon";
-import { COOKIE_HINTS, cookiesHost, cookiesUrl, fieldDefault, FLOW_NOTES, loginFlows, NO_APP_SIGN_IN, PHONE_NETWORKS, UNOFFICIAL_NETWORKS } from "./bridgeNetworks";
+import {
+  COOKIE_HINTS,
+  cookiesHost,
+  cookiesUrl,
+  fieldDefault,
+  FLOW_NOTES,
+  loginFlows,
+  NO_APP_SIGN_IN,
+  PHONE_NETWORKS,
+  SLACK_API_FILTER,
+  splitFlows,
+  UNOFFICIAL_NETWORKS,
+} from "./bridgeNetworks";
 import { fieldLabelClass, inputClass } from "./SettingsUi";
 
 export function WhatsAppWarning() {
@@ -266,6 +278,11 @@ function AppSignIn({
   );
 }
 
+/** What to type in the developer tools' filter box, set apart from the text. */
+function filterCode(chunks: React.ReactNode) {
+  return <code className="rounded bg-muted px-1 font-mono text-foreground">{chunks}</code>;
+}
+
 /**
  * The cookie sign-in without a webview: the user signs in on the network's
  * site in their own browser, copies a request from the developer tools and
@@ -355,12 +372,13 @@ function CookiesStep({
               <ExternalLink className="size-3" aria-hidden />
             </a>
           )}
+          {hint && <span className="mt-0.5 block">{t(hint)}</span>}
         </li>
         <li>{t("cookiesStepDevtools")}</li>
-        <li>{t("cookiesStepCopy", { host })}</li>
+        <li data-testid="bridge-cookies-filter">{t.rich("cookiesStepFilter", { host, code: filterCode })}</li>
+        <li>{t("cookiesStepCopy")}</li>
         <li>{t("cookiesStepPaste")}</li>
       </ol>
-      {hint && <p className="text-xs text-muted-foreground">{t(hint, { host })}</p>}
         </>
       )}
       <div>
@@ -450,7 +468,7 @@ function SlackCookieSteps() {
         </a>
       </p>
       <ol className="list-decimal space-y-1.5 pl-5 text-xs text-muted-foreground">
-        <li>{t("cookiesSlackDevtools")}</li>
+        <li data-testid="bridge-cookies-filter">{t.rich("cookiesSlackDevtools", { host: SLACK_API_FILTER, code: filterCode })}</li>
         <li>{t("cookiesSlackCopy")}</li>
       </ol>
       <details className="text-xs text-muted-foreground">
@@ -662,6 +680,22 @@ export function BridgeLoginDialog({ bridge, onClose }: { bridge: ChatBridge; onC
     input.mutate({ loginId: current.login_id, values });
   };
 
+  const { main: mainFlows, other: otherFlows } = splitFlows(networkId, flows);
+  const flowButton = (f: (typeof flows)[number]) => (
+    <button
+      key={f.id}
+      type="button"
+      onClick={() => choose(f.id)}
+      className="w-full rounded-lg border border-border p-3 text-left transition-colors hover:bg-accent"
+    >
+      <div className="text-sm font-medium">{f.name}</div>
+      {f.description && <div className="mt-0.5 text-xs text-muted-foreground">{f.description}</div>}
+      {FLOW_NOTES[networkId]?.[f.id] && !(appLogin && FLOW_NOTES[networkId][f.id] === "flowNoteSlackEmail") && (
+        <div className="mt-1 text-xs text-amber-600 dark:text-amber-400">{t(FLOW_NOTES[networkId][f.id])}</div>
+      )}
+    </button>
+  );
+
   let body: React.ReactNode;
   if (result === "complete") {
     body = (
@@ -728,58 +762,37 @@ export function BridgeLoginDialog({ bridge, onClose }: { bridge: ChatBridge; onC
           </p>
         )}
         <div className="space-y-2">
-          {flows.map((f) => (
-            <button
-              key={f.id}
-              type="button"
-              onClick={() => choose(f.id)}
-              className="w-full rounded-lg border border-border p-3 text-left transition-colors hover:bg-accent"
-            >
-              <div className="text-sm font-medium">{f.name}</div>
-              {f.description && <div className="mt-0.5 text-xs text-muted-foreground">{f.description}</div>}
-              {FLOW_NOTES[networkId]?.[f.id] && !(appLogin && FLOW_NOTES[networkId][f.id] === "flowNoteSlackEmail") && (
-                <div className="mt-1 text-xs text-amber-600 dark:text-amber-400">{t(FLOW_NOTES[networkId][f.id])}</div>
-              )}
-            </button>
-          ))}
+          {mainFlows.map(flowButton)}
           {flows.length === 0 && <p className="text-sm text-muted-foreground">{t("noMethods")}</p>}
         </div>
+        {otherFlows.length > 0 && (
+          <details className="text-sm" data-testid="bridge-other-methods">
+            <summary className="cursor-pointer select-none text-xs text-muted-foreground">{t("otherWays")}</summary>
+            <div className="mt-2 space-y-2">{otherFlows.map(flowButton)}</div>
+          </details>
+        )}
       </div>
     );
   }
 
   return (
-    <Dialog.Root open onOpenChange={(o) => !o && onClose()}>
-      <Dialog.Portal>
-        <Dialog.Overlay className="fixed inset-0 z-50 bg-black/50 backdrop-blur-sm" />
-        <Dialog.Content
-          data-testid="bridge-login-dialog"
-          className="fixed left-1/2 top-1/2 z-50 max-h-[90vh] w-[calc(100%-2rem)] max-w-md -translate-x-1/2 -translate-y-1/2 overflow-y-auto rounded-xl border border-border bg-background p-6 shadow-2xl"
-        >
-          <Dialog.Title className="mb-1 flex items-center gap-2 text-lg font-semibold">
-            <NetworkIcon network={networkId} className="size-5" />
-            {t("dialogTitle", { network })}
-          </Dialog.Title>
-          <Dialog.Description className="mb-4 text-sm text-muted-foreground">
-            {PHONE_NETWORKS.has(networkId) ? t("dialogDescription", { network }) : t("dialogDescriptionAccount", { network })}
-          </Dialog.Description>
-          <Dialog.Close asChild>
-            <button
-              type="button"
-              aria-label={tc("close")}
-              className="absolute right-4 top-4 rounded-md p-1 text-muted-foreground transition-colors hover:text-foreground"
-            >
-              <X className="size-4" />
-            </button>
-          </Dialog.Close>
-          {!result && (networkId === "whatsapp" || UNOFFICIAL_NETWORKS.has(networkId)) && (
-            <div className="mb-4">
-              <NetworkWarning network={networkId} />
-            </div>
-          )}
-          {body}
-        </Dialog.Content>
-      </Dialog.Portal>
-    </Dialog.Root>
+    <Dialog
+      title={
+        <span className="flex items-center gap-2">
+          <NetworkIcon network={networkId} className="size-5" />
+          {t("dialogTitle", { network })}
+        </span>
+      }
+      description={PHONE_NETWORKS.has(networkId) ? t("dialogDescription", { network }) : t("dialogDescriptionAccount", { network })}
+      onClose={onClose}
+      testId="bridge-login-dialog"
+    >
+      {!result && (networkId === "whatsapp" || UNOFFICIAL_NETWORKS.has(networkId)) && (
+        <div className="mb-4">
+          <NetworkWarning network={networkId} />
+        </div>
+      )}
+      {body}
+    </Dialog>
   );
 }

@@ -415,7 +415,36 @@ pub trait ImapClient: Send + Sync {
     async fn find_uids_by_header(&self, _creds: &ImapCredentials, _folder: &str, _name: &str, _value: &str) -> Result<Vec<u32>, ImapError> {
         Ok(Vec::new())
     }
+
+    /// The messages of `folder` older than `before` (a day, see
+    /// `crate::auto_empty`): counted from when they were put in the folder
+    /// where the server knows that for the folder (SAVEDATE, RFC 8514:
+    /// `SAVEDBEFORE`), else from their INTERNALDATE (`BEFORE`). With
+    /// `remove` they are deleted for good, and only they: `\Deleted` +
+    /// `UID EXPUNGE` of these UIDs (UIDPLUS). A server without UIDPLUS gets
+    /// a plain EXPUNGE only while no other message in the folder is marked
+    /// `\Deleted` (it would go too); otherwise nothing is removed and the
+    /// error is [`EXPIRE_UNSAFE`]. Search and removal share one session, so
+    /// the UIDs cannot have been renumbered in between.
+    async fn expire_before(&self, _creds: &ImapCredentials, _folder: &str, _before: chrono::NaiveDate, _remove: bool) -> Result<Expiry, ImapError> {
+        Err(ImapError::ProtocolError("Not supported".into()))
+    }
 }
+
+/// What [`ImapClient::expire_before`] found (and removed, when asked to).
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Expiry {
+    /// The messages older than the day, ascending.
+    pub uids: Vec<u32>,
+    /// Counted from when they were put in the folder (SAVEDATE); false: from
+    /// their INTERNALDATE.
+    pub by_save_date: bool,
+}
+
+/// The server has no UIDPLUS and other messages in the folder are marked
+/// `\Deleted`: a plain EXPUNGE would remove them as well, so nothing was.
+pub const EXPIRE_UNSAFE: &str =
+    "The mail server cannot remove only these messages (no UIDPLUS) while others in the folder are marked deleted: nothing was removed";
 
 /// Whether a header name or value may go into a SEARCH unquoted.
 fn plain_atom(s: &str) -> bool {
@@ -1474,6 +1503,48 @@ impl ImapClient for RealImapClient {
         Ok(mb.permanent_flags.iter().map(flag_to_string).collect())
     }
 
+    async fn expire_before(&self, creds: &ImapCredentials, folder: &str, before: chrono::NaiveDate, remove: bool) -> Result<Expiry, ImapError> {
+        let mut session = self.cache.acquire(creds, self.transport.imap_connect_host_for(&creds.host), &self.transport.imap_connector).await?;
+        let opened = if remove { session.select(folder).await } else { session.examine(folder).await };
+        let exists = match opened {
+            Ok(mb) => mb.exists,
+            Err(e) => return self.finish(creds, session, Err(e)),
+        };
+        let caps = match session.capabilities().await {
+            Ok(caps) => ExpireCaps { savedate: caps.has_str("SAVEDATE"), uidplus: caps.has_str("UIDPLUS") },
+            Err(e) => return self.finish(creds, session, Err(e)),
+        };
+        let result = if remove {
+            // On its own task: a caller that gives up (the sync cycle's
+            // timeout) does not cut it off between marking and expunging.
+            let task = tokio::spawn(async move {
+                let r = tokio::time::timeout(EXPIRE_REMOVAL_TIMEOUT, expire_selected(&mut session, caps, exists, before, true)).await;
+                (session, r)
+            });
+            match task.await {
+                Ok((s, Ok(r))) => {
+                    session = s;
+                    r
+                }
+                Ok((_, Err(_))) => return Err(ImapError::ProtocolError("Removing old messages timed out".into())),
+                Err(e) => return Err(ImapError::ProtocolError(format!("Removing old messages failed: {e}"))),
+            }
+        } else {
+            expire_selected(&mut session, caps, exists, before, false).await
+        };
+        match result {
+            Ok(found) => {
+                self.cache.release(creds, session);
+                Ok(found)
+            }
+            Err(ExpireFailure::Imap(e)) => self.finish(creds, session, Err(e)),
+            Err(ExpireFailure::Unsafe) => {
+                self.cache.release(creds, session);
+                Err(ImapError::ProtocolError(EXPIRE_UNSAFE.to_string()))
+            }
+        }
+    }
+
     async fn find_uids_by_header(&self, creds: &ImapCredentials, folder: &str, name: &str, value: &str) -> Result<Vec<u32>, ImapError> {
         if !plain_atom(name) || !plain_atom(value) {
             return Ok(Vec::new());
@@ -2009,6 +2080,114 @@ where
     }
 }
 
+/// What the server offers for [`expire_selected`] (CAPABILITY).
+#[derive(Debug, Clone, Copy)]
+struct ExpireCaps {
+    savedate: bool,
+    uidplus: bool,
+}
+
+/// Why [`expire_selected`] failed.
+#[derive(Debug)]
+enum ExpireFailure {
+    Imap(async_imap::error::Error),
+    /// No UIDPLUS, and other messages are marked `\Deleted`: nothing removed.
+    Unsafe,
+}
+
+impl From<async_imap::error::Error> for ExpireFailure {
+    fn from(e: async_imap::error::Error) -> Self {
+        ExpireFailure::Imap(e)
+    }
+}
+
+/// UIDs per STORE / EXPUNGE command, so a scattered set stays a short line.
+const EXPIRE_CHUNK: usize = 500;
+
+/// [`ImapClient::expire_before`] in the folder selected (`exists` messages).
+/// Whether the folder keeps save dates is asked of the folder itself
+/// (`SAVEDATESUPPORTED` on its first message): a server with SAVEDATE may
+/// still have folders without them, and what `SAVEDBEFORE` matches there is
+/// not to be relied on.
+async fn expire_selected<T>(
+    session: &mut async_imap::Session<T>,
+    caps: ExpireCaps,
+    exists: u32,
+    before: chrono::NaiveDate,
+    remove: bool,
+) -> Result<Expiry, ExpireFailure>
+where
+    T: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + std::fmt::Debug + Send,
+{
+    if exists == 0 {
+        return Ok(Expiry::default());
+    }
+    // The received date (INTERNALDATE) is compared by its day in its own
+    // time zone, up to 14 hours off UTC: one day more keeps a message from
+    // going before its time. The save date is the server's own.
+    let received_day = crate::fetch::remote::imap_day(before - chrono::Duration::days(1));
+    let day = crate::fetch::remote::imap_day(before);
+    // Each search fails closed: a refused one (NO/BAD) is an error, never
+    // "no matches". A refused SAVEDATESUPPORTED fails the run rather than
+    // falling back to the received date, which would delete messages moved
+    // to the Trash today but received long ago.
+    let by_save_date = caps.savedate && !session.uid_search("1 SAVEDATESUPPORTED").await?.is_empty();
+    let query = if by_save_date { format!("SAVEDBEFORE {day}") } else { format!("BEFORE {received_day}") };
+    let mut uids: Vec<u32> = session.uid_search(&query).await?.into_iter().collect();
+    uids.sort_unstable();
+    if !remove || uids.is_empty() {
+        return Ok(Expiry { uids, by_save_date });
+    }
+    if !caps.uidplus {
+        let ours: std::collections::HashSet<u32> = uids.iter().copied().collect();
+        // Without knowing what else is marked, a plain EXPUNGE is not safe.
+        let marked = match session.uid_search("DELETED").await {
+            Ok(m) => m,
+            Err(e) if refused(&e) => return Err(ExpireFailure::Unsafe),
+            Err(e) => return Err(e.into()),
+        };
+        if marked.iter().any(|uid| !ours.contains(uid)) {
+            return Err(ExpireFailure::Unsafe);
+        }
+    }
+    // Marked but not expunged yet: unmarked again when the removal fails,
+    // so a `\Deleted` left behind cannot travel with a message moved out of
+    // the folder (or stay once the setting is off) and go with any client's
+    // EXPUNGE.
+    let mut marked: Vec<String> = Vec::new();
+    let removed = async {
+        for chunk in uids.chunks(EXPIRE_CHUNK) {
+            let set = crate::fetch::remote::uid_set(chunk);
+            session.run_command_and_check_ok(format!("UID STORE {set} +FLAGS.SILENT (\\Deleted)")).await?;
+            marked.push(set.clone());
+            if caps.uidplus {
+                session.run_command_and_check_ok(format!("UID EXPUNGE {set}")).await?;
+                marked.clear();
+            }
+        }
+        if !caps.uidplus {
+            session.run_command_and_check_ok("EXPUNGE").await?;
+            marked.clear();
+        }
+        Ok::<(), async_imap::error::Error>(())
+    }
+    .await;
+    if let Err(e) = removed {
+        for set in &marked {
+            if let Err(e2) = session.run_command_and_check_ok(format!("UID STORE {set} -FLAGS.SILENT (\\Deleted)")).await {
+                tracing::warn!(error = %e2, "Empty Trash and Junk: messages stay marked deleted after a failed removal");
+                break;
+            }
+        }
+        return Err(e.into());
+    }
+    Ok(Expiry { uids, by_save_date })
+}
+
+/// How long a removal may take once it started (it runs on when the
+/// caller gives up, so it is not cut off between STORE and EXPUNGE).
+const EXPIRE_REMOVAL_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10 * 60);
+
 /// The server offers neither MOVE nor UIDPLUS.
 pub(crate) const MOVE_UNSUPPORTED: &str =
     "The mail server offers neither MOVE nor UIDPLUS, so messages cannot be moved without risking others: nothing was moved";
@@ -2498,5 +2677,136 @@ mod delete_uids_tests {
         let (r, lines) = delete_against("7", "UID STORE").await;
         assert!(matches!(r, Err(async_imap::error::Error::No(_))));
         assert_eq!(lines, ["UID STORE 7 +FLAGS.SILENT (\\Deleted)"]);
+    }
+}
+
+#[cfg(test)]
+mod expire_tests {
+    use super::{expire_selected, ExpireCaps, ExpireFailure};
+    use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+
+    /// Runs `expire_selected` against a scripted server: each command is
+    /// answered with the untagged lines of the first `(prefix, lines)` it
+    /// starts with, then OK. Returns the result and the commands (without tags).
+    async fn expire_against(
+        caps: ExpireCaps,
+        exists: u32,
+        remove: bool,
+        script: &'static [(&'static str, &'static str)],
+    ) -> (Result<super::Expiry, ExpireFailure>, Vec<String>) {
+        let (client_end, server_end) = tokio::io::duplex(4096);
+        let seen = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let seen2 = seen.clone();
+        tokio::spawn(async move {
+            let (read, mut write) = tokio::io::split(server_end);
+            write.write_all(b"* OK ready\r\n").await.unwrap();
+            let mut lines = BufReader::new(read).lines();
+            while let Ok(Some(line)) = lines.next_line().await {
+                let (tag, command) = line.split_once(' ').unwrap_or((&line, ""));
+                let reply = if command.starts_with("LOGIN") {
+                    format!("{tag} OK logged in\r\n")
+                } else {
+                    seen2.lock().unwrap().push(command.to_string());
+                    let untagged = script.iter().find(|(p, _)| command.starts_with(p)).map_or("", |(_, l)| l);
+                    // A script line "NO ..." / "BAD ..." is the tagged answer instead of OK.
+                    if untagged.starts_with("NO ") || untagged.starts_with("BAD ") {
+                        format!("{tag} {untagged}\r\n")
+                    } else {
+                        format!("{untagged}{tag} OK Done\r\n")
+                    }
+                };
+                write.write_all(reply.as_bytes()).await.unwrap();
+            }
+        });
+        let mut client = async_imap::Client::new(client_end);
+        client.read_response().await.unwrap();
+        let mut session = client.login("u", "p").await.map_err(|(e, _)| e).unwrap();
+        let day = chrono::NaiveDate::from_ymd_opt(2026, 6, 8).unwrap();
+        let r = expire_selected(&mut session, caps, exists, day, remove).await;
+        let lines = seen.lock().unwrap().clone();
+        (r, lines)
+    }
+
+    const BOTH: ExpireCaps = ExpireCaps { savedate: true, uidplus: true };
+
+    #[tokio::test]
+    async fn save_dates_where_the_folder_has_them_and_only_these_uids_expunged() {
+        let (r, lines) = expire_against(BOTH, 3, true, &[("UID SEARCH 1 SAVEDATESUPPORTED", "* SEARCH 4\r\n"), ("UID SEARCH SAVEDBEFORE", "* SEARCH 4 5 9\r\n")]).await;
+        let r = r.unwrap();
+        assert_eq!((r.uids, r.by_save_date), (vec![4, 5, 9], true));
+        assert_eq!(
+            lines,
+            [
+                "UID SEARCH 1 SAVEDATESUPPORTED",
+                "UID SEARCH SAVEDBEFORE 8-Jun-2026",
+                "UID STORE 4:5,9 +FLAGS.SILENT (\\Deleted)",
+                "UID EXPUNGE 4:5,9"
+            ]
+        );
+    }
+
+    #[tokio::test]
+    async fn a_folder_without_save_dates_counts_from_the_received_date() {
+        let (r, lines) = expire_against(BOTH, 3, false, &[("UID SEARCH 1 SAVEDATESUPPORTED", "* SEARCH\r\n"), ("UID SEARCH BEFORE", "* SEARCH 2\r\n")]).await;
+        let r = r.unwrap();
+        assert_eq!((r.uids, r.by_save_date), (vec![2], false));
+        assert_eq!(lines, ["UID SEARCH 1 SAVEDATESUPPORTED", "UID SEARCH BEFORE 7-Jun-2026"], "a preview removes nothing; one day more by received date");
+    }
+
+    #[tokio::test]
+    async fn without_savedate_the_capability_is_not_asked_and_an_empty_folder_not_searched() {
+        let caps = ExpireCaps { savedate: false, uidplus: true };
+        let (r, lines) = expire_against(caps, 3, true, &[("UID SEARCH BEFORE", "* SEARCH\r\n")]).await;
+        assert_eq!(r.unwrap().uids, Vec::<u32>::new());
+        assert_eq!(lines, ["UID SEARCH BEFORE 7-Jun-2026"]);
+        let (r, lines) = expire_against(BOTH, 0, true, &[]).await;
+        assert!(r.unwrap().uids.is_empty());
+        assert!(lines.is_empty());
+    }
+
+    /// A refused search is never read as "no matches" (async-imap used to
+    /// drop the tagged NO/BAD of a SEARCH).
+    #[tokio::test]
+    async fn refused_searches_fail_closed() {
+        // SAVEDATESUPPORTED refused: no fallback to the received date.
+        let (r, lines) = expire_against(BOTH, 3, true, &[("UID SEARCH 1 SAVEDATESUPPORTED", "NO [SERVERBUG] Internal error"), ("UID SEARCH BEFORE", "* SEARCH 1 2\r\n")]).await;
+        assert!(matches!(r, Err(ExpireFailure::Imap(async_imap::error::Error::No(_)))), "{r:?}");
+        assert_eq!(lines, ["UID SEARCH 1 SAVEDATESUPPORTED"], "nothing searched by received date, nothing removed");
+
+        // The main search refused: a failure, not "0 removed".
+        let (r, lines) = expire_against(BOTH, 3, true, &[("UID SEARCH 1 SAVEDATESUPPORTED", "* SEARCH 1\r\n"), ("UID SEARCH SAVEDBEFORE", "BAD Unknown search key")]).await;
+        assert!(matches!(r, Err(ExpireFailure::Imap(async_imap::error::Error::Bad(_)))), "{r:?}");
+        assert_eq!(lines.len(), 2);
+
+        // Without UIDPLUS, SEARCH DELETED refused: unsafe, no EXPUNGE.
+        let caps = ExpireCaps { savedate: false, uidplus: false };
+        let (r, lines) = expire_against(caps, 5, true, &[("UID SEARCH BEFORE", "* SEARCH 1 2\r\n"), ("UID SEARCH DELETED", "NO [INUSE] Busy")]).await;
+        assert!(matches!(r, Err(ExpireFailure::Unsafe)), "{r:?}");
+        assert_eq!(lines, ["UID SEARCH BEFORE 7-Jun-2026", "UID SEARCH DELETED"]);
+    }
+
+    /// Marked, then the EXPUNGE failed: the marks are taken off again.
+    #[tokio::test]
+    async fn a_failed_expunge_unmarks_what_it_marked() {
+        let (r, lines) = expire_against(BOTH, 3, true, &[("UID SEARCH 1 SAVEDATESUPPORTED", "* SEARCH 4\r\n"), ("UID SEARCH SAVEDBEFORE", "* SEARCH 4 5\r\n"), ("UID EXPUNGE", "NO [SERVERBUG] Oops")]).await;
+        assert!(matches!(r, Err(ExpireFailure::Imap(_))), "{r:?}");
+        assert_eq!(lines[2..], ["UID STORE 4:5 +FLAGS.SILENT (\\Deleted)", "UID EXPUNGE 4:5", "UID STORE 4:5 -FLAGS.SILENT (\\Deleted)"]);
+        // Without UIDPLUS: every chunk marked is unmarked when the EXPUNGE fails.
+        let caps = ExpireCaps { savedate: false, uidplus: false };
+        let (r, lines) = expire_against(caps, 5, true, &[("UID SEARCH BEFORE", "* SEARCH 1 2\r\n"), ("UID SEARCH DELETED", "* SEARCH\r\n"), ("EXPUNGE", "NO Busy")]).await;
+        assert!(r.is_err());
+        assert_eq!(lines[2..], ["UID STORE 1:2 +FLAGS.SILENT (\\Deleted)", "EXPUNGE", "UID STORE 1:2 -FLAGS.SILENT (\\Deleted)"]);
+    }
+
+    #[tokio::test]
+    async fn without_uidplus_a_plain_expunge_only_when_nothing_else_is_marked() {
+        let caps = ExpireCaps { savedate: false, uidplus: false };
+        let (r, lines) = expire_against(caps, 5, true, &[("UID SEARCH BEFORE", "* SEARCH 1 2\r\n"), ("UID SEARCH DELETED", "* SEARCH 2 7\r\n")]).await;
+        assert!(matches!(r, Err(ExpireFailure::Unsafe)));
+        assert_eq!(lines, ["UID SEARCH BEFORE 7-Jun-2026", "UID SEARCH DELETED"], "nothing stored or expunged");
+
+        let (r, lines) = expire_against(caps, 5, true, &[("UID SEARCH BEFORE", "* SEARCH 1 2\r\n"), ("UID SEARCH DELETED", "* SEARCH 2\r\n")]).await;
+        assert_eq!(r.unwrap().uids, vec![1, 2]);
+        assert_eq!(lines, ["UID SEARCH BEFORE 7-Jun-2026", "UID SEARCH DELETED", "UID STORE 1:2 +FLAGS.SILENT (\\Deleted)", "EXPUNGE"]);
     }
 }
