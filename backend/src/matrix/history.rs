@@ -378,24 +378,72 @@ pub(super) fn reset_index(conn: &Connection, identity: &str) -> Result<(), Strin
 
 pub(super) type Delivery = futures::future::BoxFuture<'static, ()>;
 
-/// Keep homeserver pagination off the SDK's sync loop. Ordinary rooms keep
-/// their existing delivery path; cleared rooms share one bounded worker.
-pub(super) async fn dispatch<F>(
-    user: String, room: Room, queue: &tokio::sync::mpsc::Sender<Delivery>,
-    job: impl FnOnce(String, Room, bool) -> F,
-) where F: std::future::Future<Output = ()> + Send + 'static {
-    let result = match index::history_db() {
-        Ok(db) => position(db, &user, room.own_user_id().as_str(), room.room_id().as_str(), None).await,
-        Err(error) => Err(error),
-    };
-    match result {
-        Ok(None) => job(user, room, false).await,
-        Ok(Some(_)) => {
-            if queue.try_send(Box::pin(job(user, room, true))).is_err() {
-                tracing::warn!("Chat: dropped live delivery while history verification was busy");
+/// The database the deliveries of cleared rooms are verified against.
+pub(super) type HistoryDb = fn() -> Result<&'static db::pool::DbPoolManager, String>;
+
+/// Live deliveries (WebSocket, notifications, mention pushes, webhooks) for
+/// cleared rooms, kept off the SDK's sync loop and grouped per room. The
+/// worker verifies a room once, with one scan from the live end that covers
+/// every event sync has delivered so far, then runs everything waiting for
+/// that room. Nothing is dropped when a catch-up sync brings a burst.
+pub(super) struct Deliveries {
+    db: HistoryDb,
+    waiting: std::sync::Mutex<HashMap<String, (Room, Vec<Delivery>)>>,
+    ready: tokio::sync::mpsc::UnboundedSender<String>,
+}
+
+impl Deliveries {
+    pub(super) fn spawn(user: String, account: &'static str, db: HistoryDb) -> (std::sync::Arc<Self>, tokio::task::JoinHandle<()>) {
+        let (ready, mut rooms) = tokio::sync::mpsc::unbounded_channel::<String>();
+        let deliveries = std::sync::Arc::new(Deliveries { db, waiting: Default::default(), ready });
+        let this = deliveries.clone();
+        let task = tokio::spawn(async move {
+            while let Some(id) = rooms.recv().await {
+                let Some((room, jobs)) = this.waiting.lock().unwrap_or_else(|e| e.into_inner()).remove(&id) else { continue };
+                this.verify(&user, &room, account).await;
+                for job in jobs { job.await }
+            }
+        });
+        (deliveries, task)
+    }
+
+    fn push(&self, room: Room, job: Delivery) {
+        let id = room.room_id().to_string();
+        let mut waiting = self.waiting.lock().unwrap_or_else(|e| e.into_inner());
+        let entry = waiting.entry(id.clone()).or_insert_with(|| (room, Vec::new()));
+        entry.1.push(job);
+        if entry.1.len() == 1 { let _ = self.ready.send(id); }
+    }
+
+    /// Scan the room until the scan is complete. A long scan continues over
+    /// several refreshes; [`SCAN_LIMIT`] bounds it.
+    async fn verify(&self, user: &str, room: &Room, account: &str) {
+        let db = match (self.db)() {
+            Ok(db) => db,
+            Err(error) => return tracing::warn!(%error, "Chat: could not verify live history"),
+        };
+        for _ in 0..(SCAN_LIMIT as usize / (100 * PAGE_LIMIT) + 2) {
+            match refresh_with_db(db, user, room, account, None).await {
+                Ok(true) => return,
+                Ok(false) => {}
+                Err(error) => return tracing::warn!(user = %super::short(user), %error, "Chat: could not verify live history"),
             }
         }
-        Err(error) => tracing::warn!(%error, "Chat: could not check whether delivery needs history verification"),
+    }
+
+    /// Run a delivery: straight away for an ordinary room, after the room's
+    /// history is verified for a cleared one.
+    pub(super) async fn dispatch<F>(&self, user: String, room: Room, job: impl FnOnce(String, Room) -> F)
+    where F: std::future::Future<Output = ()> + Send + 'static {
+        let result = match (self.db)() {
+            Ok(db) => position(db, &user, room.own_user_id().as_str(), room.room_id().as_str(), None).await,
+            Err(error) => Err(error),
+        };
+        match result {
+            Ok(None) => job(user, room).await,
+            Ok(Some(_)) => self.push(room.clone(), Box::pin(job(user, room))),
+            Err(error) => tracing::warn!(%error, "Chat: could not check whether delivery needs history verification"),
+        }
     }
 }
 
@@ -405,10 +453,11 @@ pub async fn known(user: &str, room: &Room, event: &str) -> Result<bool, String>
 }
 
 /// Preserve the startup notification gate for ordinary rooms. For a cleared
-/// room use the time the event was verified, even when its sender clock is old.
-pub(super) async fn live(user: &str, room: &Room, account: &str, event: &str, sent_at: u64, window: (u64, bool)) -> bool {
+/// room use the time the event was verified, even when its sender clock is
+/// old. [`Deliveries`] verifies a cleared room before its deliveries run.
+pub(super) async fn live(user: &str, room: &Room, event: &str, sent_at: u64, started_at: u64) -> bool {
     let decision = match index::history_db() {
-        Ok(db) => live_with_db(db, user, room, account, event, sent_at, window).await,
+        Ok(db) => live_with_db(db, user, room, event, sent_at, started_at).await,
         Err(error) => Err(error),
     };
     decision.unwrap_or_else(|error| {
@@ -418,18 +467,14 @@ pub(super) async fn live(user: &str, room: &Room, account: &str, event: &str, se
 }
 
 async fn live_with_db(
-    db: &db::pool::DbPoolManager, user: &str, room: &Room, account: &str, event: &str, sent_at: u64, (started_at, background): (u64, bool),
+    db: &db::pool::DbPoolManager, user: &str, room: &Room, event: &str, sent_at: u64, started_at: u64,
 ) -> Result<bool, String> {
     let Some(p) = position(db, user, room.own_user_id().as_str(), room.room_id().as_str(), Some(event)).await? else {
         return Ok(sent_at >= started_at);
     };
-    match p.observed_at {
-        Some(observed) => Ok(observed >= started_at),
-        None if background => refresh_with_db(db, user, room, account, Some(event)).await,
-        // A removal raced with the SDK callback. The background sync and
-        // indexer will pick up the event without blocking that callback.
-        None => Ok(false),
-    }
+    // Not verified: from before the removal, or the room was cleared after
+    // this delivery was dispatched (the indexer still picks the event up).
+    Ok(p.observed_at.is_some_and(|observed| observed >= started_at))
 }
 
 #[cfg(test)]
@@ -573,8 +618,10 @@ mod tests {
         assert_eq!(hs.requests.load(Ordering::SeqCst), before + 1);
 
         hs.send([message("$late", 2)]);
-        assert!(live_with_db(&db, USER, &room, "main", "$late", 2, (10, true)).await.unwrap());
-        assert!(!live_with_db(&db, USER, &room, "main", "$future", 9000, (10, true)).await.unwrap());
+        assert!(refresh_with_db(&db, USER, &room, "main", Some("$late")).await.unwrap());
+        assert!(live_with_db(&db, USER, &room, "$late", 2, 10).await.unwrap());
+        assert!(!refresh_with_db(&db, USER, &room, "main", Some("$future")).await.unwrap());
+        assert!(!live_with_db(&db, USER, &room, "$future", 9000, 10).await.unwrap());
         let rooms = db::pool::with_user_db(&db, USER, |conn| read_rooms(conn, ALICE, None, None)).await.unwrap();
         let history = rooms.get("!room:example.com").unwrap();
         assert!(visible(Some(history), Some("$late")));
@@ -644,6 +691,49 @@ mod tests {
         assert!(shown(&db, USER, &["$old"]).await.is_empty());
         let rooms = db::pool::with_user_db(&db, USER, |conn| read_rooms(conn, ALICE, None, None)).await.unwrap();
         assert!(rooms["!room:example.com"].latest.is_none());
+    }
+
+    #[tokio::test]
+    async fn a_burst_in_a_cleared_room_is_verified_once_and_delivered_in_full() {
+        const USER: &str = "burst-test";
+        static DB: std::sync::OnceLock<db::pool::DbPoolManager> = std::sync::OnceLock::new();
+        let (temp, pool) = user_db(USER);
+        std::mem::forget(temp);
+        let db = DB.get_or_init(|| pool);
+        let hs = homeserver("join").await;
+        let room = hs.room();
+        hs.send([message("$old", 1)]);
+        remove(db, USER, Some(anchor(&room).await.unwrap().unwrap())).await;
+
+        let (deliveries, task) = Deliveries::spawn(USER.into(), "main", || Ok(DB.get().unwrap()));
+        let delivered = Arc::new(AtomicUsize::new(0));
+        let ids: Vec<String> = (0..300).map(|i| format!("$new{i}")).collect();
+        hs.send(ids.iter().enumerate().map(|(i, id)| message(id, 10 + i as u64)));
+        let before = hs.requests.load(Ordering::SeqCst);
+        // Keep the worker busy, as with a slow scan while sync carries on:
+        // four handlers per event, as many as a catch-up sync delivers.
+        let busy = index::history_lock(USER, "main").await;
+        for id in ids.iter().chain([&"$old".to_owned()]) {
+            for _ in 0..4 {
+                let (delivered, id) = (delivered.clone(), id.clone());
+                deliveries.dispatch(USER.into(), room.clone(), |user, room| async move {
+                    if live_with_db(DB.get().unwrap(), &user, &room, &id, 0, 0).await.unwrap() {
+                        delivered.fetch_add(1, Ordering::SeqCst);
+                    }
+                }).await;
+            }
+        }
+        drop(busy);
+        tokio::time::timeout(Duration::from_secs(10), async {
+            while delivered.load(Ordering::SeqCst) < 1200 || !deliveries.waiting.lock().unwrap().is_empty() {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        }).await.unwrap();
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        assert_eq!(delivered.load(Ordering::SeqCst), 1200, "every new event to all four handlers, none for $old");
+        let requests = hs.requests.load(Ordering::SeqCst) - before;
+        assert!(requests <= 6, "one scan per round of waiting deliveries, not one per delivery: {requests}");
+        task.abort();
     }
 
     #[tokio::test]
