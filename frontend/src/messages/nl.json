@@ -4909,6 +4909,8 @@
     "disconnectClear": "Verbinding verbreken en geschiedenis verwijderen",
     "historyRemovedCount": "Verwijderde gesprekken: {count}",
     "historyTotal": "Gesprekken: {count}",
+    "historyProgress": "Geschiedenis verwijderen: {done} van {total}",
+    "historyRemovedToast": "{count, plural, one {# gesprek uit Rave verwijderd.} other {# gesprekken uit Rave verwijderd.}}",
     "disconnectHistoryLabel": "Chatgeschiedenis",
     "manageHistory": "Chatgeschiedenis beheren",
     "unknownLogin": "Onbekend account",

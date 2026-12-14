@@ -4909,6 +4909,8 @@
     "disconnectClear": "Trennen und Verlauf entfernen",
     "historyRemovedCount": "Entfernte Unterhaltungen: {count}",
     "historyTotal": "Unterhaltungen: {count}",
+    "historyProgress": "Verlauf wird entfernt: {done} von {total}",
+    "historyRemovedToast": "{count, plural, one {# Unterhaltung aus Rave entfernt.} other {# Unterhaltungen aus Rave entfernt.}}",
     "disconnectHistoryLabel": "Chatverlauf",
     "manageHistory": "Chatverlauf verwalten",
     "unknownLogin": "Unbekanntes Konto",

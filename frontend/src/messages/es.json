@@ -4909,6 +4909,8 @@
     "disconnectClear": "Desconectar y eliminar el historial",
     "historyRemovedCount": "Conversaciones eliminadas: {count}",
     "historyTotal": "Conversaciones: {count}",
+    "historyProgress": "Quitando el historial: {done} de {total}",
+    "historyRemovedToast": "{count, plural, one {Se quitó # conversación de Rave.} other {Se quitaron # conversaciones de Rave.}}",
     "disconnectHistoryLabel": "Historial de chat",
     "manageHistory": "Gestionar historial de chat",
     "unknownLogin": "Cuenta desconocida",

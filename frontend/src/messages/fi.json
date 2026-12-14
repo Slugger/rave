@@ -4909,6 +4909,8 @@
     "disconnectClear": "Katkaise yhteys ja poista historia",
     "historyRemovedCount": "Poistetut keskustelut: {count}",
     "historyTotal": "Keskustelut: {count}",
+    "historyProgress": "Poistetaan historiaa: {done}/{total}",
+    "historyRemovedToast": "{count, plural, one {# keskustelu poistettu Ravesta.} other {# keskustelua poistettu Ravesta.}}",
     "disconnectHistoryLabel": "Keskusteluhistoria",
     "manageHistory": "Hallitse keskusteluhistoriaa",
     "unknownLogin": "Tuntematon tili",

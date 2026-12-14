@@ -4909,6 +4909,8 @@
     "disconnectClear": "Afbryd og fjern historik",
     "historyRemovedCount": "Fjernede samtaler: {count}",
     "historyTotal": "Samtaler: {count}",
+    "historyProgress": "Fjerner historik: {done} af {total}",
+    "historyRemovedToast": "{count, plural, one {# samtale fjernet fra Rave.} other {# samtaler fjernet fra Rave.}}",
     "disconnectHistoryLabel": "Chathistorik",
     "manageHistory": "Administrer chathistorik",
     "unknownLogin": "Ukendt konto",

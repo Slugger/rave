@@ -18,6 +18,12 @@ export interface HistoryRoom {
   shared: boolean;
 }
 
+/**
+ * Ids per request: each conversation costs the server a read from the
+ * homeserver, so small batches keep a request short and let a dialog count.
+ */
+export const HISTORY_BATCH = 20;
+
 export function useRemoveHistory() {
   const t = useTranslations("chat");
   const remove = useClearHistory();
@@ -35,10 +41,11 @@ export function useRemoveHistory() {
 export function useClearHistory() {
   const t = useTranslations("chat");
   const qc = useQueryClient();
-  return useCallback(async (ids: number[]) => {
+  return useCallback(async (ids: number[], onProgress?: (done: number, total: number) => void) => {
     const failed: number[] = [];
-    for (let i = 0; i < ids.length; i += 100) {
-      const batch = ids.slice(i, i + 100);
+    for (let i = 0; i < ids.length; i += HISTORY_BATCH) {
+      onProgress?.(i, ids.length);
+      const batch = ids.slice(i, i + HISTORY_BATCH);
       try {
         const result = await apiPost<{ failed: number[] }>("/chat/history", { ids: batch });
         failed.push(...result.failed);

@@ -27,6 +27,7 @@ export function DisconnectDialog({ target, onClose }: { target: DisconnectTarget
   const [failed, setFailed] = useState<Room[] | null>(null);
   const [cleanup, setCleanup] = useState(false);
   const [selection, setSelection] = useState<number[] | null>(null);
+  const [progress, setProgress] = useState<{ done: number; total: number } | null>(null);
   const preview = useQuery({
     queryKey: ["chat", "disconnect", bridge, login.id],
     queryFn: () => apiGet<{ rooms: Room[] }>(`/chat/bridges/${encodeURIComponent(bridge)}/logins/${encodeURIComponent(login.id)}/history`),
@@ -52,16 +53,20 @@ export function DisconnectDialog({ target, onClose }: { target: DisconnectTarget
         toast.success(settings("removed"));
       }
       if (selected.length) {
-        const remaining = await clear(selected.map((r) => r.history_id));
+        setProgress({ done: 0, total: selected.length });
+        const remaining = await clear(selected.map((r) => r.history_id), (done, total) => setProgress({ done, total }));
+        const total = removed + selected.length - remaining.length;
         if (remaining.length) {
-          setRemoved((n) => n + selected.length - remaining.length);
+          setRemoved(total);
           setFailed(selected.filter((r) => remaining.includes(r.history_id)));
           return;
         }
+        toast.success(t("historyRemovedToast", { count: total }));
       }
       onClose();
     } finally {
       setBusy(false);
+      setProgress(null);
     }
   };
 
@@ -76,8 +81,12 @@ export function DisconnectDialog({ target, onClose }: { target: DisconnectTarget
       testId="disconnect-dialog"
       footer={
         <>
+          <span role="status" className="mr-auto text-xs text-muted-foreground">
+            {progress && t("historyProgress", progress)}
+          </span>
           <Button variant="outline" disabled={busy} onClick={onClose}>{t("cancel")}</Button>
           <Button variant="destructive" disabled={busy || (cleanup && !selected.length)} onClick={() => void submit()}>
+            {busy && <Loader2 className="size-4 animate-spin" />}
             {failed ? t("historyRetry") : cleanup ? t("disconnectClear") : t("disconnectKeep")}
           </Button>
         </>

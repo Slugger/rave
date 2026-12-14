@@ -4909,6 +4909,8 @@
     "disconnectClear": "Отключить и удалить историю",
     "historyRemovedCount": "Удалено бесед: {count}",
     "historyTotal": "Беседы: {count}",
+    "historyProgress": "Удаление истории: {done} из {total}",
+    "historyRemovedToast": "{count, plural, one {Из Rave удалена # переписка.} few {Из Rave удалены # переписки.} many {Из Rave удалено # переписок.} other {Из Rave удалено переписок: #.}}",
     "disconnectHistoryLabel": "История чатов",
     "manageHistory": "Управление историей чатов",
     "unknownLogin": "Неизвестная учётная запись",

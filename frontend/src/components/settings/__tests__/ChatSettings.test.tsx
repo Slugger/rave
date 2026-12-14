@@ -8,6 +8,7 @@ import type { BridgeLoginStatus, BridgeStep, ChatBridge, ChatRoom } from "@/type
 import { answerConfirm } from "@/test/confirm";
 import { closesOnEscape, expectFocusTrapped, expectNoAxeViolations, openDialog as openModal } from "@/test/dialog";
 import { useUiStore } from "@/stores/useUiStore";
+import { toast } from "sonner";
 
 vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
 
@@ -56,7 +57,9 @@ const qr = (data: string): BridgeStep => ({
   display_and_wait: { type: "qr", data },
 });
 
-function setup(bridges: ChatBridge[] = [WHATSAPP, SIGNAL], connected = true, logoutStatus = 200) {
+type Route = Parameters<typeof stubChatServer>[0][string];
+
+function setup(bridges: ChatBridge[] = [WHATSAPP, SIGNAL], connected = true, logoutStatus = 200, routes: Record<string, Route> = {}) {
   let notify = {
     enabled: true,
     sound: true,
@@ -116,6 +119,7 @@ function setup(bridges: ChatBridge[] = [WHATSAPP, SIGNAL], connected = true, log
       notify = { ...notify, ...(body as object) };
       return json(200, notify);
     },
+    ...routes,
   });
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   render(
@@ -226,6 +230,28 @@ describe("ChatSettings networks", () => {
     fireEvent.click(within(again).getByRole("button", { name: /keep history/ }));
     await waitFor(() => expect(again.isConnected).toBe(false));
     await waitFor(() => expect(document.activeElement).toBe(opener));
+  });
+
+  it("removes history in small batches, counting, and says how many went", async () => {
+    const rooms = Array.from({ length: 25 }, (_, i) => ({ history_id: i + 1, name: `Chat ${i + 1}`, matched: true, shared: false }));
+    let release = () => {};
+    const { fetchMock } = setup(undefined, true, 200, {
+      "GET /chat/bridges/whatsapp/logins/4670000000/history": () => json(200, { rooms }),
+      "POST /chat/history": (body) => (body as { ids: number[] }).ids.length === 5
+        ? new Promise<Response>((resolve) => { release = () => resolve(json(200, { failed: [] })); })
+        : json(200, { failed: [] }),
+    });
+    fireEvent.click(await screen.findByRole("button", { name: "Remove +46 70 000 00 00" }));
+    const dialog = within(await screen.findByTestId("disconnect-dialog"));
+    await dialog.findByRole("checkbox", { name: "Chat 25" });
+    fireEvent.click(dialog.getByRole("radio", { name: /remove history/ }));
+    fireEvent.click(dialog.getByRole("button", { name: /remove history/ }));
+    expect(await dialog.findByText("Removing history: 20 of 25")).toBeTruthy();
+    expect((dialog.getByRole("button", { name: /remove history/ }) as HTMLButtonElement).disabled).toBe(true);
+    await act(async () => release());
+    await waitFor(() => expect(screen.queryByTestId("disconnect-dialog")).toBeNull());
+    expect(callsTo(fetchMock, "POST", "/chat/history").map((call) => JSON.parse(String(call[1]?.body)).ids.length)).toEqual([20, 5]);
+    expect(toast.success).toHaveBeenCalledWith("Removed 25 conversations from Rave.");
   });
 
   it("cancels cleanup without disconnecting or removing history", async () => {
