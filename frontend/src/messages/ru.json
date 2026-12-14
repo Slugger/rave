@@ -4909,6 +4909,7 @@
     "disconnectClear": "Отключить и удалить историю",
     "historyRemovedCount": "Удалено бесед: {count}",
     "historyTotal": "Беседы: {count}",
+    "disconnectHistoryLabel": "История чатов",
     "manageHistory": "Управление историей чатов",
     "unknownLogin": "Неизвестная учётная запись",
     "sharedHistory": "Общая переписка",

@@ -4909,6 +4909,7 @@
     "disconnectClear": "Disconnetti e rimuovi la cronologia",
     "historyRemovedCount": "Conversazioni rimosse: {count}",
     "historyTotal": "Conversazioni: {count}",
+    "disconnectHistoryLabel": "Cronologia chat",
     "manageHistory": "Gestisci cronologia chat",
     "unknownLogin": "Account sconosciuto",
     "sharedHistory": "Condivisa",

@@ -4909,6 +4909,7 @@
     "disconnectClear": "Verbinding verbreken en geschiedenis verwijderen",
     "historyRemovedCount": "Verwijderde gesprekken: {count}",
     "historyTotal": "Gesprekken: {count}",
+    "disconnectHistoryLabel": "Chatgeschiedenis",
     "manageHistory": "Chatgeschiedenis beheren",
     "unknownLogin": "Onbekend account",
     "sharedHistory": "Gedeeld",

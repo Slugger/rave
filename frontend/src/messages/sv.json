@@ -4909,6 +4909,7 @@
     "disconnectClear": "Koppla från och ta bort historiken",
     "historyRemovedCount": "Borttagna konversationer: {count}",
     "historyTotal": "Konversationer: {count}",
+    "disconnectHistoryLabel": "Chatthistorik",
     "manageHistory": "Hantera chatthistorik",
     "unknownLogin": "Okänt konto",
     "sharedHistory": "Delad",

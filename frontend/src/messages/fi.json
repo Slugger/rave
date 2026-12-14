@@ -4909,6 +4909,7 @@
     "disconnectClear": "Katkaise yhteys ja poista historia",
     "historyRemovedCount": "Poistetut keskustelut: {count}",
     "historyTotal": "Keskustelut: {count}",
+    "disconnectHistoryLabel": "Keskusteluhistoria",
     "manageHistory": "Hallitse keskusteluhistoriaa",
     "unknownLogin": "Tuntematon tili",
     "sharedHistory": "Jaettu",

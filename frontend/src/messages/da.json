@@ -4909,6 +4909,7 @@
     "disconnectClear": "Afbryd og fjern historik",
     "historyRemovedCount": "Fjernede samtaler: {count}",
     "historyTotal": "Samtaler: {count}",
+    "disconnectHistoryLabel": "Chathistorik",
     "manageHistory": "Administrer chathistorik",
     "unknownLogin": "Ukendt konto",
     "sharedHistory": "Delt",

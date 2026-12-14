@@ -4909,6 +4909,7 @@
     "disconnectClear": "Desconectar e remover o histórico",
     "historyRemovedCount": "Conversas removidas: {count}",
     "historyTotal": "Conversas: {count}",
+    "disconnectHistoryLabel": "Histórico de conversas",
     "manageHistory": "Gerir histórico de conversas",
     "unknownLogin": "Conta desconhecida",
     "sharedHistory": "Partilhada",

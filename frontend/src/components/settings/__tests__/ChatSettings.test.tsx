@@ -6,6 +6,7 @@ import { applyChatEvent } from "@/hooks/useChat";
 import { CHAT_ON, callsTo, json, stubChatServer } from "@/test/chatServer";
 import type { BridgeLoginStatus, BridgeStep, ChatBridge, ChatRoom } from "@/types/chat";
 import { answerConfirm } from "@/test/confirm";
+import { closesOnEscape, expectFocusTrapped, expectNoAxeViolations, openDialog as openModal } from "@/test/dialog";
 import { useUiStore } from "@/stores/useUiStore";
 
 vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
@@ -210,6 +211,21 @@ describe("ChatSettings networks", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Remove +46 70 000 00 00" }));
     fireEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: /keep history/ }));
     await waitFor(() => expect(callsTo(fetchMock, "DELETE", "/chat/bridges/whatsapp/logins/4670000000")).toHaveLength(1));
+  });
+
+  it("disconnects in a modal dialog that gives focus back to Remove on Escape and when done", async () => {
+    setup();
+    const opener = await screen.findByRole("button", { name: "Remove +46 70 000 00 00" });
+    const dialog = await openModal(opener, "WhatsApp · +46 70 000 00 00");
+    await within(dialog).findByRole("checkbox", { name: "Alice" });
+    expect(within(dialog).getByRole("group", { name: "Chat history" })).toBeTruthy();
+    expectFocusTrapped(dialog);
+    await expectNoAxeViolations(dialog);
+    await closesOnEscape(dialog, opener);
+    const again = await openModal(opener, "WhatsApp · +46 70 000 00 00");
+    fireEvent.click(within(again).getByRole("button", { name: /keep history/ }));
+    await waitFor(() => expect(again.isConnected).toBe(false));
+    await waitFor(() => expect(document.activeElement).toBe(opener));
   });
 
   it("cancels cleanup without disconnecting or removing history", async () => {

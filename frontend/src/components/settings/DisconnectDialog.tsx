@@ -2,9 +2,10 @@
 
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { Dialog } from "radix-ui";
+import { Loader2 } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
+import { Dialog } from "@/components/ui/Dialog";
 import { useRemoveBridgeAccount } from "@/hooks/useChat";
 import { useClearHistory, type HistoryRoom } from "@/hooks/useChatHistory";
 import { apiGet } from "@/lib/api";
@@ -17,6 +18,7 @@ type Room = HistoryRoom & { matched: boolean };
 export function DisconnectDialog({ target, onClose }: { target: DisconnectTarget; onClose: () => void }) {
   const { bridge, network, login } = target;
   const t = useTranslations("chat");
+  const tc = useTranslations("common");
   const settings = useTranslations("settings.chat");
   const logout = useRemoveBridgeAccount(bridge);
   const clear = useClearHistory();
@@ -64,44 +66,67 @@ export function DisconnectDialog({ target, onClose }: { target: DisconnectTarget
   };
 
   return (
-    <Dialog.Root open onOpenChange={(open) => { if (!open && !busy) onClose(); }}>
-      <Dialog.Portal>
-        <Dialog.Overlay className="fixed inset-0 z-50 bg-black/50" />
-        <Dialog.Content className="fixed left-1/2 top-1/2 z-50 max-h-[90dvh] w-[94vw] max-w-lg -translate-x-1/2 -translate-y-1/2 space-y-3 overflow-y-auto rounded-xl bg-background p-5 text-sm shadow-xl">
-          <Dialog.Title className="break-words text-base font-semibold">{network} · {login.name || login.id}</Dialog.Title>
-          <Dialog.Description aria-live="polite">
-            {failed ? settings("removed") + " · " + t("historyRemovedCount", { count: removed }) + " · " + t("historyFailed", { count: failed.length }) : settings("confirmRemove", { name: login.name || login.id, network })}
-          </Dialog.Description>
-          {!failed && <>
-            <label className="flex gap-2"><input type="radio" name="history" checked={!cleanup} disabled={busy} onChange={() => setCleanup(false)} />{t("disconnectKeep")}</label>
-            <label className="flex gap-2"><input type="radio" name="history" checked={cleanup} disabled={busy || !rooms.length} onChange={() => setCleanup(true)} />{t("disconnectClear")}</label>
-          </>}
-          {!failed && preview.isError ? (
-            <Button variant="outline" disabled={busy} onClick={() => void preview.refetch()}>{t("loadFailed")} · {t("historyRetry")}</Button>
-          ) : !failed && preview.isPending ? <p role="status">…</p> : <>
-            <p>{rooms.length ? t("historyTotal", { count: rooms.length }) : t("emptyHistory")}</p>
-            <div className="max-h-[32dvh] overflow-y-auto">
-              {rooms.map((room) => (
-                <label key={room.history_id} className="flex items-center gap-2 py-3">
-                  <input type="checkbox" disabled={busy || !cleanup || !!failed} checked={selected.includes(room)}
-                    onChange={(e) => setSelection(e.target.checked ? [...selected.map((r) => r.history_id), room.history_id]
-                      : selected.filter((r) => r !== room).map((r) => r.history_id))} />
-                  <span className="min-w-0 break-words">{room.name}</span>
-                  {!room.matched && <span className="text-xs">{t("unknownLogin")}</span>}
-                  {room.shared && <span className="text-xs">{t("sharedHistory")}</span>}
-                </label>
-              ))}
-            </div>
-          </>}
-          {cleanup && !failed && <p aria-live="polite">{t("confirmHistory", { selection: count })}</p>}
-          <div className="flex flex-wrap justify-end gap-2">
-            <Dialog.Close asChild><Button variant="outline" disabled={busy}>{t("cancel")}</Button></Dialog.Close>
-            <Button variant="destructive" disabled={busy || (cleanup && !selected.length)} onClick={() => void submit()}>
-              {failed ? t("historyRetry") : cleanup ? t("disconnectClear") : t("disconnectKeep")}
-            </Button>
-          </div>
-        </Dialog.Content>
-      </Dialog.Portal>
-    </Dialog.Root>
+    <Dialog
+      title={<span className="break-words">{network} · {login.name || login.id}</span>}
+      description={failed
+        ? `${settings("removed")} · ${t("historyRemovedCount", { count: removed })} · ${t("historyFailed", { count: failed.length })}`
+        : settings("confirmRemove", { name: login.name || login.id, network })}
+      dismissable={!busy}
+      onClose={onClose}
+      testId="disconnect-dialog"
+      footer={
+        <>
+          <Button variant="outline" disabled={busy} onClick={onClose}>{t("cancel")}</Button>
+          <Button variant="destructive" disabled={busy || (cleanup && !selected.length)} onClick={() => void submit()}>
+            {failed ? t("historyRetry") : cleanup ? t("disconnectClear") : t("disconnectKeep")}
+          </Button>
+        </>
+      }
+    >
+      <div className="space-y-3 text-sm">
+        {!failed && (
+          <fieldset className="space-y-1" disabled={busy}>
+            <legend className="mb-1 font-medium">{t("disconnectHistoryLabel")}</legend>
+            <label className="flex cursor-pointer items-center gap-3 py-1">
+              <input type="radio" name="history" className="size-4 shrink-0 cursor-pointer accent-primary"
+                checked={!cleanup} onChange={() => setCleanup(false)} />
+              {t("disconnectKeep")}
+            </label>
+            <label className="flex cursor-pointer items-center gap-3 py-1">
+              <input type="radio" name="history" className="size-4 shrink-0 cursor-pointer accent-primary"
+                checked={cleanup} disabled={!rooms.length} onChange={() => setCleanup(true)} />
+              {t("disconnectClear")}
+            </label>
+          </fieldset>
+        )}
+        {!failed && preview.isError ? (
+          <Button variant="outline" size="sm" disabled={busy} onClick={() => void preview.refetch()}>{t("loadFailed")} · {t("historyRetry")}</Button>
+        ) : !failed && preview.isPending ? (
+          <div role="status" aria-label={tc("loading")}><Loader2 className="size-4 animate-spin text-muted-foreground" /></div>
+        ) : (
+          <>
+            <p className="text-muted-foreground">{rooms.length ? t("historyTotal", { count: rooms.length }) : t("emptyHistory")}</p>
+            {rooms.length > 0 && (
+              <ul className="divide-y divide-border rounded-md border border-border">
+                {rooms.map((room) => (
+                  <li key={room.history_id}>
+                    <label className="flex cursor-pointer items-center gap-3 px-3 py-2.5">
+                      <input type="checkbox" className="size-4 shrink-0 cursor-pointer accent-primary"
+                        disabled={busy || !cleanup || !!failed} checked={selected.includes(room)}
+                        onChange={(e) => setSelection(e.target.checked ? [...selected.map((r) => r.history_id), room.history_id]
+                          : selected.filter((r) => r !== room).map((r) => r.history_id))} />
+                      <span className="min-w-0 flex-1 break-words">{room.name}</span>
+                      {!room.matched && <span className="shrink-0 text-xs text-muted-foreground">{t("unknownLogin")}</span>}
+                      {room.shared && <span className="shrink-0 text-xs text-muted-foreground">{t("sharedHistory")}</span>}
+                    </label>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </>
+        )}
+        {cleanup && !failed && <p>{t("confirmHistory", { selection: count })}</p>}
+      </div>
+    </Dialog>
   );
 }

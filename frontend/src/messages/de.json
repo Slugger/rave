@@ -4909,6 +4909,7 @@
     "disconnectClear": "Trennen und Verlauf entfernen",
     "historyRemovedCount": "Entfernte Unterhaltungen: {count}",
     "historyTotal": "Unterhaltungen: {count}",
+    "disconnectHistoryLabel": "Chatverlauf",
     "manageHistory": "Chatverlauf verwalten",
     "unknownLogin": "Unbekanntes Konto",
     "sharedHistory": "Geteilt",
