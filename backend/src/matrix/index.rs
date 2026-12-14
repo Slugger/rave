@@ -907,7 +907,13 @@ impl Indexer {
                 .map_err(|_| PageError::Failed("Timed out reading verified chat event".into()))?;
             let raw = match raw {
                 Ok(raw) => raw,
-                Err(error) if error.as_client_api_error().is_some_and(|error| matches!(error.status_code.as_u16(), 400 | 403 | 404 | 410)) => continue,
+                Err(error) if error.as_client_api_error().is_some_and(|error| matches!(error.status_code.as_u16(), 400 | 403 | 404 | 410)) => {
+                    // Gone or not ours to read; logged so a misbehaving server
+                    // does not hide events from search without a trace.
+                    let status = error.as_client_api_error().map(|error| error.status_code.as_u16());
+                    tracing::info!(user = %short(&self.user), ?status, "Chat index: skipped a verified event the homeserver would not return");
+                    continue;
+                }
                 Err(error) => return Err(PageError::Failed(error.to_string())),
             };
             if let Ok(value) = raw.raw().deserialize_as()

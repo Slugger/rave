@@ -158,7 +158,7 @@ async fn remove_one(pool: &DbPoolManager, user: &str, id: i64) -> Result<Option<
         index::remove_room_index(&owner, &account, &room)?;
         tx.commit().map_err(|e| e.to_string())?;
         Ok(Some(room))
-    }).await
+    }).await.inspect(|room| if room.is_some() { history::removed() })
 }
 
 fn clear(conn: &Connection, id: i64, account: &str, now: i64, anchor: Option<&str>) -> Result<Option<String>, String> {

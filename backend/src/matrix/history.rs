@@ -46,7 +46,11 @@ pub async fn for_events(user: &str, client: &Client, events: Vec<String>) -> Res
 
 pub(super) async fn cleared_rooms(user: &str, client: &Client) -> Result<HashSet<String>, String> {
     let identity = client.user_id().ok_or("Chat identity unavailable")?.to_string();
-    db::pool::with_user_db(index::history_db()?, user, move |conn| {
+    cleared_with_db(index::history_db()?, user, identity).await
+}
+
+async fn cleared_with_db(db: &db::pool::DbPoolManager, user: &str, identity: String) -> Result<HashSet<String>, String> {
+    db::pool::with_user_db(db, user, move |conn| {
         let mut stmt = conn.prepare("SELECT room FROM chat_history WHERE identity=? AND cutoff>0").map_err(|e| e.to_string())?;
         stmt.query_map([identity], |row| row.get(0)).map_err(|e| e.to_string())?
             .collect::<Result<HashSet<_>,_>>().map_err(|e| e.to_string())
@@ -243,6 +247,10 @@ async fn refresh_with_db(db: &db::pool::DbPoolManager, user: &str, room: &Room, 
     }
     // Nothing new can arrive in a room the account is not in.
     if room.state() != matrix_sdk::RoomState::Joined { return Ok(event.is_none()) }
+    // Held while paging (at most PAGE_LIMIT requests of REQUEST_TIMEOUT
+    // each), so a removal or an index write for this account can wait that
+    // long. A scan's progress is stored per page, so the lock could be
+    // released between pages if that ever matters.
     let _guard = index::history_lock(user, account).await;
     let Some(saved) = position(db, user, identity, id, event).await? else { return Ok(true) };
     if saved.observed_at.is_some() { return Ok(true) }
@@ -378,6 +386,14 @@ pub(super) fn reset_index(conn: &Connection, identity: &str) -> Result<(), Strin
 
 pub(super) type Delivery = futures::future::BoxFuture<'static, ()>;
 
+/// Counts removals, so cached lists of cleared rooms know to read again.
+static REMOVALS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// Call after a removal is committed.
+pub fn removed() {
+    REMOVALS.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+}
+
 /// The database the deliveries of cleared rooms are verified against.
 pub(super) type HistoryDb = fn() -> Result<&'static db::pool::DbPoolManager, String>;
 
@@ -388,6 +404,8 @@ pub(super) type HistoryDb = fn() -> Result<&'static db::pool::DbPoolManager, Str
 /// that room. Nothing is dropped when a catch-up sync brings a burst.
 pub(super) struct Deliveries {
     db: HistoryDb,
+    /// The cleared rooms, as of a [`REMOVALS`] count.
+    cleared: tokio::sync::Mutex<Option<(u64, HashSet<String>)>>,
     waiting: std::sync::Mutex<HashMap<String, (Room, Vec<Delivery>)>>,
     ready: tokio::sync::mpsc::UnboundedSender<String>,
 }
@@ -395,7 +413,7 @@ pub(super) struct Deliveries {
 impl Deliveries {
     pub(super) fn spawn(user: String, account: &'static str, db: HistoryDb) -> (std::sync::Arc<Self>, tokio::task::JoinHandle<()>) {
         let (ready, mut rooms) = tokio::sync::mpsc::unbounded_channel::<String>();
-        let deliveries = std::sync::Arc::new(Deliveries { db, waiting: Default::default(), ready });
+        let deliveries = std::sync::Arc::new(Deliveries { db, cleared: Default::default(), waiting: Default::default(), ready });
         let this = deliveries.clone();
         let task = tokio::spawn(async move {
             while let Some(id) = rooms.recv().await {
@@ -435,15 +453,23 @@ impl Deliveries {
     /// history is verified for a cleared one.
     pub(super) async fn dispatch<F>(&self, user: String, room: Room, job: impl FnOnce(String, Room) -> F)
     where F: std::future::Future<Output = ()> + Send + 'static {
-        let result = match (self.db)() {
-            Ok(db) => position(db, &user, room.own_user_id().as_str(), room.room_id().as_str(), None).await,
-            Err(error) => Err(error),
-        };
-        match result {
-            Ok(None) => job(user, room).await,
-            Ok(Some(_)) => self.push(room.clone(), Box::pin(job(user, room))),
+        match self.is_cleared(&user, &room).await {
+            Ok(false) => job(user, room).await,
+            Ok(true) => self.push(room.clone(), Box::pin(job(user, room))),
             Err(error) => tracing::warn!(%error, "Chat: could not check whether delivery needs history verification"),
         }
+    }
+
+    /// Every handler asks for every message: read the cleared rooms again
+    /// only after a removal.
+    async fn is_cleared(&self, user: &str, room: &Room) -> Result<bool, String> {
+        let removals = REMOVALS.load(std::sync::atomic::Ordering::SeqCst);
+        let mut cache = self.cleared.lock().await;
+        if cache.as_ref().is_none_or(|(seen, _)| *seen != removals) {
+            let rooms = cleared_with_db((self.db)()?, user, room.own_user_id().to_string()).await?;
+            *cache = Some((removals, rooms));
+        }
+        Ok(cache.as_ref().is_some_and(|(_, rooms)| rooms.contains(room.room_id().as_str())))
     }
 }
 
@@ -703,9 +729,11 @@ mod tests {
         let hs = homeserver("join").await;
         let room = hs.room();
         hs.send([message("$old", 1)]);
-        remove(db, USER, Some(anchor(&room).await.unwrap().unwrap())).await;
-
         let (deliveries, task) = Deliveries::spawn(USER.into(), "main", || Ok(DB.get().unwrap()));
+        assert!(!deliveries.is_cleared(USER, &room).await.unwrap());
+        remove(db, USER, Some(anchor(&room).await.unwrap().unwrap())).await;
+        removed();
+        assert!(deliveries.is_cleared(USER, &room).await.unwrap());
         let delivered = Arc::new(AtomicUsize::new(0));
         let ids: Vec<String> = (0..300).map(|i| format!("$new{i}")).collect();
         hs.send(ids.iter().enumerate().map(|(i, id)| message(id, 10 + i as u64)));
