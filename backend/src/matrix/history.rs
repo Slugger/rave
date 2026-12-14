@@ -94,7 +94,10 @@ fn read_rooms(conn: &Connection, identity: &str, room: Option<&str>, events: Opt
 /// from a `/sync` token: Synapse caches identical `/sync` responses (two
 /// minutes by default), so a token read that way can be older than events
 /// the user has already seen.
-pub async fn anchor(room: &Room) -> Result<String, String> {
+///
+/// `None` when the homeserver returns no events: the account is no longer in
+/// the room, even if sync has not said so yet.
+pub async fn anchor(room: &Room) -> Result<Option<String>, String> {
     let mut stops = Vec::new();
     let mut from = None;
     for _ in 0..PAGE_LIMIT {
@@ -104,9 +107,9 @@ pub async fn anchor(room: &Room) -> Result<String, String> {
         let Some(next) = page.end.filter(|next| Some(next) != from.as_ref()) else { break };
         from = Some(next);
     }
-    if stops.is_empty() { return Err("No room event available to anchor the removal".into()) }
+    if stops.is_empty() { return Ok(None) }
     stops.truncate(ANCHORS);
-    serde_json::to_string(&stops).map_err(|e| e.to_string())
+    serde_json::to_string(&stops).map(Some).map_err(|e| e.to_string())
 }
 
 /// The stored stops: a JSON list, or a single event ID from before the list.
@@ -238,14 +241,19 @@ async fn refresh_with_db(db: &db::pool::DbPoolManager, user: &str, room: &Room, 
     if position(db, user, identity, id, event).await?.is_none_or(|p| p.observed_at.is_some()) {
         return Ok(true);
     }
+    // Nothing new can arrive in a room the account is not in.
+    if room.state() != matrix_sdk::RoomState::Joined { return Ok(event.is_none()) }
     let _guard = index::history_lock(user, account).await;
     let Some(saved) = position(db, user, identity, id, event).await? else { return Ok(true) };
     if saved.observed_at.is_some() { return Ok(true) }
     let mut stop = match saved.anchor {
         Some(saved) => stops(&saved),
-        // Earlier versions allowed removal with a disconnected account.
+        // Removed while the account was not in the room, or by an earlier
+        // version: everything up to now stays hidden.
         None => {
-            let saved = anchor(room).await?;
+            // No events: sync has not reported the leave yet. Not done, so
+            // the sweep tries again and takes stops soon after a rejoin.
+            let Some(saved) = anchor(room).await? else { return Ok(false) };
             // Discard documents previously indexed with an unverified boundary.
             index::remove_room_index(user, account, id)?;
             let (identity, id, saved_for_db) = (identity.to_owned(), id.to_owned(), saved.clone());
@@ -543,9 +551,9 @@ mod tests {
         // the live end of /messages, which is not cached.
         let hs = homeserver("join").await;
         hs.send([message("$m0", 1)]);
-        assert_eq!(stops(&anchor(&hs.room()).await.unwrap()), ["$m0"]);
+        assert_eq!(stops(&anchor(&hs.room()).await.unwrap().unwrap()), ["$m0"]);
         hs.send([message("$m1", 2)]);
-        assert_eq!(stops(&anchor(&hs.room()).await.unwrap()), ["$m1", "$m0"]);
+        assert_eq!(stops(&anchor(&hs.room()).await.unwrap().unwrap()), ["$m1", "$m0"]);
     }
 
     #[tokio::test]
@@ -555,7 +563,7 @@ mod tests {
         let hs = homeserver("join").await;
         let room = hs.room();
         hs.send([message("$older", 1), message("$future", 9000)]);
-        let stop = anchor(&room).await.unwrap();
+        let stop = anchor(&room).await.unwrap().unwrap();
         assert_eq!(stops(&stop), ["$future", "$older"]);
         remove(&db, USER, Some(stop)).await;
 
@@ -587,7 +595,7 @@ mod tests {
         let hs = homeserver("join").await;
         let room = hs.room();
         hs.send((0..5).map(|i| message(&format!("$old{i}"), i)));
-        let saved = anchor(&room).await.unwrap();
+        let saved = anchor(&room).await.unwrap().unwrap();
         assert_eq!(stops(&saved), ["$old4", "$old3", "$old2"]);
         remove(&db, USER, Some(saved)).await;
 
@@ -618,13 +626,34 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_room_removed_after_leaving_it_stays_hidden_without_paging() {
+        const USER: &str = "left-test";
+        let (_temp, db) = user_db(USER);
+        let hs = homeserver("leave").await;
+        let room = hs.room();
+        assert_eq!(room.state(), matrix_sdk::RoomState::Left);
+        hs.send([message("$old", 1)]);
+        remove(&db, USER, None).await;
+        assert!(refresh_with_db(&db, USER, &room, "main", None).await.unwrap());
+        assert!(!refresh_with_db(&db, USER, &room, "main", Some("$old")).await.unwrap());
+        assert_eq!(hs.requests.load(Ordering::SeqCst), 0);
+        // Continuwuity returns no events once the user has left, which is
+        // also how a removal finds out before sync says so.
+        hs.hide(&["$old"]);
+        assert!(anchor(&room).await.unwrap().is_none());
+        assert!(shown(&db, USER, &["$old"]).await.is_empty());
+        let rooms = db::pool::with_user_db(&db, USER, |conn| read_rooms(conn, ALICE, None, None)).await.unwrap();
+        assert!(rooms["!room:example.com"].latest.is_none());
+    }
+
+    #[tokio::test]
     async fn history_scan_crosses_pages_back_to_the_anchor() {
         const USER: &str = "pages-test";
         let (_temp, db) = user_db(USER);
         let hs = homeserver("join").await;
         let room = hs.room();
         hs.send((0..250).map(|i| message(&format!("$old{i}"), i)));
-        remove(&db, USER, Some(anchor(&room).await.unwrap())).await;
+        remove(&db, USER, Some(anchor(&room).await.unwrap().unwrap())).await;
         hs.send((0..130).map(|i| message(&format!("$new{i}"), 1000 + i)));
         assert!(refresh_with_db(&db, USER, &room, "main", Some("$new129")).await.unwrap());
         let ids: Vec<String> = (0..250).map(|i| format!("$old{i}")).chain((0..130).map(|i| format!("$new{i}"))).collect();

@@ -142,13 +142,18 @@ async fn remove_one(pool: &DbPoolManager, user: &str, id: i64) -> Result<Option<
     }.filter(|client| client.client.user_id().is_some_and(|user| user.as_str() == identity))
         .ok_or("Matrix account unavailable; retry after reconnecting")?;
     let room_id = <&matrix_sdk::ruma::RoomId>::try_from(room_id.as_str()).map_err(|e| e.to_string())?;
-    let room = client.client.get_room(room_id).ok_or("Matrix room unavailable")?;
-    let anchor = history::anchor(&room).await?;
+    // Nothing new can arrive in a room the account is not in (a portal it
+    // has left, which sync may not have reported yet): it is hidden without
+    // stops. After a rejoin, the first refresh stores stops at that point.
+    let anchor = match client.client.get_room(room_id) {
+        Some(room) if room.state() == matrix_sdk::RoomState::Joined => history::anchor(&room).await?,
+        _ => None,
+    };
     let owner = user.to_owned();
     db::pool::with_user_db(pool, user, move |conn| {
         let _guard = guard;
         let tx = db::write_tx(conn).map_err(|e| e.to_string())?;
-        let Some(room) = clear(&tx, id, &account, matrix::now_ms() as i64, &anchor)? else { return Ok(None) };
+        let Some(room) = clear(&tx, id, &account, matrix::now_ms() as i64, anchor.as_deref())? else { return Ok(None) };
         // A failed index write rolls back the selection so it remains retryable.
         index::remove_room_index(&owner, &account, &room)?;
         tx.commit().map_err(|e| e.to_string())?;
@@ -156,7 +161,7 @@ async fn remove_one(pool: &DbPoolManager, user: &str, id: i64) -> Result<Option<
     }).await
 }
 
-fn clear(conn: &Connection, id: i64, account: &str, now: i64, anchor: &str) -> Result<Option<String>, String> {
+fn clear(conn: &Connection, id: i64, account: &str, now: i64, anchor: Option<&str>) -> Result<Option<String>, String> {
     let cleared: Option<(String, String)> = conn.query_row(
         "UPDATE chat_history SET cutoff=?,cursor=NULL,anchor=?,page_from=NULL,page_end=NULL,page_anchor=NULL,active=0,name='',receiver=''
          WHERE id=? AND account=? AND active=1 RETURNING identity,room",
@@ -184,7 +189,10 @@ pub async fn remove(
         match remove_one(&pool, &session.user_hash, id).await {
             Ok(Some(room)) => { bus.publish(&session.user_hash, MailEvent::ChatRoomGone { room }).await; }
             Ok(None) => {}
-            Err(_) => failed.push(id),
+            Err(error) => {
+                tracing::warn!(%error, "Chat history: could not remove a conversation");
+                failed.push(id);
+            }
         }
     }
     Ok(Json(json!({"failed": failed})))
@@ -208,8 +216,8 @@ mod tests {
         let id = rooms[0]["history_id"].as_i64().unwrap();
         let receiver: String = conn.query_row("SELECT receiver FROM chat_history", [], |r| r.get(0)).unwrap();
         assert!(receiver.is_empty()); // The only login left is not a reliable match.
-        assert_eq!(clear(&conn, id, "main", 20, "$before").unwrap().as_deref(), Some("!r:example.com"));
-        assert!(clear(&conn, id, "main", 30, "$before").unwrap().is_none());
+        assert_eq!(clear(&conn, id, "main", 20, Some("$before")).unwrap().as_deref(), Some("!r:example.com"));
+        assert!(clear(&conn, id, "main", 30, None).unwrap().is_none());
         remember(&conn, alice, "main", &mut rooms).unwrap();
         assert!(rooms[0].is_null());
         let mut other = [summary(9_000, "$before")];
@@ -220,7 +228,7 @@ mod tests {
         let mut new = [summary(3, "$after")];
         remember(&conn, alice, "main", &mut new).unwrap();
         assert_ne!(new[0]["history_id"], id);
-        assert!(clear(&conn, id, "main", 40, "$before").unwrap().is_none());
+        assert!(clear(&conn, id, "main", 40, Some("$before")).unwrap().is_none());
         let cutoff: i64 = conn.query_row("SELECT cutoff FROM chat_history WHERE identity=?", [alice], |r| r.get(0)).unwrap();
         assert_eq!(cutoff, 20);
     }
@@ -234,7 +242,7 @@ mod tests {
         remember(&conn, "@alice:example.com", "main", &mut rooms).unwrap();
         db::chat_index::add_rooms(&conn, "main", &[("!r:example.com".into(), 10), ("!other:example.com".into(), 15)]).unwrap();
         db::chat_index::add_utd(&conn, "main", "!r:example.com", "$old", "key", 0).unwrap();
-        clear(&conn, rooms[0]["history_id"].as_i64().unwrap(), "main", 20, "$one").unwrap();
+        clear(&conn, rooms[0]["history_id"].as_i64().unwrap(), "main", 20, None).unwrap();
         db::chat_index::page_read(&conn, "main", "!r:example.com", Some("old-page"), 1, false, 1).unwrap();
         assert_eq!(db::chat_index::next_room(&conn, "main").unwrap(), Some(("!other:example.com".into(), None)));
         assert_eq!(db::chat_index::progress(&conn, &["main"]).unwrap().pending_decrypt, 0);
