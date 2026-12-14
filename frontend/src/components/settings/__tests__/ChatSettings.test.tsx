@@ -312,9 +312,14 @@ describe("ChatSettings networks", () => {
     fireEvent.click(dialog.getByRole("radio", { name: /remove history/ }));
     expect(book.checked).toBe(false);
     expect((dialog.getByRole("checkbox", { name: /Bob/ }) as HTMLInputElement).checked).toBe(false);
+    // The network's only login: a portal without a receiver is shown as its, not as an unknown account.
+    expect(dialog.getByRole("checkbox", { name: /Bob/ }).closest("label")?.textContent).toBe("Bob+46 70 000 00 00");
     expect((dialog.getByRole("checkbox", { name: "Alice" }) as HTMLInputElement).checked).toBe(true);
     fireEvent.click(book);
     fireEvent.click(dialog.getByRole("button", { name: /remove history/ }));
+    // The account is disconnected by now: the way out is Close, not Cancel.
+    await waitFor(() => expect(dialog.getAllByRole("button", { name: "Close" }).some((b) => b.textContent === "Close")).toBe(true));
+    expect(dialog.queryByRole("button", { name: "Cancel" })).toBeNull();
     fireEvent.click(await dialog.findByRole("button", { name: "Try again" }));
     await waitFor(() => expect(callsTo(fetchMock, "POST", "/chat/history")).toHaveLength(2));
     expect(callsTo(fetchMock, "POST", "/chat/history").map((call) => JSON.parse(String(call[1]?.body)).ids)).toEqual([[1, 2], [1]]);

@@ -12,11 +12,12 @@ import { apiGet } from "@/lib/api";
 import { useTranslations } from "@/lib/i18n";
 import type { BridgeLogin, ChatBridgesResponse } from "@/types/chat";
 
-export type DisconnectTarget = { bridge: string; network: string; login: BridgeLogin };
+/** `only`: the user's one login on this network; a portal without a receiver (a group) is shown as its instead of an unknown account. */
+export type DisconnectTarget = { bridge: string; network: string; login: BridgeLogin; only?: boolean };
 type Room = HistoryRoom & { matched: boolean };
 
 export function DisconnectDialog({ target, onClose }: { target: DisconnectTarget; onClose: () => void }) {
-  const { bridge, network, login } = target;
+  const { bridge, network, login, only } = target;
   const t = useTranslations("chat");
   const tc = useTranslations("common");
   const settings = useTranslations("settings.chat");
@@ -98,7 +99,7 @@ export function DisconnectDialog({ target, onClose }: { target: DisconnectTarget
           <span role="status" className="mr-auto text-xs text-muted-foreground">
             {progress && t("historyProgress", progress)}
           </span>
-          <Button variant="outline" disabled={busy} onClick={onClose}>{t("cancel")}</Button>
+          <Button variant="outline" disabled={busy} onClick={onClose}>{failed ? tc("close") : t("cancel")}</Button>
           <Button variant="destructive" disabled={busy || (cleanup && !selected.length)} onClick={() => void submit()}>
             {busy && <Loader2 className="size-4 animate-spin" />}
             {failed ? t("historyRetry") : cleanup ? t("disconnectClear") : t("disconnectKeep")}
@@ -128,7 +129,7 @@ export function DisconnectDialog({ target, onClose }: { target: DisconnectTarget
           <div role="status" aria-label={tc("loading")}><Loader2 className="size-4 animate-spin text-muted-foreground" /></div>
         ) : (
           <>
-            <p className="text-muted-foreground">{rooms.length ? t("historyTotal", { count: rooms.length }) : t("emptyHistory")}</p>
+            {!failed && <p className="text-muted-foreground">{rooms.length ? t("historyTotal", { count: rooms.length }) : t("emptyHistory")}</p>}
             {rooms.length > 0 && (
               <ul className="divide-y divide-border rounded-md border border-border">
                 {rooms.map((room) => (
@@ -139,7 +140,7 @@ export function DisconnectDialog({ target, onClose }: { target: DisconnectTarget
                         onChange={(e) => setSelection(e.target.checked ? [...selected.map((r) => r.history_id), room.history_id]
                           : selected.filter((r) => r !== room).map((r) => r.history_id))} />
                       <span className="min-w-0 flex-1 break-words">{room.name}</span>
-                      {!room.matched && <span className="shrink-0 text-xs text-muted-foreground">{t("unknownLogin")}</span>}
+                      {!room.matched && <span className="shrink-0 text-xs text-muted-foreground">{only ? login.name || login.id : t("unknownLogin")}</span>}
                       {room.shared && <span className="shrink-0 text-xs text-muted-foreground">{t("sharedHistory")}</span>}
                     </label>
                   </li>

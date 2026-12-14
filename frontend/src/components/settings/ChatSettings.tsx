@@ -69,10 +69,9 @@ function useLoginStateLabel() {
   };
 }
 
-function BridgeCard({ bridge, onAdd, onRemove }: { onRemove: (target: DisconnectTarget) => void; bridge: ChatBridge; onAdd: () => void }) {
+function BridgeCard({ bridge, onAdd, onRemove }: { bridge: ChatBridge; onAdd: () => void; onRemove: (target: DisconnectTarget) => void }) {
   const t = useTranslations("settings.chat");
   const stateLabel = useLoginStateLabel();
-
   const networkId = String(typeof bridge.network === "string" ? bridge.network : bridge.id).toLowerCase();
   const name = networkName(networkId);
   const logins = bridge.logins ?? [];
@@ -147,7 +146,7 @@ function BridgeCard({ bridge, onAdd, onRemove }: { onRemove: (target: Disconnect
                 <Button
                   variant="outline"
                   size="sm"
-                  onClick={() => onRemove({ bridge: bridge.id, network: name, login })}
+                  onClick={() => onRemove({ bridge: bridge.id, network: name, login, only: logins.length === 1 })}
                   aria-label={t("removeNamed", { name: login.name })}
                 >
                   {t("remove")}
