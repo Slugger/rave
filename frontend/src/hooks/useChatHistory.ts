@@ -4,7 +4,7 @@ import { useCallback } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { confirmDialog } from "@/components/shared/ConfirmDialog";
-import { apiPost } from "@/lib/api";
+import { apiGet, apiPost } from "@/lib/api";
 import { useTranslations } from "@/lib/i18n";
 import { useUiStore } from "@/stores/useUiStore";
 import type { ChatRoomsResponse } from "@/types/chat";
@@ -20,7 +20,7 @@ export interface HistoryRoom {
 
 export function useRemoveHistory() {
   const t = useTranslations("chat");
-  const qc = useQueryClient();
+  const remove = useClearHistory();
 
   return useCallback(async (ids: number[], name?: string) => {
     if (!ids.length || !await confirmDialog({
@@ -28,6 +28,14 @@ export function useRemoveHistory() {
       confirmLabel: t("removeLocal"),
       destructive: true,
     })) return ids;
+    return remove(ids);
+  }, [remove, t]);
+}
+
+export function useClearHistory() {
+  const t = useTranslations("chat");
+  const qc = useQueryClient();
+  return useCallback(async (ids: number[]) => {
     const failed: number[] = [];
     for (let i = 0; i < ids.length; i += 100) {
       const batch = ids.slice(i, i + 100);
@@ -35,7 +43,14 @@ export function useRemoveHistory() {
         const result = await apiPost<{ failed: number[] }>("/chat/history", { ids: batch });
         failed.push(...result.failed);
       } catch {
-        failed.push(...batch);
+        // A lost response may follow a committed removal.
+        try {
+          const { rooms } = await apiGet<{ rooms: HistoryRoom[] }>("/chat/history");
+          const active = new Set(rooms.map((r) => r.history_id));
+          failed.push(...batch.filter((id) => active.has(id)));
+        } catch {
+          failed.push(...batch);
+        }
       }
     }
     const removed = new Set(ids.filter((id) => !failed.includes(id)));

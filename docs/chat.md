@@ -203,6 +203,17 @@ conversation back with its earlier history hidden, even when a message arrives l
 timestamp. Other participants and the original service keep their copies. Copies may also remain in
 the Rave server's Matrix event cache, on Matrix servers, or in backups.
 
+When you remove a bridged account in **Settings → Chat**, **Disconnect and keep history**
+is selected by default. Choose **Disconnect and remove history** to review the conversations
+to remove. Only private conversations matched to this account start checked. Select shared
+conversations and those marked **Unknown account** individually. Removing history affects only
+your Rave view. Other participants keep their copies, and the original service is unchanged.
+Copies can remain on Matrix servers and in backups.
+
+Rave disconnects the account before removing history. If disconnection fails, Rave leaves
+the history alone. If some conversations remain, choose **Try again** or select them later
+in **Manage chat history** without reconnecting the bridge.
+
 In Settings → Chat → **Manage chat history**, you can select several conversations, including
 bridged conversations still known to Rave after an account is disconnected. Conversations
 with no reliable account match are listed under **Unknown account**. If the Matrix account itself

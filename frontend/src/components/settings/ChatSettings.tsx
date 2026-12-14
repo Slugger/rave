@@ -20,13 +20,12 @@ import {
   useChatState,
   useConnectChat,
   useDisconnectChat,
-  useRemoveBridgeAccount,
 } from "@/hooks/useChat";
 import { useDisplayPreferences } from "@/hooks/useDisplayPreferences";
 import { useNotificationPreferences, useUpdateNotificationPreferences } from "@/hooks/useNotificationPreferences";
 import { networkName, roomTitle, type ChatLayoutPref, type ChatMediaRetention } from "@/lib/chat";
 import { useTranslations } from "@/lib/i18n";
-import type { BridgeLogin, ChatBridge } from "@/types/chat";
+import type { ChatBridge } from "@/types/chat";
 import { NetworkIcon } from "@/components/chat/NetworkIcon";
 import { STACK_NETWORKS } from "@/components/settings/bridgeNetworks";
 import { RoomAvatar } from "@/components/chat/RoomList";
@@ -36,6 +35,7 @@ import { roomNotify } from "@/lib/chatBadge";
 import { isSnoozed, mutedRooms } from "@/lib/chatNotify";
 import { BridgeLoginDialog, NetworkWarning } from "./BridgeLoginDialog";
 import { ChatKeepDeletedSetting } from "./ChatKeepDeleted";
+import { DisconnectDialog, type DisconnectTarget } from "./DisconnectDialog";
 import { ChatHistory } from "./ChatHistory";
 import { ChatSearchIndexSetting } from "./ChatSearchIndex";
 import { announceChatConnect, MatrixAccountSection } from "./MatrixAccount";
@@ -69,10 +69,10 @@ function useLoginStateLabel() {
   };
 }
 
-function BridgeCard({ bridge, onAdd }: { bridge: ChatBridge; onAdd: () => void }) {
+function BridgeCard({ bridge, onAdd, onRemove }: { onRemove: (target: DisconnectTarget) => void; bridge: ChatBridge; onAdd: () => void }) {
   const t = useTranslations("settings.chat");
   const stateLabel = useLoginStateLabel();
-  const remove = useRemoveBridgeAccount(bridge.id);
+
   const networkId = String(typeof bridge.network === "string" ? bridge.network : bridge.id).toLowerCase();
   const name = networkName(networkId);
   const logins = bridge.logins ?? [];
@@ -89,14 +89,6 @@ function BridgeCard({ bridge, onAdd }: { bridge: ChatBridge; onAdd: () => void }
     const ui = useUiStore.getState();
     ui.setChatRoom(room);
     ui.setViewMode("chat");
-  };
-
-  const removeLogin = async (login: BridgeLogin) => {
-    if (!(await confirmDialog({ message: t("confirmRemove", { name: login.name, network: name }), confirmLabel: t("remove"), destructive: true }))) return;
-    remove.mutate(login.id, {
-      onSuccess: () => toast.success(t("removed")),
-      onError: (err) => toast.error(t("removeFailed", { error: err.message })),
-    });
   };
 
   return (
@@ -155,8 +147,7 @@ function BridgeCard({ bridge, onAdd }: { bridge: ChatBridge; onAdd: () => void }
                 <Button
                   variant="outline"
                   size="sm"
-                  onClick={() => void removeLogin(login)}
-                  disabled={remove.isPending && remove.variables === login.id}
+                  onClick={() => onRemove({ bridge: bridge.id, network: name, login })}
                   aria-label={t("removeNamed", { name: login.name })}
                 >
                   {t("remove")}
@@ -176,6 +167,7 @@ function Networks() {
   const t = useTranslations("settings.chat");
   const bridges = useChatBridges();
   const [adding, setAdding] = useState<string | null>(null);
+  const [removing, setRemoving] = useState<DisconnectTarget | null>(null);
   const addingBridge = bridges.data?.bridges.find((b) => b.id === adding) ?? null;
 
   return (
@@ -186,12 +178,13 @@ function Networks() {
         </div>
       )}
       {bridges.isError && <p className="p-4 text-sm text-destructive">{t("loadFailed")}</p>}
-      {bridges.data?.bridges.map((b) => <BridgeCard key={b.id} bridge={b} onAdd={() => setAdding(b.id)} />)}
+      {bridges.data?.bridges.map((b) => <BridgeCard key={b.id} bridge={b} onRemove={setRemoving} onAdd={() => setAdding(b.id)} />)}
       {bridges.data && (
         <MoreNetworks
           have={bridges.data.bridges.flatMap((b) => [b.id.toLowerCase(), String(typeof b.network === "string" ? b.network : b.id).toLowerCase()])}
         />
       )}
+      {removing && <DisconnectDialog target={removing} onClose={() => setRemoving(null)} />}
       {addingBridge && <BridgeLoginDialog bridge={addingBridge} onClose={() => setAdding(null)} />}
     </SettingsSection>
   );

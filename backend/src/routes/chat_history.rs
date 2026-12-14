@@ -94,10 +94,36 @@ pub async fn list(
     Extension(session): Extension<SessionState>,
     Extension(pool): Extension<Arc<DbPoolManager>>,
 ) -> Result<Json<Value>, AppError> {
+    history_list(session, pool, None).await
+}
+
+struct Target {
+    identity: String,
+    network: String,
+    login: String,
+}
+
+pub async fn preview(
+    Extension(session): Extension<SessionState>,
+    Extension(pool): Extension<Arc<DbPoolManager>>,
+    axum::extract::Path((id, login)): axum::extract::Path<(String, String)>,
+) -> Result<Json<Value>, AppError> {
+    let (bridges, identity) = super::chat::bridge_ctx(&session.user_hash).await?;
+    let prov = bridges.provisioner(&id).ok_or_else(|| AppError::NotFound("No such bridge".into()))?;
+    let who = prov.whoami(&identity).await.map_err(|_| AppError::BadRequest("Bridge unavailable".into()))?;
+    if login.is_empty() || !who["logins"].as_array().is_some_and(|ls| ls.iter().any(|l| l["id"].as_str() == Some(login.as_str()))) {
+        return Err(AppError::NotFound("No such login".into()));
+    }
+    let network = matrix::rooms::canonical_network(who["network"]["network_id"].as_str().unwrap_or(&id)).to_owned();
+    history_list(session, pool, Some(Target { identity, network, login })).await
+}
+
+async fn history_list(session: SessionState, pool: Arc<DbPoolManager>, target: Option<Target>) -> Result<Json<Value>, AppError> {
     // Refresh even if the user opened Settings before opening the chat tab.
     if matrix::global().is_some() {
         match super::chat::rooms(Extension(session.clone())).await {
             Ok(_) | Err(AppError::NotFound(_)) => {}
+            Err(error) if target.is_some() => return Err(error),
             Err(error) => tracing::warn!(%error, "Chat history: could not refresh joined rooms"),
         }
     }
@@ -113,14 +139,22 @@ pub async fn list(
             }
         }
     }
-    let rooms = db::pool::with_user_db(&pool, &session.user_hash, |conn| {
-        let mut stmt = conn.prepare("SELECT id,name,network,receiver,shared FROM chat_history
-            WHERE active=1 ORDER BY network,receiver,name COLLATE NOCASE,id").map_err(|e| e.to_string())?;
-        stmt.query_map([], |r| Ok(json!({"history_id": r.get::<_,i64>(0)?, "name": r.get::<_,String>(1)?,
-            "network": r.get::<_,String>(2)?, "receiver": r.get::<_,String>(3)?, "shared": r.get::<_,bool>(4)?})))
-            .map_err(|e| e.to_string())?.collect::<Result<Vec<_>,_>>().map_err(|e| e.to_string())
-    }).await.map_err(AppError::InternalError)?;
+    let rooms = db::pool::with_user_db(&pool, &session.user_hash, move |conn| list_rooms(conn, target.as_ref())).await.map_err(AppError::InternalError)?;
     Ok(Json(json!({"rooms": rooms})))
+}
+
+fn list_rooms(conn: &Connection, target: Option<&Target>) -> Result<Vec<Value>, String> {
+    let mut stmt = conn.prepare("SELECT id,name,network,receiver,shared FROM chat_history
+        WHERE active=1 AND (?1 IS NULL OR (account='main' AND identity=?1 AND network=?2 AND receiver IN ('',?3)))
+        ORDER BY network,receiver,name COLLATE NOCASE,id").map_err(|e| e.to_string())?;
+    let scope = params![target.map(|t| &t.identity), target.map(|t| &t.network), target.map(|t| &t.login)];
+    stmt.query_map(scope, |r| {
+        let mut room = json!({"history_id": r.get::<_,i64>(0)?, "name": r.get::<_,String>(1)?,
+            "network": r.get::<_,String>(2)?, "receiver": r.get::<_,String>(3)?, "shared": r.get::<_,bool>(4)?});
+        if target.is_some() { room["matched"] = json!(room["receiver"] != ""); }
+        Ok(room)
+    })
+        .map_err(|e| e.to_string())?.collect::<Result<Vec<_>,_>>().map_err(|e| e.to_string())
 }
 
 #[derive(Deserialize)]
@@ -201,6 +235,28 @@ pub async fn remove(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn preview_scopes_history_and_marks_unknown_receivers() {
+        let conn = crate::db::pool::open_test_db();
+        let target = Target { identity: "@alice:example.com".into(), network: "signal".into(), login: "alice".into() };
+        for (i, receiver) in ["alice", "", "bob", "alice", "alice"].iter().enumerate() {
+            let mut room = summary(100, "$event");
+            room["id"] = json!(format!("!{i}:example.com"));
+            room["history_receiver"] = json!(receiver);
+            if i == 3 { room["network"] = json!("telegram"); }
+            let identity = if i == 4 { "@bob:example.com" } else { &target.identity };
+            remember(&conn, identity, "main", &mut [room]).unwrap();
+        }
+        let mut external = summary(100, "$event");
+        external["id"] = json!("!external:example.com");
+        remember(&conn, &target.identity, "external", &mut [external]).unwrap();
+        assert_eq!(list_rooms(&conn, None).unwrap().len(), 6);
+        let rooms = list_rooms(&conn, Some(&target)).unwrap();
+        assert_eq!(rooms.len(), 2);
+        assert_eq!(rooms[0]["matched"], json!(false));
+        assert_eq!(rooms[1]["matched"], json!(true));
+    }
 
     fn summary(ts: i64, event: &str) -> Value {
         json!({"id": "!r:example.com", "name": "Team", "network": "signal", "is_group": true,
