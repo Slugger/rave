@@ -215,6 +215,8 @@ describe("ChatSettings networks", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Remove +46 70 000 00 00" }));
     fireEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: /keep history/ }));
     await waitFor(() => expect(callsTo(fetchMock, "DELETE", "/chat/bridges/whatsapp/logins/4670000000")).toHaveLength(1));
+    await waitFor(() => expect(screen.queryByTestId("disconnect-dialog")).toBeNull());
+    expect(callsTo(fetchMock, "POST", "/chat/history")).toHaveLength(0);
   });
 
   it("disconnects in a modal dialog that gives focus back to Remove on Escape and when done", async () => {
@@ -252,6 +254,61 @@ describe("ChatSettings networks", () => {
     await waitFor(() => expect(screen.queryByTestId("disconnect-dialog")).toBeNull());
     expect(callsTo(fetchMock, "POST", "/chat/history").map((call) => JSON.parse(String(call[1]?.body)).ids.length)).toEqual([20, 5]);
     expect(toast.success).toHaveBeenCalledWith("Removed 25 conversations from Rave.");
+  });
+
+  it("still disconnects keeping history when the list cannot be loaded", async () => {
+    const { fetchMock } = setup(undefined, true, 200, {
+      "GET /chat/bridges/whatsapp/logins/4670000000/history": () => json(502, { error: { code: "CHAT_BRIDGE_FAILED", message: "down", status: 502 } }),
+    });
+    fireEvent.click(await screen.findByRole("button", { name: "Remove +46 70 000 00 00" }));
+    const dialog = within(await screen.findByTestId("disconnect-dialog"));
+    expect(await dialog.findByRole("button", { name: /Could not load the chat/ })).toBeTruthy();
+    expect((dialog.getByRole("radio", { name: /remove history/ }) as HTMLInputElement).disabled).toBe(true);
+    fireEvent.click(dialog.getByRole("button", { name: /keep history/ }));
+    await waitFor(() => expect(screen.queryByTestId("disconnect-dialog")).toBeNull());
+    expect(callsTo(fetchMock, "DELETE", "/chat/bridges/whatsapp/logins/4670000000")).toHaveLength(1);
+    expect(callsTo(fetchMock, "POST", "/chat/history")).toHaveLength(0);
+  });
+
+  it("counts a lost answer by what is still listed, then finishes on retry", async () => {
+    let lost = true;
+    const { fetchMock } = setup(undefined, true, 200, {
+      // The removal went through for Alice (2) but its answer never came.
+      "POST /chat/history": () => (lost ? json(504, { error: { code: "GATEWAY_TIMEOUT", message: "timeout", status: 504 } }) : json(200, { failed: [] })),
+      "GET /chat/history": () => json(200, { rooms: [{ history_id: 1, name: "Book club", network: "whatsapp", receiver: "", shared: true }] }),
+    });
+    fireEvent.click(await screen.findByRole("button", { name: "Remove +46 70 000 00 00" }));
+    const dialog = within(await screen.findByTestId("disconnect-dialog"));
+    const book = await dialog.findByRole("checkbox", { name: /Book club/ });
+    fireEvent.click(dialog.getByRole("radio", { name: /remove history/ }));
+    fireEvent.click(book);
+    fireEvent.click(dialog.getByRole("button", { name: /remove history/ }));
+    const retry = await dialog.findByRole("button", { name: "Try again" });
+    expect(dialog.getByText(/Conversations removed: 1 · Could not remove 1 conversation/)).toBeTruthy();
+    expect(dialog.getByRole("checkbox", { name: /Book club/ })).toBeTruthy();
+    expect(dialog.queryByRole("checkbox", { name: "Alice" })).toBeNull();
+    lost = false;
+    fireEvent.click(retry);
+    await waitFor(() => expect(screen.queryByTestId("disconnect-dialog")).toBeNull());
+    expect(callsTo(fetchMock, "POST", "/chat/history").map((call) => JSON.parse(String(call[1]?.body)).ids)).toEqual([[1, 2], [1]]);
+    expect(callsTo(fetchMock, "DELETE", "/chat/bridges/whatsapp/logins/4670000000")).toHaveLength(1);
+    expect(toast.success).toHaveBeenCalledWith("Removed 2 conversations from Rave.");
+  });
+
+  it("keeps every room of a lost answer for retry when the list cannot be read either", async () => {
+    const { fetchMock } = setup(undefined, true, 200, {
+      "POST /chat/history": () => json(504, { error: { code: "GATEWAY_TIMEOUT", message: "timeout", status: 504 } }),
+      "GET /chat/history": () => json(502, { error: { code: "BAD_GATEWAY", message: "down", status: 502 } }),
+    });
+    fireEvent.click(await screen.findByRole("button", { name: "Remove +46 70 000 00 00" }));
+    const dialog = within(await screen.findByTestId("disconnect-dialog"));
+    await dialog.findByRole("checkbox", { name: "Alice" });
+    fireEvent.click(dialog.getByRole("radio", { name: /remove history/ }));
+    fireEvent.click(dialog.getByRole("button", { name: /remove history/ }));
+    await dialog.findByRole("button", { name: "Try again" });
+    expect(dialog.getByText(/Conversations removed: 0 · Could not remove 1 conversation/)).toBeTruthy();
+    expect(dialog.getByRole("checkbox", { name: "Alice" })).toBeTruthy();
+    expect(callsTo(fetchMock, "POST", "/chat/history")).toHaveLength(1);
   });
 
   it("cancels cleanup without disconnecting or removing history", async () => {
