@@ -354,6 +354,28 @@ select option {
   padding-left: 0.75rem;
   color: var(--muted-foreground);
 }
+/* A signature keeps its own layout (tables, images in a row) as mail clients
+   show it, not Tailwind's reset (block images, collapsed table borders). In
+   the composer it is one block: selected, it is outlined. */
+.email-signature img {
+  display: inline;
+}
+.email-signature table {
+  border-collapse: separate;
+}
+/* In dark mode a signature with colours of its own (dark text, made for a
+   white page) is shown on white, as most recipients will see it. */
+.dark .email-signature:has([style*="color"], font[color], [bgcolor]) {
+  background: #ffffff;
+  color: #1f1f1f;
+  border-radius: 4px;
+  padding: 6px 8px;
+}
+.ProseMirror .email-signature.ProseMirror-selectednode {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+  border-radius: 2px;
+}
 .task-notes ul {
   list-style: disc;
   padding-left: 1.25rem;

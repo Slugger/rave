@@ -3,6 +3,7 @@
 import { create } from "zustand";
 import { useUiStore } from "@/stores/useUiStore";
 import { stripHtml } from "@/components/mail/ComposeDialog/utils";
+import { sanitizeSignatureHtml } from "@/lib/sanitize";
 
 export interface ReplyParams {
   to: string;
@@ -113,10 +114,10 @@ interface ComposeState {
   reset: () => void;
 }
 
-/** Wraps signature HTML in the standard signature block marker. */
+/** Wraps signature HTML (cleaned, as saved) in the standard signature block marker. */
 export function wrapSignatureHtml(signatureHtml: string): string {
   if (!signatureHtml) return "";
-  return `<div class="email-signature" data-signature="true"><p>-- </p>${signatureHtml}</div>`;
+  return `<div class="email-signature" data-signature="true"><p>-- </p>${sanitizeSignatureHtml(signatureHtml)}</div>`;
 }
 
 /** The signature for a plain-text body: the "-- " delimiter line and the signature's text. */
