@@ -25,6 +25,144 @@ export function sanitizeHtml(html: string): string {
   });
 }
 
+/**
+ * CSS properties a signature's inline styles may set: fonts, colours, borders,
+ * spacing, sizes and alignment. Not `position`, `background` (a url()) or
+ * anything else that could move or cover the page around it. Kept in step
+ * with the server's list (backend `signature.rs`).
+ */
+export const SIGNATURE_CSS = new Set([
+  "font", "font-family", "font-size", "font-style", "font-variant", "font-weight",
+  "line-height", "letter-spacing", "color", "background-color",
+  "text-align", "text-decoration", "text-transform", "vertical-align", "white-space",
+  "border", "border-top", "border-right", "border-bottom", "border-left",
+  "border-color", "border-style", "border-width", "border-radius", "border-collapse", "border-spacing",
+  "border-top-color", "border-right-color", "border-bottom-color", "border-left-color",
+  "border-top-style", "border-right-style", "border-bottom-style", "border-left-style",
+  "border-top-width", "border-right-width", "border-bottom-width", "border-left-width",
+  "margin", "margin-top", "margin-right", "margin-bottom", "margin-left",
+  "padding", "padding-top", "padding-right", "padding-bottom", "padding-left",
+  "width", "min-width", "max-width", "height", "min-height", "max-height",
+]);
+
+/** CSS functions a value may use (colours and sizes); any other (url(), expression(), var()) drops the declaration. */
+const CSS_FUNCTIONS = new Set(["rgb", "rgba", "hsl", "hsla", "calc"]);
+
+/**
+ * A style attribute with only the declarations a signature may keep
+ * (SIGNATURE_CSS, plain values), "" when none is left. No escapes,
+ * comments, angle brackets or functions other than colours and calc().
+ */
+export function signatureStyle(style: string): string {
+  const kept: string[] = [];
+  for (const decl of style.split(";")) {
+    const colon = decl.indexOf(":");
+    if (colon < 0) continue;
+    const prop = decl.slice(0, colon).trim().toLowerCase();
+    const value = decl.slice(colon + 1).trim();
+    if (!SIGNATURE_CSS.has(prop) || !value) continue;
+    if (/[\\<>]|\/\*/.test(value)) continue;
+    const fns = Array.from(value.matchAll(/([a-z-]*)\s*\(/gi), (m) => m[1].toLowerCase());
+    if (fns.some((f) => !CSS_FUNCTIONS.has(f))) continue;
+    kept.push(`${prop}: ${value}`);
+  }
+  return kept.join("; ");
+}
+
+/** Tags a signature keeps: text formatting, links, images, lists and simple tables. */
+const SIGNATURE_TAGS = [
+  "a", "b", "strong", "i", "em", "u", "s", "strike", "del", "small", "big", "sup", "sub", "code", "pre",
+  "p", "br", "hr", "div", "span", "font", "center", "blockquote", "h1", "h2", "h3", "h4", "h5", "h6",
+  "ul", "ol", "li", "img",
+  "table", "caption", "colgroup", "col", "thead", "tbody", "tfoot", "tr", "td", "th",
+];
+
+const SIGNATURE_ATTRS = [
+  "href", "src", "alt", "title", "width", "height", "style", "dir",
+  "align", "valign", "bgcolor", "border", "cellpadding", "cellspacing", "colspan", "rowspan", "span",
+  "color", "face", "size",
+];
+
+/** Links to the web, mail and phone; images from the web, the message (cid:) or inline data. */
+const SIGNATURE_LINK = /^(?:https?|mailto|tel):/i;
+const SIGNATURE_IMAGE = /^(?:https?:|cid:|data:image\/)/i;
+
+let signaturePurifier: Purifier | null = null;
+
+/** Its own DOMPurify instance: the style and URL rules below never touch other HTML. */
+function getSignaturePurifier(): Purifier {
+  if (signaturePurifier) return signaturePurifier;
+  const p = DOMPurify(window);
+  p.addHook("uponSanitizeAttribute", (_node, data) => {
+    if (data.attrName !== "style") return;
+    data.attrValue = signatureStyle(data.attrValue);
+    if (!data.attrValue) data.keepAttr = false;
+  });
+  p.addHook("afterSanitizeAttributes", (node) => {
+    const el = node as Element;
+    if (el.nodeName === "A") {
+      const href = el.getAttribute("href");
+      if (href && !SIGNATURE_LINK.test(href.trim())) el.removeAttribute("href");
+    } else if (el.nodeName === "IMG") {
+      const src = el.getAttribute("src");
+      // An image with nothing to show (no source, or one not allowed) goes.
+      if (!src || !SIGNATURE_IMAGE.test(src.trim())) el.remove();
+    } else if (el.hasAttribute("src")) {
+      el.removeAttribute("src");
+    }
+  });
+  signaturePurifier = p;
+  return p;
+}
+
+/**
+ * A signature's HTML made safe to store, show and send (Settings, compose):
+ * formatting, links (http(s), mailto, tel), images (http(s), cid:, data:image),
+ * lists and simple tables with their layout attributes, and inline styles
+ * limited to SIGNATURE_CSS. No scripts, event handlers, forms, frames,
+ * <style> sheets or classes (which would pick up the app's own styles);
+ * anything else becomes its text. The server cleans it the same way on save.
+ */
+export function sanitizeSignatureHtml(html: string): string {
+  if (!html) return "";
+  return getSignaturePurifier().sanitize(html, {
+    ALLOWED_TAGS: SIGNATURE_TAGS,
+    ALLOWED_ATTR: SIGNATURE_ATTRS,
+    ALLOW_DATA_ATTR: false,
+    ALLOW_ARIA_ATTR: false,
+    KEEP_CONTENT: true,
+  });
+}
+
+/** Tags the visual editor keeps as they are (the rest it reshapes or drops). */
+const EDITOR_TAGS = new Set([
+  "P", "BR", "DIV", "STRONG", "B", "EM", "I", "U", "S", "STRIKE", "DEL", "A", "IMG",
+  "UL", "OL", "LI", "BLOCKQUOTE", "CODE", "PRE", "HR", "SPAN",
+]);
+
+/**
+ * Whether a signature has layout the visual editor would lose on its first
+ * edit (tables, inline styles, fonts, alignment), so it is kept and edited as
+ * HTML instead. The editor's own output (sized images, links) does not count.
+ */
+export function signatureNeedsHtml(html: string): boolean {
+  if (!html) return false;
+  const doc = new DOMParser().parseFromString(html, "text/html");
+  for (const el of Array.from(doc.body.querySelectorAll("*"))) {
+    if (!EDITOR_TAGS.has(el.tagName)) return true;
+    for (const attr of Array.from(el.attributes)) {
+      const name = attr.name.toLowerCase();
+      if (el.tagName === "A" && ["href", "target", "rel", "class"].includes(name)) continue;
+      if (el.tagName === "IMG" && ["src", "alt", "title", "width"].includes(name)) continue;
+      // The editor's own sized image: width, max-width and height only.
+      if (el.tagName === "IMG" && name === "style" &&
+        attr.value.split(";").every((d) => !d.trim() || /^\s*(?:(?:max-)?width|height)\s*:/i.test(d))) continue;
+      return true;
+    }
+  }
+  return false;
+}
+
 /** Tags kept in chat messages' HTML (the Matrix spec's recommended set, without images). */
 const CHAT_TAGS = [
   "b", "strong", "i", "em", "u", "del", "s", "strike", "code", "pre", "blockquote", "p", "br", "hr",
