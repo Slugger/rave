@@ -139,6 +139,11 @@ interface RichTextEditorProps {
   header?: React.ReactNode;
   /** Classes of the text's column (a note's width). */
   bodyClassName?: string;
+  /**
+   * Pasted HTML, before the editor reshapes it: true when it was taken
+   * (the signature editor keeps a pasted HTML signature's tables and styles).
+   */
+  onPasteHtml?: (html: string) => boolean;
 }
 
 export function ToolbarButton({
@@ -187,6 +192,7 @@ export function RichTextEditor({
   notes,
   header,
   bodyClassName,
+  onPasteHtml,
 }: RichTextEditorProps) {
   const t = useTranslations("compose.editor");
   const tCompose = useTranslations("compose");
@@ -239,6 +245,10 @@ export function RichTextEditor({
   useEffect(() => {
     canUploadRef.current = !!onImageUpload;
   }, [onImageUpload]);
+  const onPasteHtmlRef = useRef(onPasteHtml);
+  useEffect(() => {
+    onPasteHtmlRef.current = onPasteHtml;
+  }, [onPasteHtml]);
 
   /** Image files from a paste or drop go through the upload (and size choice), not into the HTML as data. */
   const takeImageFiles = (data: DataTransfer | undefined | null): boolean => {
@@ -304,6 +314,11 @@ export function RichTextEditor({
     editorProps: {
       ...(notesForm?.pasteHtml ? { transformPastedHTML: notesForm.pasteHtml } : {}),
       handlePaste: (_view, event) => {
+        const html = event.clipboardData?.getData("text/html");
+        if (html && onPasteHtmlRef.current?.(html)) {
+          event.preventDefault();
+          return true;
+        }
         if (!takeImageFiles(event.clipboardData)) return false;
         event.preventDefault();
         return true;
