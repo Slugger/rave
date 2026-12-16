@@ -56,6 +56,7 @@ mod log_filter;
 #[cfg(feature = "matrix")]
 mod matrix;
 mod shutdown;
+mod signature;
 mod snooze;
 mod tasks;
 mod unread_badge;

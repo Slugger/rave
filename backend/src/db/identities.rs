@@ -133,7 +133,7 @@ pub fn create_identity_with(
         params![
             data.display_name,
             data.email,
-            data.signature_html,
+            crate::signature::sanitize(&data.signature_html),
             data.is_default as i32,
             account_id,
             reply_to.trim(),
@@ -178,7 +178,7 @@ pub fn update_identity(
     }
     if let Some(ref signature_html) = data.signature_html {
         sets.push(format!("signature_html = ?{idx}"));
-        values.push(Box::new(signature_html.clone()));
+        values.push(Box::new(crate::signature::sanitize(signature_html)));
         idx += 1;
     }
     if let Some(ref reply_to) = data.reply_to {
@@ -472,5 +472,32 @@ mod tests {
         .unwrap();
 
         assert!(has_identities(&conn).unwrap());
+    }
+
+    #[test]
+    fn test_signature_is_cleaned_when_saved() {
+        let conn = open_test_db();
+        let identity = create_identity(
+            &conn,
+            &CreateIdentity {
+                display_name: "Alice".to_string(),
+                email: "alice@example.com".to_string(),
+                signature_html: r#"<table><tr><td style="padding: 4px; position: fixed">Alice</td></tr></table><script>alert(1)</script>"#.to_string(),
+                is_default: true,
+            },
+        )
+        .unwrap();
+        assert!(identity.signature_html.contains(r#"<td style="padding: 4px">Alice</td>"#), "{}", identity.signature_html);
+        assert!(!identity.signature_html.contains("script"));
+
+        let update = UpdateIdentity {
+            display_name: None,
+            email: None,
+            signature_html: Some(r#"<p onclick="alert(1)">Bye</p>"#.to_string()),
+            is_default: None,
+            reply_to: None,
+        };
+        let updated = update_identity(&conn, identity.id, &update).unwrap().unwrap();
+        assert_eq!(updated.signature_html, "<p>Bye</p>");
     }
 }
