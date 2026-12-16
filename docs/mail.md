@@ -34,6 +34,19 @@ The view and pins follow your mailbox across browsers and the Android app.
   connected, *From Immich*. Those pick one or more pictures (PNG, JPEG, GIF, WebP; HEIC and
   Photoshop files as their JPEG preview); a photo from Immich goes in as Immich's preview
   (about 1440 px), not the original. Each is then shrunk and inserted as one from the computer.
+- Signatures (one per address, Settings → My account → Accounts): written in the visual editor
+  or, with *Edit HTML*, as HTML source, which is how a company's HTML signature is pasted in.
+  Pasting a signature copied from a web page or another mail program into the visual editor
+  keeps its layout too. A signature with tables or inline styles stays HTML (the visual editor
+  would lose them): it shows in the preview and is changed with *Edit HTML* or cleared. In
+  compose the signature is one block below your text: it is sent as it is, and switching the
+  From address or the signature button replaces or removes it whole. The mail's text part gets
+  its text (a table's cells apart on their row). Signatures are cleaned when saved, in the
+  browser and on the server: they keep text formatting, links (web, `mailto:`, `tel:`), images
+  (web, inline or `cid:`), lists, simple tables with their layout attributes (`cellpadding`,
+  `width`, `align`, `valign`, `bgcolor`, …) and inline styles for fonts, colours, borders,
+  margins, padding, sizes and alignment; scripts, event handlers, forms, frames, `<style>`
+  sheets, classes, `javascript:` links and CSS such as `position`, `url()` or `display` go.
 - Attachment previews: images, and PDFs drawn with pdf.js (page counter, zoom, pinch on phones).
   A picture zooms (the buttons, `+`/`-`, `0` to fit, `1` for 100 %, the wheel, a pinch), pans
   when zoomed, and its view turns a quarter with `R`/`Shift+R` for a photo lying on its side;
