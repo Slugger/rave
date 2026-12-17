@@ -185,6 +185,7 @@ struct OutboxDeps {
 async fn worker_loop(shared_creds: Arc<RwLock<SendCredentials>>, deps: OutboxDeps, bell: Arc<Notify>) {
     let user_hash = shared_creds.read().unwrap_or_else(|e| e.into_inner()).user_hash.clone();
     let db_pool_manager = deps.db_pool_manager.clone();
+    recover_interrupted(&user_hash, &deps).await;
     loop {
         let due_result = db::pool::with_user_db(&db_pool_manager, &user_hash, |conn| {
             db::outbox::list_due(conn, &now_iso())
@@ -247,6 +248,28 @@ async fn worker_loop(shared_creds: Arc<RwLock<SendCredentials>>, deps: OutboxDep
                 }
             }
         }
+    }
+}
+
+/// A starting worker fails the sends its predecessor left `sending`
+/// ([`db::outbox::fail_interrupted`]) and tells open clients.
+async fn recover_interrupted(user_hash: &str, deps: &OutboxDeps) {
+    let ids = match db::pool::with_user_db(&deps.db_pool_manager, user_hash, db::outbox::fail_interrupted).await {
+        Ok(ids) => ids,
+        Err(e) => {
+            tracing::warn!(user_hash = %user_hash, error = %e, "Outbox worker: could not recover interrupted sends");
+            return;
+        }
+    };
+    for id in ids {
+        tracing::warn!(user_hash = %user_hash, id = %id, "Outbox send was interrupted mid-send; marked failed");
+        deps.event_bus
+            .publish(user_hash, MailEvent::OutboxStateChanged {
+                id,
+                state: "failed".to_string(),
+                fail_reason: Some(db::outbox::INTERRUPTED_REASON.to_string()),
+            })
+            .await;
     }
 }
 
@@ -496,6 +519,34 @@ mod identity_transport_tests {
             states.push(state);
         }
         assert_eq!(states, ["sending", "sent"]);
+    }
+
+    #[tokio::test]
+    async fn a_send_interrupted_mid_way_is_failed_when_the_worker_starts_not_sent_again() {
+        let e = env();
+        let user = "cafe03";
+        crate::auth::user_data::provision_user_data(&e.deps.config.data_dir, user).unwrap();
+        let mut events = e.deps.event_bus.subscribe(user).await;
+        let stuck = scheduled_for(&e, user, None).await;
+        let waiting = scheduled_for(&e, user, None).await;
+        let id = stuck.id.clone();
+        assert!(db::pool::with_user_db(&e.deps.db_pool_manager, user, move |c| db::outbox::mark_sending(c, &id)).await.unwrap());
+
+        recover_interrupted(user, &e.deps).await;
+
+        let (s, w) = (stuck.id.clone(), waiting.id.clone());
+        let (s, w) = db::pool::with_user_db(&e.deps.db_pool_manager, user, move |c| {
+            Ok((db::outbox::get(c, &s)?.unwrap(), db::outbox::get(c, &w)?.unwrap()))
+        })
+        .await
+        .unwrap();
+        assert_eq!((s.state.as_str(), s.fail_reason.as_deref()), ("failed", Some(db::outbox::INTERRUPTED_REASON)));
+        assert_eq!(w.state, "scheduled", "entries not yet sending are left to go out");
+        assert!(e.smtp.last_sent().is_none(), "nothing is sent again");
+        match events.try_recv() {
+            Ok(MailEvent::OutboxStateChanged { id, state, .. }) => assert_eq!((id, state.as_str()), (stuck.id, "failed")),
+            other => panic!("expected the failed state to reach clients, got {other:?}"),
+        }
     }
 
     #[tokio::test]

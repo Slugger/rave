@@ -238,6 +238,28 @@ pub fn mark_retry(conn: &Connection, id: &str, next_send_after: &str, reason: &s
     Ok(())
 }
 
+/// Why an entry that was `sending` when Rave stopped is now `failed`.
+pub const INTERRUPTED_REASON: &str =
+    "Sending was interrupted when Rave stopped, so it may have gone out: check Sent before sending it again.";
+
+/// Entries left `sending` by a worker that stopped mid-send (Rave restarted
+/// or crashed, the user's worker was stopped). No worker is sending them, so
+/// they would stay in the Outbox for good; nobody knows whether the server
+/// took the message, so they become `failed` for the user to check and
+/// resend rather than going out again on their own. Returns their ids.
+/// Only for a worker that is starting: the user's previous one is gone.
+pub fn fail_interrupted(conn: &Connection) -> Result<Vec<String>, String> {
+    let mut stmt = conn
+        .prepare("UPDATE outbox SET state = 'failed', fail_reason = ?1 WHERE state = 'sending' RETURNING id")
+        .map_err(|e| format!("Failed to prepare interrupted-send recovery: {e}"))?;
+    let ids = stmt
+        .query_map(params![INTERRUPTED_REASON], |row| row.get::<_, String>(0))
+        .map_err(|e| format!("Failed to recover interrupted sends: {e}"))?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|e| format!("Failed to read interrupted sends: {e}"))?;
+    Ok(ids)
+}
+
 pub fn mark_failed(conn: &Connection, id: &str, reason: &str) -> Result<(), String> {
     conn.execute(
         "UPDATE outbox SET state = 'failed', fail_reason = ?2 WHERE id = ?1",
