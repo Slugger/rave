@@ -421,10 +421,15 @@ pub(crate) struct MessageProcessingCtx<'a> {
 
 /// Apply vacation responder and filter rules to messages with uid > max_uid_before in INBOX.
 /// Runs as a background task - any error is logged and silently dropped.
-pub(crate) async fn process_new_messages(ctx: MessageProcessingCtx<'_>, max_uid_before: u32) {
+///
+/// Returns the highest INBOX UID it looked at (mail it skipped included), for
+/// the new-mail mark ([`super::new_mail_mark`]); `None` when it could not read
+/// the new mail at all.
+pub(crate) async fn process_new_messages(ctx: MessageProcessingCtx<'_>, max_uid_before: u32) -> Option<u32> {
     let MessageProcessingCtx { user_hash, config, creds, smtp_client, imap_client, transport, event_bus, db_pool_manager } = ctx;
     struct InitialData {
         new_messages: Vec<db::messages::CachedMessage>,
+        max_uid: Option<u32>,
         vacation: db::vacation::VacationResponder,
         rules: Vec<db::filters::FilterRule>,
     }
@@ -433,6 +438,7 @@ pub(crate) async fn process_new_messages(ctx: MessageProcessingCtx<'_>, max_uid_
     let initial = db::pool::with_user_db(db_pool_manager, user_hash, move |conn| {
         // Fetch new messages from the DB cache.
         let mut new_messages = db::messages::get_messages_after_uid(conn, "INBOX", max_uid_before)?;
+        let max_uid = new_messages.iter().map(|m| m.uid).max();
         // Mail back from snooze is not new: no filter rules, vacation reply or notification.
         new_messages.retain(|m| !crate::snooze::was_returned(&owner, m.message_id.as_deref()));
         // Nor is mail brought by "Import the whole account" (crate::fetch::import).
@@ -444,7 +450,7 @@ pub(crate) async fn process_new_messages(ctx: MessageProcessingCtx<'_>, max_uid_
             new_messages.retain(|m| !db::mute::is_muted(conn, m.message_id.as_deref(), m.in_reply_to.as_deref(), m.references_header.as_deref(), None));
         }
         if new_messages.is_empty() {
-            return Ok(InitialData { new_messages, vacation: db::vacation::VacationResponder {
+            return Ok(InitialData { new_messages, max_uid, vacation: db::vacation::VacationResponder {
                 enabled: false,
                 subject: String::new(),
                 body: String::new(),
@@ -468,20 +474,20 @@ pub(crate) async fn process_new_messages(ctx: MessageProcessingCtx<'_>, max_uid_
             Vec::new()
         });
 
-        Ok(InitialData { new_messages, vacation, rules })
+        Ok(InitialData { new_messages, max_uid, vacation, rules })
     })
     .await;
 
-    let InitialData { new_messages, vacation, rules } = match initial {
+    let InitialData { new_messages, max_uid, vacation, rules } = match initial {
         Ok(data) => data,
         Err(e) => {
             tracing::warn!(error = %e, "process_new_messages: failed to open DB or query new messages");
-            return;
+            return None;
         }
     };
 
     if new_messages.is_empty() {
-        return;
+        return max_uid;
     }
     // Not the inbox's first load (all its mail looks new then).
     if max_uid_before > 0 {
@@ -799,6 +805,7 @@ pub(crate) async fn process_new_messages(ctx: MessageProcessingCtx<'_>, max_uid_
             )
             .await;
     }
+    max_uid
 }
 
 fn chrono_today() -> String {
