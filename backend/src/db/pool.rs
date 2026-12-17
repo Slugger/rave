@@ -183,6 +183,12 @@ impl DbPoolManager {
                 tracing::error!(error = %e, "Migrating user database failed; not using it until a migration succeeds");
                 format!("The user database could not be upgraded: {e}")
             })?;
+            // Query planner statistics: nothing else ever runs ANALYZE. The
+            // 0x10002 form (SQLite's advice for opening a database) analyzes
+            // only tables that need it, with a work limit, so it stays cheap.
+            if let Err(e) = conn.execute_batch("PRAGMA optimize=0x10002;") {
+                tracing::debug!(error = %e, "PRAGMA optimize at open failed");
+            }
         }
 
         pools.insert(
@@ -213,7 +219,9 @@ impl DbPoolManager {
         let mut done = 0;
         for (user_hash, entry) in pools {
             match entry.pool.get_timeout(Duration::from_millis(500)) {
-                Ok(conn) => match conn.execute_batch("PRAGMA wal_checkpoint(TRUNCATE);") {
+                // `optimize` first: SQLite's advice for closing a connection
+                // (statistics for what the run's queries used).
+                Ok(conn) => match conn.execute_batch("PRAGMA optimize; PRAGMA wal_checkpoint(TRUNCATE);") {
                     Ok(()) => done += 1,
                     Err(e) => tracing::warn!(user_hash = %user_hash, error = %e, "WAL checkpoint at shutdown failed"),
                 },
