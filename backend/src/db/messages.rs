@@ -1332,6 +1332,17 @@ pub fn list_messages_in_folder(conn: &Connection, folder: &str) -> Result<Vec<Ca
     Ok(msgs)
 }
 
+/// Every cached UID of `folder` (the index on (folder, uid) answers it alone).
+pub fn get_all_uids(conn: &Connection, folder: &str) -> Result<Vec<u32>, String> {
+    let mut stmt = conn
+        .prepare("SELECT uid FROM messages WHERE folder = ?1")
+        .map_err(|e| format!("Failed to prepare get_all_uids: {e}"))?;
+    let rows = stmt
+        .query_map(params![folder], |row| row.get::<_, u32>(0))
+        .map_err(|e| format!("Failed to query uids: {e}"))?;
+    rows.collect::<Result<Vec<_>, _>>().map_err(|e| format!("Failed to read uid row: {e}"))
+}
+
 pub fn get_all_uids_and_flags(conn: &Connection, folder: &str) -> Result<Vec<(u32, String)>, String> {
     let mut stmt = conn
         .prepare("SELECT uid, flags FROM messages WHERE folder = ?1")

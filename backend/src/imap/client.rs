@@ -330,6 +330,12 @@ pub trait ImapClient: Send + Sync {
         folder: &str,
     ) -> Result<Vec<(u32, Vec<String>)>, ImapError>;
 
+    /// The UIDs of all messages in a folder (`UID FETCH 1:* (UID)`), for
+    /// callers that only compare UIDs: no flags to send, parse and allocate.
+    async fn fetch_uids(&self, creds: &ImapCredentials, folder: &str) -> Result<Vec<u32>, ImapError> {
+        Ok(self.fetch_uids_and_flags(creds, folder).await?.into_iter().map(|(uid, _)| uid).collect())
+    }
+
     /// Lightweight STATUS command to get folder metadata without SELECT.
     /// Returns UIDVALIDITY, EXISTS, UIDNEXT, UNSEEN, and HIGHESTMODSEQ.
     async fn folder_status_extended(
@@ -1659,6 +1665,41 @@ impl ImapClient for RealImapClient {
 
         self.cache.release(creds, session);
         Ok(results)
+    }
+
+    async fn fetch_uids(&self, creds: &ImapCredentials, folder: &str) -> Result<Vec<u32>, ImapError> {
+        let mut session = self.cache.acquire(creds, self.transport.imap_connect_host_for(&creds.host), &self.transport.imap_connector).await?;
+
+        session
+            .select(folder)
+            .await
+            .map_err(|e| match &e {
+                async_imap::error::Error::No(msg)
+                    if msg.to_lowercase().contains("not found")
+                        || msg.to_lowercase().contains("doesn't exist")
+                        || msg.to_lowercase().contains("does not exist")
+                        || msg.to_lowercase().contains("no such") =>
+                {
+                    ImapError::FolderNotFound(folder.to_string())
+                }
+                _ => map_imap_error(e),
+            })?;
+
+        // A FETCH rather than UID SEARCH ALL: the answer streams one message
+        // at a time instead of one line holding every UID.
+        let uids = {
+            let mut fetch_stream = session.uid_fetch("1:*", "(UID)").await.map_err(map_imap_error)?;
+            let mut uids = Vec::new();
+            while let Some(result) = fetch_stream.next().await {
+                if let Some(uid) = result.map_err(map_imap_error)?.uid {
+                    uids.push(uid);
+                }
+            }
+            uids
+        };
+
+        self.cache.release(creds, session);
+        Ok(uids)
     }
 
     async fn folder_status_extended(

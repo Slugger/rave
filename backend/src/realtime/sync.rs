@@ -1242,7 +1242,7 @@ async fn fetch_headers_resilient(
 async fn backfill_missing(ctx: SyncCtx<'_>, folder_name: &str) -> Result<bool, String> {
     let SyncCtx { user_hash, creds, imap_client, event_bus, search_engine, db_pool_manager } = ctx;
 
-    let server_uids = match imap_client.fetch_uids_and_flags(creds, folder_name).await {
+    let server_uids = match imap_client.fetch_uids(creds, folder_name).await {
         Ok(state) => state,
         Err(e) => {
             tracing::debug!(folder = %folder_name, error = %e, "Backfill skipped (UID list fetch failed)");
@@ -1252,17 +1252,15 @@ async fn backfill_missing(ctx: SyncCtx<'_>, folder_name: &str) -> Result<bool, S
 
     let cached: HashSet<u32> = db::pool::with_user_db(db_pool_manager, user_hash, {
         let folder_name = folder_name.to_string();
-        move |conn| db::messages::get_all_uids_and_flags(conn, &folder_name)
+        move |conn| db::messages::get_all_uids(conn, &folder_name)
     })
     .await
     .map_err(|e| format!("DB error: {e}"))?
     .into_iter()
-    .map(|(uid, _)| uid)
     .collect();
 
     let mut missing: Vec<u32> = server_uids
         .into_iter()
-        .map(|(uid, _)| uid)
         .filter(|uid| !cached.contains(uid))
         .collect();
     if missing.is_empty() {
@@ -1435,23 +1433,22 @@ async fn sync_condstore(
 
     if status.exists < cached_count {
         // Need to fetch all UIDs to find which ones were deleted.
-        if let Ok(imap_state) = imap_client.fetch_uids_and_flags(creds, folder_name).await {
+        if let Ok(imap_uids) = imap_client.fetch_uids(creds, folder_name).await {
             db::pool::with_user_db(db_pool_manager, user_hash, {
                 let folder_name = folder_name.to_string();
                 let user = user_hash.to_string();
                 move |conn| db::write_atomic(conn, |conn| {
-                    let imap_uids: HashSet<u32> = imap_state.iter().map(|(uid, _)| *uid).collect();
-                    let cached = db::messages::get_all_uids_and_flags(conn, &folder_name)
-                        .unwrap_or_default();
+                    let imap_uids: HashSet<u32> = imap_uids.into_iter().collect();
+                    let cached = db::messages::get_all_uids(conn, &folder_name).unwrap_or_default();
                     let mut any_deleted = false;
-                    let vanished: Vec<u32> = cached.iter().map(|(u, _)| *u).filter(|u| !imap_uids.contains(u)).collect();
+                    let vanished: Vec<u32> = cached.iter().copied().filter(|u| !imap_uids.contains(u)).collect();
                     // Moved by another mail program: no new mail where it went.
                     crate::webhooks::note_left(conn, &user, &folder_name, &vanished);
                     // Fetched mail deleted by another mail program (see fetch::cleanup).
                     if let Err(e) = db::fetch_accounts::record_vanished(conn, &folder_name, &vanished, crate::body_cache::now()) {
                         tracing::debug!(error = %e, "Recording deleted mail failed");
                     }
-                    for (uid, _) in &cached {
+                    for uid in &cached {
                         if !imap_uids.contains(uid) {
                             let _ = db::messages::delete_message(conn, &folder_name, *uid);
                             any_deleted = true;
