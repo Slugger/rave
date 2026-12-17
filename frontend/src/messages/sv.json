@@ -5178,6 +5178,7 @@
     "fileNotAllowed": "Den här chatten tar inte emot filer som {name}",
     "sendFileFailed": "Kunde inte skicka {name}: {error}",
     "openPicture": "Öppna {name}",
+    "videoUnplayable": "Videons format kan inte spelas i den här webbläsaren (mobiler spelar ofta in i HEVC). Ladda ner den för att titta.",
     "invites": "Inbjudningar",
     "invitedBy": "Från {name}",
     "inviteAccept": "Gå med",

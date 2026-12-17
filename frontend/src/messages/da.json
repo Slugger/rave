@@ -5178,6 +5178,7 @@
     "fileNotAllowed": "Denne chat modtager ikke filer som {name}",
     "sendFileFailed": "Kunne ikke sende {name}: {error}",
     "openPicture": "Åbn {name}",
+    "videoUnplayable": "Videoens format kan ikke afspilles i denne browser (telefoner optager ofte i HEVC). Download den for at se den.",
     "invites": "Invitationer",
     "invitedBy": "Fra {name}",
     "inviteAccept": "Deltag",

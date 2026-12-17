@@ -5178,6 +5178,7 @@
     "fileNotAllowed": "Deze chat accepteert geen bestanden zoals {name}",
     "sendFileFailed": "Kon {name} niet versturen: {error}",
     "openPicture": "{name} openen",
+    "videoUnplayable": "Het formaat van deze video kan niet in deze browser worden afgespeeld (telefoons nemen vaak op in HEVC). Download hem om te kijken.",
     "invites": "Uitnodigingen",
     "invitedBy": "Van {name}",
     "inviteAccept": "Deelnemen",

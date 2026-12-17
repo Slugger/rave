@@ -5178,6 +5178,7 @@
     "fileNotAllowed": "This chat does not take files like {name}",
     "sendFileFailed": "Could not send {name}: {error}",
     "openPicture": "Open {name}",
+    "videoUnplayable": "This video's format can't be played in this browser (phones often record in HEVC). Download it to watch.",
     "invites": "Invitations",
     "invitedBy": "From {name}",
     "inviteAccept": "Join",

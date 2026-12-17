@@ -5178,6 +5178,7 @@
     "fileNotAllowed": "Tämä keskustelu ei ota vastaan tiedostoja kuten {name}",
     "sendFileFailed": "Tiedoston {name} lähetys epäonnistui: {error}",
     "openPicture": "Avaa {name}",
+    "videoUnplayable": "Videon muotoa ei voi toistaa tässä selaimessa (puhelimet tallentavat usein HEVC-muodossa). Lataa se katsoaksesi.",
     "invites": "Kutsut",
     "invitedBy": "Lähettäjä {name}",
     "inviteAccept": "Liity",
