@@ -1,5 +1,6 @@
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 use tokio::sync::Semaphore;
 
@@ -18,13 +19,19 @@ pub type ImapSession = async_imap::Session<ImapStream>;
 /// once, which is what actually OOM-killed the process.
 const MAX_CONCURRENT_CONNECTS_PER_ACCOUNT: usize = 4;
 
+/// A kept session unused for longer is not handed out (it is closed and a
+/// new one opened): servers log idle sessions out (Dovecot after 30 minutes)
+/// and NAT routers forget quiet connections, and the first command on such a
+/// session fails, which the caller would see as an error.
+const MAX_IDLE: Duration = Duration::from_secs(5 * 60);
+
 /// One reusable session per account (email@host).
 ///
 /// Acquiring takes the session out of the slot; releasing puts it back.
 /// On error paths, callers simply drop the session rather than calling
 /// `release`, ensuring a broken connection is never reused.
 pub struct SessionCache {
-    slots: Mutex<HashMap<String, ImapSession>>,
+    slots: Mutex<HashMap<String, (ImapSession, Instant)>>,
     connect_limits: Mutex<HashMap<String, Arc<Semaphore>>>,
 }
 
@@ -61,7 +68,9 @@ impl SessionCache {
         let key = Self::key(creds);
         {
             let mut slots = self.slots.lock().unwrap();
-            if let Some(session) = slots.remove(&key) {
+            if let Some((session, released)) = slots.remove(&key)
+                && released.elapsed() < MAX_IDLE
+            {
                 return Ok(session);
             }
         }
@@ -87,6 +96,6 @@ impl SessionCache {
     pub fn release(&self, creds: &ImapCredentials, session: ImapSession) {
         let key = Self::key(creds);
         let mut slots = self.slots.lock().unwrap();
-        slots.insert(key, session);
+        slots.insert(key, (session, Instant::now()));
     }
 }

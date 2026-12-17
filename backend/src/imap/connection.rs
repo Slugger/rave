@@ -36,27 +36,59 @@ pub(crate) async fn connect(
             ImapError::ConnectionFailed(ConnectError::from_io(&e))
         })?;
 
-    if creds.tls {
-        let tls_stream = tls_connector
-            .connect(&creds.host, tcp)
-            .await
-            .map_err(|e| {
-                warn!(error = %e, host = creds.host, port = creds.port, "IMAP TLS handshake failed");
-                ImapError::ConnectionFailed(ConnectError::TlsHandshake)
-            })?;
-        let client = async_imap::Client::new(ImapStream::Tls(tls_stream));
-        let session = client
-            .login(&creds.email, &creds.password)
-            .await
-            .map_err(|(e, _)| classify_login_error(e))?;
-        Ok(session)
-    } else {
-        let client = async_imap::Client::new(ImapStream::Plain(tcp));
-        let session = client
-            .login(&creds.email, &creds.password)
-            .await
-            .map_err(|(e, _)| classify_login_error(e))?;
-        Ok(session)
+    detect_dead_peer(&tcp);
+
+    // TLS handshake and LOGIN: a server that accepts the connection and
+    // then says nothing must not hold the caller.
+    let login = async {
+        if creds.tls {
+            let tls_stream = tls_connector
+                .connect(&creds.host, tcp)
+                .await
+                .map_err(|e| {
+                    warn!(error = %e, host = creds.host, port = creds.port, "IMAP TLS handshake failed");
+                    ImapError::ConnectionFailed(ConnectError::TlsHandshake)
+                })?;
+            let client = async_imap::Client::new(ImapStream::Tls(tls_stream));
+            client
+                .login(&creds.email, &creds.password)
+                .await
+                .map_err(|(e, _)| classify_login_error(e))
+        } else {
+            let client = async_imap::Client::new(ImapStream::Plain(tcp));
+            client
+                .login(&creds.email, &creds.password)
+                .await
+                .map_err(|(e, _)| classify_login_error(e))
+        }
+    };
+    tokio::time::timeout(LOGIN_TIMEOUT, login).await.map_err(|_| {
+        warn!(host = creds.host, port = creds.port, "IMAP TLS handshake or LOGIN timed out");
+        ImapError::ConnectionFailed(ConnectError::Timeout)
+    })?
+}
+
+/// TLS handshake plus LOGIN.
+const LOGIN_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
+
+/// Commands have no timeouts of their own (a large FETCH may take long), so
+/// a connection whose other end went away (a server restarted behind NAT, a
+/// suspended host) would hang its caller until the kernel gave up, which
+/// can be a quarter of an hour. Keepalive probes find a silent peer while
+/// waiting for an answer, and on Linux the user timeout fails a send nobody
+/// acknowledges; both after about two minutes. A slow but live server is not
+/// affected.
+fn detect_dead_peer(tcp: &tokio::net::TcpStream) {
+    let sock = socket2::SockRef::from(tcp);
+    let keepalive = socket2::TcpKeepalive::new().with_time(std::time::Duration::from_secs(60));
+    #[cfg(target_os = "linux")]
+    let keepalive = keepalive.with_interval(std::time::Duration::from_secs(15)).with_retries(4);
+    if let Err(e) = sock.set_tcp_keepalive(&keepalive) {
+        tracing::debug!(error = %e, "IMAP: could not turn on TCP keepalive");
+    }
+    #[cfg(target_os = "linux")]
+    if let Err(e) = sock.set_tcp_user_timeout(Some(std::time::Duration::from_secs(120))) {
+        tracing::debug!(error = %e, "IMAP: could not set the TCP user timeout");
     }
 }
 
