@@ -43,7 +43,7 @@ pub(crate) struct SyncCtx<'a> {
 pub(crate) async fn run_sync(ctx: SyncCtx<'_>) -> Result<(), String> {
     let SyncCtx { user_hash, creds, imap_client, event_bus, search_engine, db_pool_manager } = ctx;
     // Collect folder metadata via a pooled connection.
-    let folder_snapshots: Vec<FolderSnapshot> = db::pool::with_user_db(db_pool_manager, user_hash, |conn| {
+    let mut folder_snapshots: Vec<FolderSnapshot> = db::pool::with_user_db(db_pool_manager, user_hash, |conn| {
         let cached_folders = db::folders::get_all_folders(conn)?;
         Ok(cached_folders
             .into_iter()
@@ -56,8 +56,13 @@ pub(crate) async fn run_sync(ctx: SyncCtx<'_>) -> Result<(), String> {
     })
     .await
     .map_err(|e| format!("DB error: {e}"))?;
+    // INBOX first: new mail does not wait behind "Archive" and "Drafts".
+    folder_snapshots.sort_by_key(|f| !f.name.eq_ignore_ascii_case("INBOX"));
 
     let mut any_changes = false;
+    // Folders with older mail missing from the cache, filled after every
+    // folder has been brought up to date (second pass below).
+    let mut gaps: Vec<&str> = Vec::new();
 
     for folder in &folder_snapshots {
         let folder_name = &folder.name;
@@ -137,7 +142,24 @@ pub(crate) async fn run_sync(ctx: SyncCtx<'_>) -> Result<(), String> {
         })
         .await
         .map_err(|e| format!("DB error: {e}"))?;
-        if status.exists > cached_count && backfill_missing(ctx, folder_name).await? {
+        if status.exists > cached_count {
+            gaps.push(folder_name);
+        }
+    }
+
+    // ── Gap fill, second pass ────────────────────────────────────────
+    // After the reconcile, so a large folder loading does not hold up the
+    // others. New mail from the server hands over to the next cycle (which
+    // starts at once and comes back here); a folder whose missing mail
+    // cannot be fetched waits a while before trying again.
+    for folder_name in gaps {
+        if crate::realtime::worker::wake_pending(user_hash) {
+            break;
+        }
+        if backfill_backoff::waiting(user_hash, folder_name) {
+            continue;
+        }
+        if backfill_missing(ctx, folder_name).await? {
             any_changes = true;
         }
     }
@@ -1236,6 +1258,62 @@ async fn fetch_headers_resilient(
     (headers, false)
 }
 
+/// Folders whose missing headers could not be fetched (a message the server
+/// cannot deliver, or that does not parse): tried again after 5 minutes,
+/// doubling up to an hour, instead of on every cycle. In memory: a restart
+/// tries once more.
+mod backfill_backoff {
+    use std::time::{Duration, Instant};
+
+    use dashmap::DashMap;
+
+    const FIRST: Duration = Duration::from_secs(5 * 60);
+    const MAX: Duration = Duration::from_secs(60 * 60);
+
+    static WAIT: std::sync::LazyLock<DashMap<(String, String), (Instant, Duration)>> = std::sync::LazyLock::new(DashMap::new);
+
+    fn key(user_hash: &str, folder: &str) -> (String, String) {
+        (user_hash.to_string(), folder.to_string())
+    }
+
+    pub(super) fn waiting(user_hash: &str, folder: &str) -> bool {
+        WAIT.get(&key(user_hash, folder)).is_some_and(|w| Instant::now() < w.0)
+    }
+
+    pub(super) fn failed(user_hash: &str, folder: &str) {
+        let mut entry = WAIT.entry(key(user_hash, folder)).or_insert((Instant::now(), Duration::ZERO));
+        let wait = if entry.1.is_zero() { FIRST } else { (entry.1 * 2).min(MAX) };
+        *entry = (Instant::now() + wait, wait);
+    }
+
+    pub(super) fn clear(user_hash: &str, folder: &str) {
+        WAIT.remove(&key(user_hash, folder));
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        #[test]
+        fn a_failing_folder_waits_longer_each_time_until_it_works() {
+            let (u, f) = ("bfb0ff01", "Archive");
+            assert!(!waiting(u, f));
+            failed(u, f);
+            assert!(waiting(u, f));
+            assert_eq!(WAIT.get(&key(u, f)).unwrap().1, FIRST);
+            failed(u, f);
+            assert_eq!(WAIT.get(&key(u, f)).unwrap().1, FIRST * 2);
+            for _ in 0..10 {
+                failed(u, f);
+            }
+            assert_eq!(WAIT.get(&key(u, f)).unwrap().1, MAX);
+            assert!(!waiting(u, "INBOX"));
+            clear(u, f);
+            assert!(!waiting(u, f));
+        }
+    }
+}
+
 /// Fetch headers for messages that exist on the server but not in the cache,
 /// newest first, in batches stored as they arrive. Returns whether anything
 /// was stored.
@@ -1315,6 +1393,11 @@ async fn backfill_missing(ctx: SyncCtx<'_>, folder_name: &str) -> Result<bool, S
     }
 
     tracing::info!(folder = %folder_name, stored = stored, remaining = total_missing - stored, "Backfill: stored message headers");
+    if stored > 0 {
+        backfill_backoff::clear(user_hash, folder_name);
+    } else {
+        backfill_backoff::failed(user_hash, folder_name);
+    }
     Ok(stored > 0)
 }
 
