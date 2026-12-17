@@ -348,6 +348,14 @@ describe("RoomView", () => {
     const video = screen.getByTestId("chat-video") as HTMLVideoElement;
     expect(video.getAttribute("src")).toBe(`${base}%24e2`);
     expect(video.getAttribute("preload")).toBe("none");
+    // A format the browser cannot decode (HEVC from a phone) says so and
+    // offers the file; the player is gone.
+    Object.defineProperty(video, "error", { value: { code: 4 } });
+    fireEvent.error(video);
+    const unplayable = screen.getByTestId("chat-video-unplayable");
+    expect(unplayable.textContent).toContain("can't be played in this browser");
+    expect(unplayable.querySelector("a")?.getAttribute("href")).toBe(`${base}%24e2?download=1&name=clip.mp4`);
+    expect(screen.queryByTestId("chat-video")).toBeNull();
     expect(screen.getByTestId("chat-audio").querySelector("audio")?.getAttribute("preload")).toBe("none");
     // Files and SVG pictures are downloads, never shown in the page.
     const cards = screen.getAllByTestId("chat-file");

@@ -99,6 +99,61 @@ function FileCard({ media, name, href, path }: { media: Media; name: string; hre
 }
 
 /**
+ * A video this browser cannot play: its picture (when the sender gave one),
+ * why it does not play, and the file to download or save to Files.
+ */
+function UnplayableVideo({
+  media,
+  name,
+  poster,
+  href,
+  onSaveToFiles,
+}: {
+  media: Media;
+  name: string;
+  poster: string | null;
+  href: string;
+  onSaveToFiles: (() => void) | null;
+}) {
+  const t = useTranslations("chat");
+  const tf = useTranslations("files");
+  const box = fitBox(media.width ?? media.thumbnail?.width, media.height ?? media.thumbnail?.height, 360);
+  return (
+    <div className="flex max-w-[360px] flex-col overflow-hidden rounded-lg bg-black/5 dark:bg-white/10" data-testid="chat-video-unplayable">
+      {poster && (
+        // eslint-disable-next-line @next/next/no-img-element -- served by the API, not a static asset
+        <img
+          src={poster}
+          alt={name}
+          loading="lazy"
+          decoding="async"
+          className="block w-full bg-black object-cover"
+          style={box ? { aspectRatio: `${box.width} / ${box.height}` } : undefined}
+        />
+      )}
+      <div className="flex flex-col gap-1.5 px-2.5 py-2">
+        <p className="flex items-start gap-1.5 text-xs text-muted-foreground">
+          <Film className="mt-0.5 size-3.5 shrink-0" aria-hidden />
+          {t("videoUnplayable")}
+        </p>
+        <div className="flex items-center gap-3 text-sm">
+          <a href={href} download={name} className="flex min-w-0 items-center gap-1 font-medium underline-offset-2 hover:underline">
+            <Download className="size-4 shrink-0" aria-hidden />
+            <span className="truncate">{name}</span>
+            {media.size != null && <span className="shrink-0 text-xs font-normal opacity-70">{formatFileSize(media.size)}</span>}
+          </a>
+          {onSaveToFiles && (
+            <button type="button" onClick={onSaveToFiles} className="shrink-0 text-xs underline-offset-2 hover:underline">
+              {tf("saveToFiles")}
+            </button>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/**
  * A media message's file in the timeline: a picture (its thumbnail, loaded
  * when scrolled near; click opens it large), a video or audio player (nothing
  * loads until played), else a file card to download. The bytes come through
@@ -108,6 +163,7 @@ export function ChatMediaView({ room, m }: { room: string; m: ChatMessage }) {
   const t = useTranslations("chat");
   const [open, setOpen] = useState(false);
   const [broken, setBroken] = useState(false);
+  const [unplayable, setUnplayable] = useState(false);
   const [saving, setSaving] = useState(false);
   const filesOn = useFilesEnabled();
   const qc = useQueryClient();
@@ -158,6 +214,21 @@ export function ChatMediaView({ room, m }: { room: string; m: ChatMessage }) {
     );
   }
 
+  if (media.msgtype === "m.video" && unplayable) {
+    return (
+      <>
+        <UnplayableVideo
+          media={media}
+          name={name}
+          poster={media.thumbnail ? chatMediaUrl(room, m.event_id, { thumbnail: true }) : null}
+          href={download}
+          onSaveToFiles={filesOn ? () => setSaving(true) : null}
+        />
+        {saving && <SaveToFilesDialog chatFile={{ roomId: room, eventId: m.event_id, filename: saveAs }} onClose={() => setSaving(false)} />}
+      </>
+    );
+  }
+
   if (media.msgtype === "m.video" && !broken) {
     const box = fitBox(media.width, media.height, 360);
     return (
@@ -166,7 +237,14 @@ export function ChatMediaView({ room, m }: { room: string; m: ChatMessage }) {
         preload="none"
         poster={media.thumbnail ? chatMediaUrl(room, m.event_id, { thumbnail: true }) : undefined}
         src={url}
-        onError={() => setBroken(true)}
+        // A format the browser cannot decode (an iPhone's or Samsung's HEVC,
+        // often 10-bit HDR, in Chrome or Firefox on Linux) says so, with the
+        // download beside it; any other failure is the plain file card.
+        onError={(e) => {
+          const code = e.currentTarget.error?.code;
+          if (code === 3 || code === 4) setUnplayable(true);
+          else setBroken(true);
+        }}
         className="max-h-96 max-w-full rounded-lg bg-black"
         style={box ? { width: box.width, aspectRatio: `${box.width} / ${box.height}` } : undefined}
         data-testid="chat-video"

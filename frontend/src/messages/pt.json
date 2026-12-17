@@ -5178,6 +5178,7 @@
     "fileNotAllowed": "Esta conversa não aceita ficheiros como {name}",
     "sendFileFailed": "Não foi possível enviar {name}: {error}",
     "openPicture": "Abrir {name}",
+    "videoUnplayable": "O formato deste vídeo não pode ser reproduzido neste navegador (os telemóveis gravam muitas vezes em HEVC). Transfira-o para o ver.",
     "invites": "Convites",
     "invitedBy": "De {name}",
     "inviteAccept": "Entrar",
