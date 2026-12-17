@@ -73,14 +73,13 @@ COPY backend/Cargo.toml backend/Cargo.lock backend/build.rs ./
 # Patched crates ([patch.crates-io] in Cargo.toml), needed to resolve dependencies.
 COPY backend/vendor/ vendor/
 
-# Copy migrations (needed at compile time by refinery embed_migrations! macro)
-COPY backend/migrations/ migrations/
-COPY backend/migrations_server/ migrations_server/
-
 # Create a dummy main.rs so cargo can resolve and compile all dependencies.
-# This layer is cached as long as Cargo.toml / Cargo.lock don't change.
+# This layer is cached as long as Cargo.toml / Cargo.lock don't change. The
+# migrations are not copied yet: only the real crate embeds them (refinery's
+# embed_migrations!), and copying them here would rebuild every dependency
+# whenever a migration is added.
 RUN mkdir src && echo "fn main() {}" > src/main.rs \
-    && cargo build --release --features "$CARGO_FEATURES" \
+    && cargo build --release --locked --features "$CARGO_FEATURES" \
     && rm -rf src
 
 # Copy real source and migrations, then rebuild. Cargo detects the source
@@ -88,7 +87,7 @@ RUN mkdir src && echo "fn main() {}" > src/main.rs \
 COPY backend/src/ src/
 COPY backend/migrations/ migrations/
 COPY backend/migrations_server/ migrations_server/
-RUN touch src/main.rs && cargo build --release --features "$CARGO_FEATURES"
+RUN touch src/main.rs && cargo build --release --locked --features "$CARGO_FEATURES"
 
 # ---------------------------------------------------------------------------
 # rave-office-convert (deploy/office/convert): the Word/PowerPoint converter
