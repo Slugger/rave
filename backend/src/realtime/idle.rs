@@ -601,7 +601,20 @@ pub(crate) async fn process_new_messages(ctx: MessageProcessingCtx<'_>, max_uid_
     // applying rules here too would act on it twice.
     if !rules.is_empty() && !crate::sieve::server_mode(config) {
     let mut forward_guard = crate::routes::filters::ForwardGuard::new(config, &creds.email, user_hash);
+    // A rule Rave runs itself that looks at the body needs the body: the
+    // cached preview is often empty for new mail and at most 200 characters.
+    let needs_body = rules.iter().any(|r| {
+        r.enabled
+            && r.raw.is_none()
+            && !(sieve_active && crate::sieve::is_sieve_capable(r))
+            && r.conditions.iter().any(|c| matches!(c.field.as_str(), "body" | "subject_or_body"))
+    });
     'msg: for msg in &new_messages {
+        let body_text = if needs_body {
+            body_for_rules(imap_client.as_ref(), creds, db_pool_manager, user_hash, msg).await
+        } else {
+            None
+        };
         let matched = db::pool::with_user_db(db_pool_manager, user_hash, {
             let ctx = OwnedMessageContext {
                 from_address: msg.from_address.clone(),
@@ -609,7 +622,7 @@ pub(crate) async fn process_new_messages(ctx: MessageProcessingCtx<'_>, max_uid_
                 to_addresses: msg.to_addresses.clone(),
                 cc_addresses: msg.cc_addresses.clone(),
                 subject: msg.subject.clone(),
-                body_snippet: msg.snippet.clone(),
+                body_snippet: body_text.unwrap_or_else(|| msg.snippet.clone()),
                 size: msg.size,
                 has_attachments: msg.has_attachments,
                 is_reply: msg.in_reply_to.is_some(),
@@ -808,6 +821,47 @@ pub(crate) async fn process_new_messages(ctx: MessageProcessingCtx<'_>, max_uid_
     max_uid
 }
 
+/// Largest message whose body is fetched for a body rule (else its preview).
+const BODY_RULE_MAX_SIZE: u32 = 5 * 1024 * 1024;
+/// Most of a body a rule looks at, in bytes (on a character boundary).
+const BODY_RULE_MAX_TEXT: usize = 256 * 1024;
+
+/// The text of `msg` for body conditions: its cached body, else fetched from
+/// the server (bounded in size and time). `None` (use the preview) when it
+/// cannot be had.
+async fn body_for_rules(
+    imap_client: &dyn ImapClient,
+    creds: &ImapCredentials,
+    db_pool_manager: &db::pool::DbPoolManager,
+    user_hash: &str,
+    msg: &db::messages::CachedMessage,
+) -> Option<String> {
+    let uid = msg.uid;
+    let cached = db::pool::with_user_db(db_pool_manager, user_hash, move |conn| db::messages::cached_body_parts(conn, "INBOX", uid))
+        .await
+        .ok()
+        .flatten();
+    let text = match cached {
+        Some((plain, html)) => crate::snippet::body_text(plain.as_deref(), html.as_deref()),
+        None if msg.size <= BODY_RULE_MAX_SIZE => {
+            let fetched = tokio::time::timeout(std::time::Duration::from_secs(30), imap_client.fetch_body(creds, "INBOX", uid)).await;
+            match fetched {
+                Ok(Ok(body)) => crate::snippet::body_text(body.text_plain.as_deref(), body.text_html.as_deref()),
+                _ => {
+                    tracing::debug!(uid, "filters: body not fetched for a body rule; matching the preview");
+                    return None;
+                }
+            }
+        }
+        None => return None,
+    };
+    let mut end = text.len().min(BODY_RULE_MAX_TEXT);
+    while !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    Some(text[..end].to_string())
+}
+
 fn chrono_today() -> String {
     chrono::Local::now().format("%Y-%m-%d").to_string()
 }
@@ -885,6 +939,47 @@ mod tests {
         db::pool::with_user_db(&dbm, "u1", |c| db::fetch_import::quiet_by_id(c, "INBOX", "<new@x.example>", 1)).await.unwrap();
         process_new_messages(ctx(), 0).await;
         assert!(rx.try_recv().is_err(), "only imported mail: no NewMail");
+    }
+
+    /// A body rule (Rave's own filters) reads the message's text, not only
+    /// its preview: new mail has none, and it is at most 200 characters.
+    #[tokio::test]
+    async fn a_body_rule_matches_text_beyond_the_preview() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().to_str().unwrap().to_string();
+        crate::auth::user_data::provision_user_data(&dir, "u1").unwrap();
+        let dbm = db::pool::DbPoolManager::new(dir, 2, std::time::Duration::from_secs(60), 10);
+        db::pool::with_user_db(&dbm, "u1", |c| {
+            db::folders::upsert_folder(c, db::folders::UpsertFolderParams { name: "INBOX", delimiter: None, parent: None, flags_csv: "", is_subscribed: true, total_count: 1, unread_count: 1, uid_validity: 1, highest_modseq: 0 })?;
+            db::messages::upsert_message(c, "INBOX", 1, db::messages::UpsertMessageParams { message_id: None, in_reply_to: None, references_header: None, subject: "Your order", from_address: "shop@x.example", from_name: "", to_json: "[]", cc_json: "[]", date: "", date_epoch: 1, flags_csv: "", size: 2000, has_attachments: false, snippet: "", reaction: None })?;
+            db::filters::create_filter(c, &db::filters::CreateFilterRule {
+                name: "Tracking".into(), enabled: true, priority: 0,
+                conditions: vec![db::filters::FilterCondition { field: "body".into(), op: "contains".into(), value: "tracking number".into() }],
+                match_mode: "all".into(),
+                actions: vec![db::filters::FilterAction { action_type: "move".into(), action_value: Some("Receipts".into()) }],
+                stop_processing: false,
+            })
+        })
+        .await
+        .unwrap();
+        let text = format!("{}\nYour tracking number is 123.", "Thanks for your order. ".repeat(40));
+        let imap: Arc<dyn ImapClient> = Arc::new(crate::imap::client::mock::MockImapClient::new().with_bodies(vec![imap::client::ImapMessageBody {
+            uid: 1,
+            text_plain: Some(text),
+            text_html: None,
+            attachments: Vec::new(),
+            raw_headers: String::new(),
+            pgp_status: None,
+        }]));
+        let config: AppConfig = figment::Figment::new().extract().unwrap();
+        let transport = MailTransport::from_config(&config);
+        let smtp: Arc<dyn SmtpClient> = Arc::new(crate::smtp::client::mock::MockSmtpClient::new());
+        let bus = EventBus::new();
+        let creds = ImapCredentials { host: "h".into(), port: 993, tls: true, email: "body-rule@here.example".into(), password: "pw".into() };
+        let ctx = MessageProcessingCtx { user_hash: "u1", config: &config, creds: &creds, smtp_client: &smtp, imap_client: &imap, transport: &transport, event_bus: &bus, db_pool_manager: &dbm };
+        assert_eq!(process_new_messages(ctx, 0).await, Some(1));
+        let left = db::pool::with_user_db(&dbm, "u1", |c| db::messages::get_single_message(c, "INBOX", 1)).await.unwrap();
+        assert!(left.is_none(), "moved by the body rule");
     }
 
     /// ManageSieve push (SIEVE_HOST without SIEVE_SCRIPT): a rule the server
