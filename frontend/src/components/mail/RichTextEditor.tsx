@@ -351,10 +351,16 @@ export function RichTextEditor({
   // HTML differ for a moment). Only a value we did not emit is external, and
   // it waits while the keyboard is composing. It also runs once the editor is
   // ready: content set while it was starting (compose putting in the signature
-  // right after opening) would otherwise never reach it.
+  // right after opening) would otherwise never reach it. The value the editor
+  // was made with is already in it (as the editor normalised it, which Notes'
+  // HTML always differs from): writing it again would replace the document.
+  const createdWith = useRef<string | null>(content);
   useEffect(() => {
     if (!isReady) return;
     if (!editor || editor.isDestroyed) return;
+    const startedWith = createdWith.current;
+    createdWith.current = null;
+    if (content === startedWith) return;
     if (emitted.current.includes(content)) return;
     if (editor.view.composing) return;
     if (content !== editor.getHTML()) {
