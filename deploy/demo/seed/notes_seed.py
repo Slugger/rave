@@ -24,6 +24,7 @@ import json
 import os
 import sys
 import time
+import urllib.error
 import urllib.parse
 import urllib.request
 import zoneinfo
@@ -231,7 +232,7 @@ def main():
     else:
         sys.exit("Rave did not answer /api/health")
     if "notebook" not in health.get("capabilities", []):
-        sys.exit("Notes are off on this Rave (NOTES_ENABLED, never in DEMO_MODE)")
+        sys.exit("Notes are off on this Rave (NOTES_ENABLED)")
 
     if args.demo:
         acc = rave.request("POST", "/auth/demo", {})
@@ -270,6 +271,16 @@ def main():
         req.add_header("Cookie", "; ".join(f"{k}={v}" for k, v in rave.cookies.items()))
         if rave.account:
             req.add_header("X-Active-Account", rave.account)
+        # Past the demo's limit of changes a minute: wait and try again, as
+        # seed_api.py's client does.
+        for _ in range(20):
+            try:
+                with urllib.request.urlopen(req, timeout=60) as resp:
+                    return json.loads(resp.read())
+            except urllib.error.HTTPError as e:
+                if e.code != 429:
+                    raise
+                time.sleep(10)
         with urllib.request.urlopen(req, timeout=60) as resp:
             return json.loads(resp.read())
 

@@ -190,6 +190,9 @@ print(";".join("|".join(a[k] for k in ("name", "address", "auth", "host")) for a
     python3 -I /seed/seed_api.py --url http://rave:3001 --dir /build --name "${DEMO_NAME:-Alex Morgan}" \
     --chat-hs http://matrix:8008 --chat-admin-password-file /run/admin_password \
     ${DEMO_END_DATE:+--chat-end-date "$DEMO_END_DATE"}
+  # The example notebook (Notes), through the same demo sign-in.
+  docker run --rm --network "$CHAT_NETWORK" -v "$PWD/seed:/seed:ro" "$PYTHON_IMAGE" \
+    python3 -I /seed/notes_seed.py --url http://rave:3001 --demo
   # With Rave still running (its preview cache is plain files): the office
   # previews, then the second pass, which waits until Files has read every
   # example file (OCR included) and makes the thumbnails of the example
