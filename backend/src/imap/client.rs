@@ -571,7 +571,7 @@ impl RealImapClient {
         uid_set: &str,
         to_folder: &str,
     ) -> Result<Vec<(u32, u32)>, ImapError> {
-        let mut session = self.cache.acquire(creds, self.transport.imap_connect_host_for(&creds.host), &self.transport.imap_connector).await?;
+        let mut session = self.session(creds).await?;
         session.select(from_folder).await.map_err(map_imap_error)?;
         let support = match session.capabilities().await {
             Ok(caps) => MoveCaps { moves: caps.has_str("MOVE"), uidplus: caps.has_str("UIDPLUS") },
@@ -610,22 +610,12 @@ impl RealImapClient {
         uid_range: &str,
         fetch_items: &str,
     ) -> Result<Vec<ImapMessageHeader>, ImapError> {
-        let mut session = self.cache.acquire(creds, self.transport.imap_connect_host_for(&creds.host), &self.transport.imap_connector).await?;
+        let mut session = self.session(creds).await?;
 
         session
             .select(folder)
             .await
-            .map_err(|e| match &e {
-                async_imap::error::Error::No(msg)
-                    if msg.to_lowercase().contains("not found")
-                        || msg.to_lowercase().contains("doesn't exist")
-                        || msg.to_lowercase().contains("does not exist")
-                        || msg.to_lowercase().contains("no such") =>
-                {
-                    ImapError::FolderNotFound(folder.to_string())
-                }
-                _ => map_imap_error(e),
-            })?;
+            .map_err(|e| select_error(e, folder))?;
 
         let headers = {
             // Fetch ENVELOPE, FLAGS, BODYSTRUCTURE (unless basic), RFC822.SIZE, and threading headers.
@@ -795,6 +785,30 @@ fn headers_from_fetches(fetches: &[async_imap::types::Fetch], folder: &str) -> V
 
 // ---- Trait implementation -------------------------------------------------
 
+impl RealImapClient {
+    /// A logged-in session for `creds`: the kept one when it is fresh, else a
+    /// new connection. Give it back with `self.cache.release` after a
+    /// successful operation; drop it on an error (never reuse a broken one).
+    async fn session(&self, creds: &ImapCredentials) -> Result<ImapSession, ImapError> {
+        self.cache.acquire(creds, self.transport.imap_connect_host_for(&creds.host), &self.transport.imap_connector).await
+    }
+}
+
+/// A failed SELECT: a folder the server does not have is `FolderNotFound`
+/// (servers word it differently), anything else as usual.
+fn select_error(e: async_imap::error::Error, folder: &str) -> ImapError {
+    match &e {
+        async_imap::error::Error::No(msg) => {
+            let msg = msg.to_lowercase();
+            if ["not found", "doesn't exist", "does not exist", "no such"].iter().any(|w| msg.contains(w)) {
+                return ImapError::FolderNotFound(folder.to_string());
+            }
+            map_imap_error(e)
+        }
+        _ => map_imap_error(e),
+    }
+}
+
 #[async_trait]
 impl ImapClient for RealImapClient {
     fn forget_account(&self, email: &str) {
@@ -806,22 +820,12 @@ impl ImapClient for RealImapClient {
         creds: &ImapCredentials,
         folder: &str,
     ) -> Result<FolderStatus, ImapError> {
-        let mut session = self.cache.acquire(creds, self.transport.imap_connect_host_for(&creds.host), &self.transport.imap_connector).await?;
+        let mut session = self.session(creds).await?;
 
         let mailbox = session
             .select(folder)
             .await
-            .map_err(|e| match &e {
-                async_imap::error::Error::No(msg)
-                    if msg.to_lowercase().contains("not found")
-                        || msg.to_lowercase().contains("doesn't exist")
-                        || msg.to_lowercase().contains("does not exist")
-                        || msg.to_lowercase().contains("no such") =>
-                {
-                    ImapError::FolderNotFound(folder.to_string())
-                }
-                _ => map_imap_error(e),
-            })?;
+            .map_err(|e| select_error(e, folder))?;
 
         let uid_validity = mailbox.uid_validity.unwrap_or(0);
         let exists = mailbox.exists;
@@ -836,7 +840,7 @@ impl ImapClient for RealImapClient {
     }
 
     async fn list_folders(&self, creds: &ImapCredentials) -> Result<Vec<ImapFolder>, ImapError> {
-        let mut session = self.cache.acquire(creds, self.transport.imap_connect_host_for(&creds.host), &self.transport.imap_connector).await?;
+        let mut session = self.session(creds).await?;
 
         let folders = {
             let names_stream = session
@@ -897,22 +901,12 @@ impl ImapClient for RealImapClient {
         folder: &str,
         uid: u32,
     ) -> Result<ImapMessageBody, ImapError> {
-        let mut session = self.cache.acquire(creds, self.transport.imap_connect_host_for(&creds.host), &self.transport.imap_connector).await?;
+        let mut session = self.session(creds).await?;
 
         session
             .select(folder)
             .await
-            .map_err(|e| match &e {
-                async_imap::error::Error::No(msg)
-                    if msg.to_lowercase().contains("not found")
-                        || msg.to_lowercase().contains("doesn't exist")
-                        || msg.to_lowercase().contains("does not exist")
-                        || msg.to_lowercase().contains("no such") =>
-                {
-                    ImapError::FolderNotFound(folder.to_string())
-                }
-                _ => map_imap_error(e),
-            })?;
+            .map_err(|e| select_error(e, folder))?;
 
         let uid_str = uid.to_string();
         let body = {
@@ -1087,7 +1081,7 @@ impl ImapClient for RealImapClient {
         uid: u32,
         flags: &[&str],
     ) -> Result<(), ImapError> {
-        let mut session = self.cache.acquire(creds, self.transport.imap_connect_host_for(&creds.host), &self.transport.imap_connector).await?;
+        let mut session = self.session(creds).await?;
         session.select(folder).await.map_err(map_imap_error)?;
 
         let uid_str = uid.to_string();
@@ -1113,7 +1107,7 @@ impl ImapClient for RealImapClient {
         uid: u32,
         flags: &[&str],
     ) -> Result<(), ImapError> {
-        let mut session = self.cache.acquire(creds, self.transport.imap_connect_host_for(&creds.host), &self.transport.imap_connector).await?;
+        let mut session = self.session(creds).await?;
         session.select(folder).await.map_err(map_imap_error)?;
 
         let uid_str = uid.to_string();
@@ -1139,7 +1133,7 @@ impl ImapClient for RealImapClient {
         uid: u32,
         flags: &[&str],
     ) -> Result<(), ImapError> {
-        let mut session = self.cache.acquire(creds, self.transport.imap_connect_host_for(&creds.host), &self.transport.imap_connector).await?;
+        let mut session = self.session(creds).await?;
 
         session.select(folder).await.map_err(map_imap_error)?;
 
@@ -1168,7 +1162,7 @@ impl ImapClient for RealImapClient {
         message_id: &str,
     ) -> Result<Option<u32>, ImapError> {
         let Some(quoted) = super::parse::quoted_message_id(message_id) else { return Ok(None) };
-        let mut session = self.cache.acquire(creds, self.transport.imap_connect_host_for(&creds.host), &self.transport.imap_connector).await?;
+        let mut session = self.session(creds).await?;
         session.examine(folder).await.map_err(map_imap_error)?;
         let uids = session
             .uid_search(format!("HEADER Message-ID {quoted}"))
@@ -1194,7 +1188,7 @@ impl ImapClient for RealImapClient {
             return Ok(Vec::new());
         }
         let query = format!("CHARSET UTF-8 {}", criteria.join(" "));
-        let mut session = self.cache.acquire(creds, self.transport.imap_connect_host_for(&creds.host), &self.transport.imap_connector).await?;
+        let mut session = self.session(creds).await?;
         let mut hits = Vec::new();
         // A time budget instead of an outer timeout, so the folders searched in
         // time still give their hits (an outer timeout threw them all away).
@@ -1232,7 +1226,7 @@ impl ImapClient for RealImapClient {
         if !crate::tag_keywords::is_tag_keyword(keyword) {
             return Err(ImapError::ProtocolError(format!("Not a keyword: {keyword}")));
         }
-        let mut session = self.cache.acquire(creds, self.transport.imap_connect_host_for(&creds.host), &self.transport.imap_connector).await?;
+        let mut session = self.session(creds).await?;
         session.examine(folder).await.map_err(map_imap_error)?;
         let uids = session.uid_search(format!("KEYWORD {keyword}")).await.map_err(map_imap_error)?;
         self.cache.release(creds, session);
@@ -1248,7 +1242,7 @@ impl ImapClient for RealImapClient {
         message_id: &str,
     ) -> Result<Vec<u32>, ImapError> {
         let Some(quoted) = super::parse::quoted_message_id(message_id) else { return Ok(Vec::new()) };
-        let mut session = self.cache.acquire(creds, self.transport.imap_connect_host_for(&creds.host), &self.transport.imap_connector).await?;
+        let mut session = self.session(creds).await?;
         session.examine(folder).await.map_err(map_imap_error)?;
         let uids = session
             .uid_search(format!("HEADER Message-ID {quoted}"))
@@ -1277,7 +1271,7 @@ impl ImapClient for RealImapClient {
         folder: &str,
         uid: u32,
     ) -> Result<(), ImapError> {
-        let mut session = self.cache.acquire(creds, self.transport.imap_connect_host_for(&creds.host), &self.transport.imap_connector).await?;
+        let mut session = self.session(creds).await?;
 
         session.select(folder).await.map_err(map_imap_error)?;
 
@@ -1295,7 +1289,7 @@ impl ImapClient for RealImapClient {
         if uids.is_empty() {
             return Ok(());
         }
-        let mut session = self.cache.acquire(creds, self.transport.imap_connect_host_for(&creds.host), &self.transport.imap_connector).await?;
+        let mut session = self.session(creds).await?;
         session.select(folder).await.map_err(map_imap_error)?;
 
         let uid_set = uids.iter().map(u32::to_string).collect::<Vec<_>>().join(",");
@@ -1324,7 +1318,7 @@ impl ImapClient for RealImapClient {
         if uids.is_empty() {
             return Ok(());
         }
-        let mut session = self.cache.acquire(creds, self.transport.imap_connect_host_for(&creds.host), &self.transport.imap_connector).await?;
+        let mut session = self.session(creds).await?;
         session.select(folder).await.map_err(map_imap_error)?;
 
         let uid_set = uids.iter().map(u32::to_string).collect::<Vec<_>>().join(",");
@@ -1354,7 +1348,7 @@ impl ImapClient for RealImapClient {
         if uids.is_empty() || keywords.is_empty() {
             return Ok(true);
         }
-        let mut session = self.cache.acquire(creds, self.transport.imap_connect_host_for(&creds.host), &self.transport.imap_connector).await?;
+        let mut session = self.session(creds).await?;
         let mailbox = session.select(folder).await.map_err(map_imap_error)?;
         if add && !keywords_permitted(&mailbox.permanent_flags, keywords) {
             self.cache.release(creds, session);
@@ -1400,7 +1394,7 @@ impl ImapClient for RealImapClient {
         if uids.is_empty() {
             return Ok(());
         }
-        let mut session = self.cache.acquire(creds, self.transport.imap_connect_host_for(&creds.host), &self.transport.imap_connector).await?;
+        let mut session = self.session(creds).await?;
         session.select(folder).await.map_err(map_imap_error)?;
 
         // Runs as ranges (1:500,502): a whole folder's UIDs stay one short command.
@@ -1418,7 +1412,7 @@ impl ImapClient for RealImapClient {
         if last_uid == 0 {
             return Ok(());
         }
-        let mut session = self.cache.acquire(creds, self.transport.imap_connect_host_for(&creds.host), &self.transport.imap_connector).await?;
+        let mut session = self.session(creds).await?;
         session.select(folder).await.map_err(map_imap_error)?;
         let result = delete_uids(&mut session, &format!("1:{last_uid}")).await;
         self.finish(creds, session, result)
@@ -1432,7 +1426,7 @@ impl ImapClient for RealImapClient {
         flags: &[&str],
         message_id: Option<&str>,
     ) -> Result<Option<u32>, ImapError> {
-        let mut session = self.cache.acquire(creds, self.transport.imap_connect_host_for(&creds.host), &self.transport.imap_connector).await?;
+        let mut session = self.session(creds).await?;
 
         let appended = append_with_uid(&mut session, folder, flags, None, message_bytes)
             .await
@@ -1466,7 +1460,7 @@ impl ImapClient for RealImapClient {
         flags: &[&str],
         date: Option<&str>,
     ) -> Result<(), ImapError> {
-        let mut session = self.cache.acquire(creds, self.transport.imap_connect_host_for(&creds.host), &self.transport.imap_connector).await?;
+        let mut session = self.session(creds).await?;
         let flags = (!flags.is_empty()).then(|| format!("({})", flags.join(" ")));
         session
             .append(folder, flags.as_deref(), date, message_bytes)
@@ -1484,7 +1478,7 @@ impl ImapClient for RealImapClient {
         flags: &[&str],
         date: Option<&str>,
     ) -> Result<Option<u32>, ImapError> {
-        let mut session = self.cache.acquire(creds, self.transport.imap_connect_host_for(&creds.host), &self.transport.imap_connector).await?;
+        let mut session = self.session(creds).await?;
         let uid = append_with_uid(&mut session, folder, flags, date, message_bytes).await.map_err(map_imap_error)?;
         self.cache.release(creds, session);
         Ok(uid.map(|(_, uid)| uid))
@@ -1497,20 +1491,20 @@ impl ImapClient for RealImapClient {
         message_bytes: &[u8],
         flags: &[&str],
     ) -> Result<Option<(u32, u32)>, ImapError> {
-        let mut session = self.cache.acquire(creds, self.transport.imap_connect_host_for(&creds.host), &self.transport.imap_connector).await?;
+        let mut session = self.session(creds).await?;
         let result = append_with_uid(&mut session, folder, flags, None, message_bytes).await;
         self.finish(creds, session, result)
     }
 
     async fn permanent_flags(&self, creds: &ImapCredentials, folder: &str) -> Result<Vec<String>, ImapError> {
-        let mut session = self.cache.acquire(creds, self.transport.imap_connect_host_for(&creds.host), &self.transport.imap_connector).await?;
+        let mut session = self.session(creds).await?;
         let mb = session.select(folder).await.map_err(map_imap_error)?;
         self.cache.release(creds, session);
         Ok(mb.permanent_flags.iter().map(flag_to_string).collect())
     }
 
     async fn expire_before(&self, creds: &ImapCredentials, folder: &str, before: chrono::NaiveDate, remove: bool) -> Result<Expiry, ImapError> {
-        let mut session = self.cache.acquire(creds, self.transport.imap_connect_host_for(&creds.host), &self.transport.imap_connector).await?;
+        let mut session = self.session(creds).await?;
         let opened = if remove { session.select(folder).await } else { session.examine(folder).await };
         let exists = match opened {
             Ok(mb) => mb.exists,
@@ -1555,7 +1549,7 @@ impl ImapClient for RealImapClient {
         if !plain_atom(name) || !plain_atom(value) {
             return Ok(Vec::new());
         }
-        let mut session = self.cache.acquire(creds, self.transport.imap_connect_host_for(&creds.host), &self.transport.imap_connector).await?;
+        let mut session = self.session(creds).await?;
         session.examine(folder).await.map_err(map_imap_error)?;
         let uids = session.uid_search(format!("HEADER {name} \"{value}\"")).await.map_err(map_imap_error)?;
         self.cache.release(creds, session);
@@ -1569,7 +1563,7 @@ impl ImapClient for RealImapClient {
         creds: &ImapCredentials,
         folder_name: &str,
     ) -> Result<(), ImapError> {
-        let mut session = self.cache.acquire(creds, self.transport.imap_connect_host_for(&creds.host), &self.transport.imap_connector).await?;
+        let mut session = self.session(creds).await?;
         session.create(folder_name).await.map_err(map_imap_error)?;
         session
             .subscribe(folder_name)
@@ -1585,7 +1579,7 @@ impl ImapClient for RealImapClient {
         from: &str,
         to: &str,
     ) -> Result<(), ImapError> {
-        let mut session = self.cache.acquire(creds, self.transport.imap_connect_host_for(&creds.host), &self.transport.imap_connector).await?;
+        let mut session = self.session(creds).await?;
         session.rename(from, to).await.map_err(map_imap_error)?;
         self.cache.release(creds, session);
         Ok(())
@@ -1596,7 +1590,7 @@ impl ImapClient for RealImapClient {
         creds: &ImapCredentials,
         folder_name: &str,
     ) -> Result<(), ImapError> {
-        let mut session = self.cache.acquire(creds, self.transport.imap_connect_host_for(&creds.host), &self.transport.imap_connector).await?;
+        let mut session = self.session(creds).await?;
         session.delete(folder_name).await.map_err(map_imap_error)?;
         self.cache.release(creds, session);
         Ok(())
@@ -1608,7 +1602,7 @@ impl ImapClient for RealImapClient {
         folder_name: &str,
         subscribe: bool,
     ) -> Result<(), ImapError> {
-        let mut session = self.cache.acquire(creds, self.transport.imap_connect_host_for(&creds.host), &self.transport.imap_connector).await?;
+        let mut session = self.session(creds).await?;
         if subscribe {
             session
                 .subscribe(folder_name)
@@ -1629,22 +1623,12 @@ impl ImapClient for RealImapClient {
         creds: &ImapCredentials,
         folder: &str,
     ) -> Result<Vec<(u32, Vec<String>)>, ImapError> {
-        let mut session = self.cache.acquire(creds, self.transport.imap_connect_host_for(&creds.host), &self.transport.imap_connector).await?;
+        let mut session = self.session(creds).await?;
 
         session
             .select(folder)
             .await
-            .map_err(|e| match &e {
-                async_imap::error::Error::No(msg)
-                    if msg.to_lowercase().contains("not found")
-                        || msg.to_lowercase().contains("doesn't exist")
-                        || msg.to_lowercase().contains("does not exist")
-                        || msg.to_lowercase().contains("no such") =>
-                {
-                    ImapError::FolderNotFound(folder.to_string())
-                }
-                _ => map_imap_error(e),
-            })?;
+            .map_err(|e| select_error(e, folder))?;
 
         let results = {
             let mut fetch_stream = session
@@ -1668,22 +1652,12 @@ impl ImapClient for RealImapClient {
     }
 
     async fn fetch_uids(&self, creds: &ImapCredentials, folder: &str) -> Result<Vec<u32>, ImapError> {
-        let mut session = self.cache.acquire(creds, self.transport.imap_connect_host_for(&creds.host), &self.transport.imap_connector).await?;
+        let mut session = self.session(creds).await?;
 
         session
             .select(folder)
             .await
-            .map_err(|e| match &e {
-                async_imap::error::Error::No(msg)
-                    if msg.to_lowercase().contains("not found")
-                        || msg.to_lowercase().contains("doesn't exist")
-                        || msg.to_lowercase().contains("does not exist")
-                        || msg.to_lowercase().contains("no such") =>
-                {
-                    ImapError::FolderNotFound(folder.to_string())
-                }
-                _ => map_imap_error(e),
-            })?;
+            .map_err(|e| select_error(e, folder))?;
 
         // A FETCH rather than UID SEARCH ALL: the answer streams one message
         // at a time instead of one line holding every UID.
@@ -1707,7 +1681,7 @@ impl ImapClient for RealImapClient {
         creds: &ImapCredentials,
         folder: &str,
     ) -> Result<FolderStatusExtended, ImapError> {
-        let mut session = self.cache.acquire(creds, self.transport.imap_connect_host_for(&creds.host), &self.transport.imap_connector).await?;
+        let mut session = self.session(creds).await?;
 
         // A pooled session may still have this folder selected (a CONDSTORE
         // SELECT of an earlier cycle). Dovecot then answers STATUS from that
@@ -1739,7 +1713,7 @@ impl ImapClient for RealImapClient {
         folder: &str,
         since_modseq: u64,
     ) -> Result<(Vec<(u32, Vec<String>)>, u64), ImapError> {
-        let mut session = self.cache.acquire(creds, self.transport.imap_connect_host_for(&creds.host), &self.transport.imap_connector).await?;
+        let mut session = self.session(creds).await?;
 
         let mailbox = session
             .select_condstore(folder)
@@ -1773,7 +1747,7 @@ impl ImapClient for RealImapClient {
         &self,
         creds: &ImapCredentials,
     ) -> Result<Option<MailboxQuota>, ImapError> {
-        let mut session = self.cache.acquire(creds, self.transport.imap_connect_host_for(&creds.host), &self.transport.imap_connector).await?;
+        let mut session = self.session(creds).await?;
 
         // Send GETQUOTAROOT INBOX — the server responds with QUOTAROOT + QUOTA lines.
         // If the server doesn't support QUOTA, it returns NO — we treat that as None.
@@ -1831,7 +1805,7 @@ impl ImapClient for RealImapClient {
         creds: &ImapCredentials,
         folder: &str,
     ) -> Result<u64, ImapError> {
-        let mut session = self.cache.acquire(creds, self.transport.imap_connect_host_for(&creds.host), &self.transport.imap_connector).await?;
+        let mut session = self.session(creds).await?;
 
         let mailbox = session.select(folder).await.map_err(map_imap_error)?;
         if mailbox.exists == 0 {
@@ -1877,7 +1851,7 @@ impl ImapClient for RealImapClient {
         creds: &ImapCredentials,
         folder: &str,
     ) -> Result<(), ImapError> {
-        let mut session = self.cache.acquire(creds, self.transport.imap_connect_host_for(&creds.host), &self.transport.imap_connector).await?;
+        let mut session = self.session(creds).await?;
         let mailbox = session.select(folder).await.map_err(map_imap_error)?;
         if mailbox.exists == 0 {
             self.cache.release(creds, session);
@@ -1902,7 +1876,7 @@ impl ImapClient for RealImapClient {
         folder: &str,
         uid: u32,
     ) -> Result<Vec<u8>, ImapError> {
-        let mut session = self.cache.acquire(creds, self.transport.imap_connect_host_for(&creds.host), &self.transport.imap_connector).await?;
+        let mut session = self.session(creds).await?;
         session.select(folder).await.map_err(map_imap_error)?;
 
         let uid_str = uid.to_string();
@@ -1936,7 +1910,7 @@ impl ImapClient for RealImapClient {
         want: &WantPart<'_>,
     ) -> Result<Vec<ImapAttachment>, ImapError> {
         use super::attachment_parts::{attachment_parts, decode};
-        let mut session = self.cache.acquire(creds, self.transport.imap_connect_host_for(&creds.host), &self.transport.imap_connector).await?;
+        let mut session = self.session(creds).await?;
         session.select(folder).await.map_err(map_imap_error)?;
         let uid_str = uid.to_string();
 
