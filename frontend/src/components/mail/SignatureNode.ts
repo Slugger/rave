@@ -1,5 +1,5 @@
-import { Node } from "@tiptap/react";
-import { sanitizeSignatureHtml } from "@/lib/sanitize";
+import { Node, mergeAttributes } from "@tiptap/react";
+import { signatureNeedsHtml, sanitizeSignatureHtml } from "@/lib/sanitize";
 
 /** The last signature cleaned, so the editor's HTML on each keystroke does not clean it again. */
 let lastClean: { html: string; clean: string } | null = null;
@@ -9,22 +9,49 @@ function cleanSignature(html: string): string {
   return lastClean.clean;
 }
 
+/** Whether a signature block in the body is an HTML signature (marked so, or a draft's block that is one). */
+function isHtmlBlock(el: HTMLElement): boolean {
+  return el.getAttribute("data-html") === "true" || signatureNeedsHtml(sanitizeSignatureHtml(el.innerHTML));
+}
+
 /**
- * The automatic signature block (see `wrapSignatureHtml`) as one piece in the
- * editor: its HTML is kept as it is (tables, inline styles and all, cleaned
- * by `sanitizeSignatureHtml`) rather than reshaped into the editor's
- * paragraphs, which would lose an HTML signature's layout. It is not edited
- * in place; it is replaced or removed as a whole when the identity changes or
- * the signature is switched off. Without this node the editor would drop the
- * wrapper div on the first edit, and the old signature could no longer be
- * found to replace.
+ * The automatic signature block (see `wrapSignatureHtml`) when it is plain
+ * text, links and images: edited in the mail like the rest of the text.
+ * Without this node the editor would drop the wrapper div on the first edit,
+ * and the old signature could no longer be found to replace or remove when
+ * the identity changes or the signature is switched off.
  */
 export const SignatureNode = Node.create({
   name: "signature",
   group: "block",
+  content: "block+",
+  // Pasting or splitting inside the block must not create new signature blocks.
+  defining: true,
+
+  parseHTML() {
+    return [{ tag: 'div[data-signature="true"]' }];
+  },
+
+  renderHTML({ HTMLAttributes }) {
+    return ["div", mergeAttributes(HTMLAttributes, { class: "email-signature", "data-signature": "true" }), 0];
+  },
+});
+
+/**
+ * An HTML signature (tables, inline styles: `signatureNeedsHtml`, the rule
+ * by which Settings edits it as HTML) as one piece in the editor: its HTML
+ * is kept as it is (cleaned by `sanitizeSignatureHtml`) rather than reshaped
+ * into the editor's paragraphs, which would lose its layout. It is not edited in place; it is replaced or
+ * removed as a whole, and changed in Settings.
+ */
+export const HtmlSignatureNode = Node.create({
+  name: "htmlSignature",
+  group: "block",
   atom: true,
   selectable: true,
   draggable: false,
+  // Before the plain signature node, which matches the same blocks.
+  priority: 110,
 
   addAttributes() {
     return {
@@ -37,7 +64,12 @@ export const SignatureNode = Node.create({
   },
 
   parseHTML() {
-    return [{ tag: 'div[data-signature="true"]' }];
+    return [
+      {
+        tag: 'div[data-signature="true"]',
+        getAttrs: (el) => (isHtmlBlock(el as HTMLElement) ? null : false),
+      },
+    ];
   },
 
   renderHTML({ node }) {
@@ -56,7 +88,7 @@ export const SignatureNode = Node.create({
       });
       return {
         dom,
-        update: (next) => next.type.name === "signature" && String(next.attrs.html ?? "") === html,
+        update: (next) => next.type.name === "htmlSignature" && String(next.attrs.html ?? "") === html,
         ignoreMutation: () => true,
       };
     };
@@ -67,6 +99,7 @@ function signatureElement(html: string): HTMLDivElement {
   const div = document.createElement("div");
   div.className = "email-signature";
   div.setAttribute("data-signature", "true");
+  div.setAttribute("data-html", "true");
   div.innerHTML = cleanSignature(html);
   return div;
 }

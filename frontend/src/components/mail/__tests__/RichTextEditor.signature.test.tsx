@@ -147,13 +147,29 @@ describe("signature in the editor", () => {
     expect(document.querySelector(".ProseMirror")?.innerHTML).not.toMatch(/onclick|onerror|<script/);
   });
 
-  it("shows the signature as one block that is not edited in place and whose links are not followed", async () => {
-    renderCompose(injectSignature("", '<p><a href="https://example.com">example.com</a></p>'));
+  it("shows an HTML signature as one block that is not edited in place and whose links are not followed", async () => {
+    renderCompose(injectSignature("", '<table><tbody><tr><td><a href="https://example.com">example.com</a></td></tr></tbody></table>'));
     const block = document.querySelector('.ProseMirror [data-signature="true"]') as HTMLElement;
+    expect(block.getAttribute("data-html")).toBe("true");
     expect(block.getAttribute("contenteditable")).toBe("false");
     const click = new MouseEvent("click", { bubbles: true, cancelable: true });
     block.querySelector("a")!.dispatchEvent(click);
     expect(click.defaultPrevented).toBe(true);
+  });
+
+  it("lets a plain signature with a link be edited in the mail", async () => {
+    const compose = renderCompose(injectSignature("", '<p>Alex <strong>Morgan</strong><br><a href="https://example.com">example.com</a></p>'));
+    const block = document.querySelector('.ProseMirror [data-signature="true"]') as HTMLElement;
+    expect(block.getAttribute("data-html")).toBeNull();
+    expect(block.getAttribute("contenteditable")).not.toBe("false");
+    expect(compose.html()).toContain('href="https://example.com"');
+  });
+
+  it("keeps a reopened draft's HTML signature locked even without the mark", async () => {
+    renderCompose('<p>Hi</p><div class="email-signature" data-signature="true"><table><tbody><tr><td style="color: #333333">Sig</td></tr></tbody></table></div>');
+    const block = document.querySelector('.ProseMirror [data-signature="true"]') as HTMLElement;
+    expect(block.getAttribute("contenteditable")).toBe("false");
+    expect(block.querySelector("td")?.getAttribute("style")).toBe("color: #333333");
   });
 });
 

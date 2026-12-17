@@ -3,7 +3,7 @@
 import { create } from "zustand";
 import { useUiStore } from "@/stores/useUiStore";
 import { stripHtml } from "@/components/mail/ComposeDialog/utils";
-import { sanitizeSignatureHtml } from "@/lib/sanitize";
+import { signatureNeedsHtml, sanitizeSignatureHtml } from "@/lib/sanitize";
 
 export interface ReplyParams {
   to: string;
@@ -114,10 +114,17 @@ interface ComposeState {
   reset: () => void;
 }
 
-/** Wraps signature HTML (cleaned, as saved) in the standard signature block marker. */
+/**
+ * Wraps signature HTML (cleaned, as saved) in the standard signature block
+ * marker. An HTML signature (`signatureNeedsHtml`, the rule by which Settings
+ * edits it as HTML) is marked `data-html`, so the editor keeps it as one
+ * locked block; a plain one is edited in the mail.
+ */
 export function wrapSignatureHtml(signatureHtml: string): string {
   if (!signatureHtml) return "";
-  return `<div class="email-signature" data-signature="true"><p>-- </p>${sanitizeSignatureHtml(signatureHtml)}</div>`;
+  const clean = sanitizeSignatureHtml(signatureHtml);
+  const html = signatureNeedsHtml(clean) ? ' data-html="true"' : "";
+  return `<div class="email-signature" data-signature="true"${html}><p>-- </p>${clean}</div>`;
 }
 
 /** The signature for a plain-text body: the "-- " delimiter line and the signature's text. */
