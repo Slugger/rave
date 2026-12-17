@@ -8,6 +8,11 @@ import { NotesSettings } from "../NotesSettings";
 
 const toasts = vi.hoisted(() => ({ success: vi.fn(), error: vi.fn(), info: vi.fn() }));
 vi.mock("sonner", () => ({ toast: toasts }));
+const demo = vi.hoisted(() => ({ on: false }));
+vi.mock("@/components/shared/DemoLocked", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/components/shared/DemoLocked")>()),
+  useDemo: () => demo.on,
+}));
 
 function job(p: Partial<NotebookImportView>): NotebookImportView {
   return {
@@ -71,6 +76,7 @@ function renderSettings() {
 describe("Settings → Notes → Import from Trilium", () => {
   afterEach(() => {
     FakeXHR.last = null;
+    demo.on = false;
   });
 
   it("uploads the zip with its progress, then follows the import until it is done", async () => {
@@ -140,5 +146,14 @@ describe("Settings → Notes → Import from Trilium", () => {
     fireEvent.change(screen.getByTestId("notes-import-file"), { target: { files: [file] } });
     expect(FakeXHR.last).toBeNull();
     expect(toasts.error).toHaveBeenCalled();
+  });
+
+  it("is locked in the demo, which takes no uploads", async () => {
+    demo.on = true;
+    stubNotebookServer([(c: Call) => (c.path === "/notebook/import" ? json(200, { jobs: [], max_archive_bytes: 1024 }) : undefined)]);
+    renderSettings();
+    const button = await screen.findByTestId("notes-import-start");
+    expect(button.getAttribute("aria-disabled")).toBe("true");
+    expect(screen.getByText(/uploads are turned off/)).toBeTruthy();
   });
 });

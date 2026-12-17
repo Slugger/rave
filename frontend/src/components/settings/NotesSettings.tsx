@@ -6,6 +6,7 @@ import { Download, Loader2, Upload, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { fileDate, fileSize } from "@/components/files/parts";
 import { exportNotes, invalidateNotebook, uploadTriliumZip, useForgetImport, useNotebookImports } from "@/hooks/useNotebook";
+import { DemoLocked, LOCKED_CLASS, useDemo } from "@/components/shared/DemoLocked";
 import { errorMessage } from "@/lib/apiErrors";
 import { useTranslations } from "@/lib/i18n";
 import { useUiStore } from "@/stores/useUiStore";
@@ -80,6 +81,7 @@ export function NotesSettings() {
   const t = useTranslations("notes.import");
   const ts = useTranslations("settings.notes");
   const qc = useQueryClient();
+  const demo = useDemo();
   const { data } = useNotebookImports();
   const forget = useForgetImport();
   const input = useRef<HTMLInputElement>(null);
@@ -121,10 +123,21 @@ export function NotesSettings() {
               }}
               data-testid="notes-import-file"
             />
-            <Button size="sm" onClick={() => input.current?.click()} disabled={!!upload || running} data-testid="notes-import-start">
-              {upload ? <Loader2 className="size-4 animate-spin" /> : <Upload className="size-4" />}
-              {t("choose")}
-            </Button>
+            {demo ? (
+              <DemoLocked reason="lockedUploads" align="start">
+                {(locked) => (
+                  <Button size="sm" className={LOCKED_CLASS} data-testid="notes-import-start" {...locked}>
+                    <Upload className="size-4" />
+                    {t("choose")}
+                  </Button>
+                )}
+              </DemoLocked>
+            ) : (
+              <Button size="sm" onClick={() => input.current?.click()} disabled={!!upload || running} data-testid="notes-import-start">
+                {upload ? <Loader2 className="size-4 animate-spin" /> : <Upload className="size-4" />}
+                {t("choose")}
+              </Button>
+            )}
             {data && <span className="text-xs text-muted-foreground">{t("limit", { max: fileSize(data.max_archive_bytes) })}</span>}
           </div>
           {upload && (
