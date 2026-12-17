@@ -538,6 +538,12 @@ impl AppError {
     }
 }
 
+/// What the client sees for an internal error: no internal text, a
+/// reference that is also in the log entry.
+fn internal_message(reference: &str) -> String {
+    format!("Something went wrong on the server (reference {reference}). The administrator can find the details in Rave's log.")
+}
+
 impl IntoResponse for AppError {
     fn into_response(self) -> Response {
         let status = self.status_code();
@@ -551,6 +557,19 @@ impl IntoResponse for AppError {
             tracing::warn!(message = %msg, code = self.error_code(), "returning 503 Service Unavailable");
         }
 
+        // 500s are logged here too, for the same reason. A plain
+        // `InternalError` carries internal text (SQLite, I/O, library errors)
+        // that is for the log, not the browser: the client gets a generic
+        // message with a reference to find the entry.
+        let mut message = self.message().to_string();
+        if status == StatusCode::INTERNAL_SERVER_ERROR {
+            let reference = uuid::Uuid::new_v4().simple().to_string()[..8].to_string();
+            tracing::error!(reference = %reference, message = %message, code = self.error_code(), "returning 500 Internal Server Error");
+            if matches!(self, AppError::InternalError(_)) {
+                message = internal_message(&reference);
+            }
+        }
+
         let detail = match &self {
             AppError::Coded { detail, .. } => detail.clone(),
             _ => None,
@@ -558,7 +577,7 @@ impl IntoResponse for AppError {
         let envelope = ErrorEnvelope {
             error: ErrorBody {
                 code: self.error_code().to_string(),
-                message: self.message().to_string(),
+                message,
                 status: status.as_u16(),
                 detail,
             },
@@ -599,11 +618,14 @@ mod tests {
 
     #[tokio::test]
     async fn internal_error_returns_500() {
-        let (status, json) = error_to_json(AppError::InternalError("something broke".into())).await;
+        let (status, json) = error_to_json(AppError::InternalError("Database error: no such table: secret_things".into())).await;
         assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
         assert_eq!(json["error"]["code"], "INTERNAL_ERROR");
-        assert_eq!(json["error"]["message"], "something broke");
         assert_eq!(json["error"]["status"], 500);
+        // The internal text stays in the log; the client gets a reference.
+        let message = json["error"]["message"].as_str().unwrap();
+        assert!(!message.contains("secret_things") && !message.contains("Database"), "{message}");
+        assert!(message.starts_with("Something went wrong on the server (reference "), "{message}");
     }
 
     #[tokio::test]
