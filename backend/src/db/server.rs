@@ -11,8 +11,8 @@ use serde::Serialize;
 
 mod embedded {
     use refinery::embed_migrations;
-    // Read at compile time; this file is edited when one is added so the
-    // build picks it up (latest: V016).
+    // Read at compile time; build.rs watches migrations_server/, so a new
+    // migration rebuilds the crate.
     embed_migrations!("migrations_server");
 }
 
