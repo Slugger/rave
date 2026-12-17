@@ -39,8 +39,9 @@ The view and pins follow your mailbox across browsers and the Android app.
   Pasting a signature copied from a web page or another mail program into the visual editor
   keeps its layout too. A signature with tables or inline styles stays HTML (the visual editor
   would lose them): it shows in the preview and is changed with *Edit HTML* or cleared. In
-  compose the signature is one block below your text: it is sent as it is, and switching the
-  From address or the signature button replaces or removes it whole. The mail's text part gets
+  compose such an HTML signature is one locked block below your text, sent as it is; a plain
+  signature (text, bold, links, images) can be edited in the mail. Switching the From address
+  or the signature button replaces or removes either whole. The mail's text part gets
   its text (a table's cells apart on their row). Signatures are cleaned when saved, in the
   browser and on the server: they keep text formatting, links (web, `mailto:`, `tel:`), images
   (web, inline or `cid:`), lists, simple tables with their layout attributes (`cellpadding`,
