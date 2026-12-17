@@ -25,6 +25,9 @@ const WORKER_IDLE_TIMEOUT_SECS: u64 = 600;
 /// Ceiling on a single sync cycle so one hung IMAP call can't wedge a
 /// user's worker forever.
 const SYNC_CYCLE_TIMEOUT_SECS: u64 = 120;
+/// Least time between the end of a cycle and the next one a keepalive
+/// ring starts (news from the server does not wait).
+const MIN_KEEPALIVE_GAP_SECS: u64 = 20;
 /// New-mail processing (filters, vacation replies, webhooks, push) of one batch.
 const NEW_MAIL_TIMEOUT_SECS: u64 = 300;
 
@@ -256,12 +259,26 @@ pub(crate) fn wake_pending(user_hash: &str) -> bool {
 async fn worker_loop(user_hash: String, shared_creds: Arc<RwLock<ImapCredentials>>, deps: WorkerDeps, bell: Arc<Notify>) {
     let WorkerDeps { config, imap_client, event_bus, search_engine, smtp_client, transport, db_pool_manager } = deps;
     BELLS.insert(user_hash.clone(), bell.clone());
+    let mut last_cycle_end: Option<std::time::Instant> = None;
     loop {
         tokio::select! {
             _ = bell.notified() => {}
             _ = tokio::time::sleep(Duration::from_secs(WORKER_IDLE_TIMEOUT_SECS)) => {
                 tracing::debug!(user_hash = %user_hash, "Sync worker idle timeout, shutting down");
                 return;
+            }
+        }
+        // Keepalive rings (every open tab and the background watch, each
+        // every 30 s) shortly after a cycle wait for the gap to pass, so
+        // three tabs do not triple the cycle rate. News from the server
+        // (`ring_urgent`) cuts the wait short.
+        if let Some(end) = last_cycle_end {
+            let ready = end + Duration::from_secs(MIN_KEEPALIVE_GAP_SECS);
+            while !URGENT.contains_key(&user_hash) {
+                tokio::select! {
+                    _ = tokio::time::sleep_until(ready.into()) => break,
+                    _ = bell.notified() => {}
+                }
             }
         }
 
@@ -340,7 +357,7 @@ async fn worker_loop(user_hash: String, shared_creds: Arc<RwLock<ImapCredentials
         .await
         .unwrap_or(0);
         if woken > 0 || followed > 0 {
-            bell.notify_one();
+            ring_urgent(&user_hash, &bell);
         }
         // Old mail in the Trash and Junk folders, once a day when turned on.
         let _ = tokio::time::timeout(
@@ -428,6 +445,7 @@ async fn worker_loop(user_hash: String, shared_creds: Arc<RwLock<ImapCredentials
                 }
             });
         }
+        last_cycle_end = Some(std::time::Instant::now());
     }
 }
 
