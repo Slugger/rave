@@ -29,7 +29,7 @@ services:
       PROXY_AUTH_WHITELIST: "/manifest.webmanifest,/icon*,/apple-touch-icon.png,/notification-icon.svg"
 
   web:
-    image: ghcr.io/henrikekblad/rave:0.19.0@sha256:96cd87cb0ede2b814f1681a70c58a1fb0ff06f100336b1eb952298911d82b2e8
+    image: ghcr.io/henrikekblad/rave:0.20.0@sha256:b172ca261e133c8763e8a2e4a67331bc6f0aecaba9951ae059c9f49f5c8c0583
     restart: on-failure
     depends_on:
       dovecot:
@@ -151,7 +151,7 @@ services:
     # same release as web above.
     # TODO at release: pin by digest like web (tag@sha256:...), the
     # manifest list's digest of ghcr.io/henrikekblad/rave-office.
-    image: ghcr.io/henrikekblad/rave-office:0.19.0@sha256:bf388aef8eea6e20601ea75d3d996423f34d10ffdf9cb96c1f6a1b3c90b2026f
+    image: ghcr.io/henrikekblad/rave-office:0.20.0@sha256:34dc77cc386321bdd11fe59dbf4b9d26dc37a99cbe0875d1f8f42d94581f82ef
     restart: on-failure
     command: ["convert"]
     environment:
