@@ -49,6 +49,9 @@ function setup(queryClient = new QueryClient()) {
   return { ...hook, invalidate, invalidatedKeys };
 }
 
+/** After missed events every query is invalidated (no filter, so no key). */
+const ALL = [undefined];
+
 describe("useWebSocket recovery", () => {
   beforeEach(() => {
     vi.useFakeTimers();
@@ -79,7 +82,7 @@ describe("useWebSocket recovery", () => {
     expect(FakeWebSocket.instances).toHaveLength(2);
     act(() => latestSocket().open());
 
-    expect(invalidatedKeys()).toEqual([["messages"], ["folders"], ["outbox"], ["chat", "rooms"], ["chat", "timeline"]]);
+    expect(invalidatedKeys()).toEqual(ALL);
   });
 
   it("reconnects immediately when coming back online instead of waiting out the backoff", () => {
@@ -122,12 +125,12 @@ describe("useWebSocket recovery", () => {
     expect(invalidatedKeys()).toEqual([]);
 
     act(() => latestSocket().open());
-    expect(invalidatedKeys()).toEqual([["messages"], ["folders"], ["outbox"], ["chat", "rooms"], ["chat", "timeline"]]);
+    expect(invalidatedKeys()).toEqual(ALL);
 
     // The fallback refetch is not needed any more; the old socket's close is ignored.
     act(() => vi.advanceTimersByTime(10_000));
     act(() => old.drop());
-    expect(invalidatedKeys()).toHaveLength(5);
+    expect(invalidatedKeys()).toHaveLength(1);
     expect(FakeWebSocket.instances).toHaveLength(2);
   });
 
@@ -141,7 +144,7 @@ describe("useWebSocket recovery", () => {
     act(() => vi.advanceTimersByTime(3_000));
     expect(invalidatedKeys()).toEqual([]);
     act(() => vi.advanceTimersByTime(1_500));
-    expect(invalidatedKeys()).toEqual([["messages"], ["folders"], ["outbox"], ["chat", "rooms"], ["chat", "timeline"]]);
+    expect(invalidatedKeys()).toEqual(ALL);
   });
 
   it("counts resume signals close together once (visible, online, app resume)", () => {
@@ -167,7 +170,7 @@ describe("useWebSocket recovery", () => {
     act(() => signalResume());
     expect(FakeWebSocket.instances).toHaveLength(2);
     act(() => latestSocket().open());
-    expect(invalidatedKeys()).toEqual([["messages"], ["folders"], ["outbox"], ["chat", "rooms"], ["chat", "timeline"]]);
+    expect(invalidatedKeys()).toEqual(ALL);
   });
 
   it("resumes when the page comes back from the back/forward cache, not on a normal load", () => {

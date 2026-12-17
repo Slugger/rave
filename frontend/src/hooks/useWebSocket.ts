@@ -123,12 +123,12 @@ export function useWebSocket(onEvent?: (event: MailEvent) => void) {
       openTimer = null;
     };
 
-    const refreshMail = () => {
-      queryClient.invalidateQueries({ queryKey: ["messages"] });
-      queryClient.invalidateQueries({ queryKey: ["folders"] });
-      queryClient.invalidateQueries({ queryKey: ["outbox"] });
-      queryClient.invalidateQueries({ queryKey: ["chat", "rooms"] });
-      queryClient.invalidateQueries({ queryKey: ["chat", "timeline"] });
+    // Events were missed while the socket was down: anything on screen may
+    // be stale, not only mail and chat (boards, files, notes, tags, calendar
+    // and contacts get their changes as events too). Everything is marked
+    // stale; only what is shown refetches now, the rest when it is next used.
+    const refreshAll = () => {
+      queryClient.invalidateQueries();
     };
 
     const connect = () => {
@@ -159,7 +159,7 @@ export function useWebSocket(onEvent?: (event: MailEvent) => void) {
         backoffRef.current = 1000; // Reset backoff on successful connect
         if (missedEvents) {
           missedEvents = false;
-          refreshMail();
+          refreshAll();
         }
       };
 
@@ -313,7 +313,7 @@ export function useWebSocket(onEvent?: (event: MailEvent) => void) {
       if (fallbackTimer) clearTimeout(fallbackTimer);
       fallbackTimer = setTimeout(() => {
         fallbackTimer = null;
-        if (missedEvents) refreshMail();
+        if (missedEvents) refreshAll();
       }, RESUME_FALLBACK_MS);
       if (navigator.onLine) connect();
       else setStatus("disconnected"); // the online event resumes again
