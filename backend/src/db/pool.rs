@@ -58,7 +58,11 @@ pub struct DbPoolManager {
     max_connections_per_user: u32,
     idle_timeout: Duration,
     max_users: usize,
-    pools: Mutex<HashMap<String, PoolEntry>>,
+    pools: Arc<Mutex<HashMap<String, PoolEntry>>>,
+    /// One lock per user, held while their pool is opened (and the database
+    /// migrated) and while it is taken away: two requests do not migrate the
+    /// same database at once, and a deletion waits for an opening under way.
+    opening: Arc<Mutex<HashMap<String, Arc<Mutex<()>>>>>,
     /// Users shut down (see `crate::users::shutdown`).
     gate: Arc<UserGate>,
     /// Disabled users and those who must change their password.
@@ -79,7 +83,8 @@ impl DbPoolManager {
             max_connections_per_user,
             idle_timeout,
             max_users,
-            pools: Mutex::new(HashMap::new()),
+            pools: Arc::new(Mutex::new(HashMap::new())),
+            opening: Arc::new(Mutex::new(HashMap::new())),
             gate: Arc::new(UserGate::default()),
             flags: Arc::new(UserFlags::default()),
             stats: Arc::new(crate::internal_stats::Counters::from_env()),
@@ -122,6 +127,8 @@ impl DbPoolManager {
     /// so the caller can wait for connections still in use before dropping it
     /// (that closes the file).
     pub(crate) fn take_pool(&self, user_hash: &str) -> Option<Pool<SqliteConnectionManager>> {
+        let opening = self.opener().user_lock(user_hash);
+        let _opening = opening.lock().unwrap_or_else(|e| e.into_inner());
         self.pools.lock().expect("db pool map poisoned").remove(user_hash).map(|e| e.pool)
     }
 
@@ -131,75 +138,48 @@ impl DbPoolManager {
         self.pools.lock().expect("db pool map poisoned").contains_key(user_hash)
     }
 
-    /// Returns the pool for `user_hash`, creating it (and the user's data
-    /// directory) on first access. An existing database gets the migrations
-    /// added since (an error, and no pool, when they fail); a new one is not
-    /// migrated here - call `auth::user_data::provision_user_data` first.
-    fn get_pool(&self, user_hash: &str) -> Result<Pool<SqliteConnectionManager>, String> {
+    /// The pool for `user_hash` when one is held (a map lookup).
+    fn held_pool(&self, user_hash: &str) -> Result<Option<Pool<SqliteConnectionManager>>, String> {
         // Checked under the map lock, so a deletion that takes the pool after
         // closing the gate cannot miss one created meanwhile.
         let mut pools = self.pools.lock().expect("db pool map poisoned");
         if self.gate.is_deleted(user_hash) {
             return Err("This user's data is being removed".to_string());
         }
-
-        if let Some(entry) = pools.get_mut(user_hash) {
+        Ok(pools.get_mut(user_hash).map(|entry| {
             entry.last_accessed = Instant::now();
-            return Ok(entry.pool.clone());
+            entry.pool.clone()
+        }))
+    }
+
+    fn opener(&self) -> Opener {
+        Opener {
+            data_dir: self.data_dir.clone(),
+            max_connections_per_user: self.max_connections_per_user,
+            max_users: self.max_users,
+            pools: self.pools.clone(),
+            opening: self.opening.clone(),
+            gate: self.gate.clone(),
         }
+    }
 
-        if pools.len() >= self.max_users
-            && let Some(lru_key) = pools
-                .iter()
-                .min_by_key(|(_, entry)| entry.last_accessed)
-                .map(|(k, _)| k.clone())
-        {
-            pools.remove(&lru_key);
+    /// Returns the pool for `user_hash`, creating it (and the user's data
+    /// directory) on first access. An existing database gets the migrations
+    /// added since (an error, and no pool, when they fail); a new one is not
+    /// migrated here - call `auth::user_data::provision_user_data` first.
+    ///
+    /// Opening (file, migrations, `PRAGMA optimize`) runs on a blocking
+    /// thread and outside the map lock: other users' requests do not wait
+    /// for it, nor does the async executor.
+    async fn get_pool(&self, user_hash: &str) -> Result<Pool<SqliteConnectionManager>, String> {
+        if let Some(pool) = self.held_pool(user_hash)? {
+            return Ok(pool);
         }
-
-        let dir = Path::new(&self.data_dir).join(user_hash);
-        fs::create_dir_all(&dir).map_err(|e| format!("Failed to create db dir: {e}"))?;
-        let db_path = dir.join("db.sqlite");
-        let existed = db_path.exists();
-
-        let manager = SqliteConnectionManager::file(&db_path);
-        let pool = Pool::builder()
-            .max_size(self.max_connections_per_user)
-            .connection_customizer(Box::new(PragmaCustomizer))
-            .build(manager)
-            .map_err(|e| format!("Failed to build connection pool: {e}"))?;
-
-        // An existing database may predate migrations added since the user's
-        // last login; new ones are provisioned (and migrated) at login. One
-        // whose migrations fail is not used (code would meet a schema it
-        // does not know); the pool is not kept, so the next request tries
-        // again.
-        if existed {
-            let mut conn = pool.get().map_err(|e| {
-                tracing::error!(error = %e, "Could not open user database for migrations; not using it");
-                format!("Could not open the user database: {e}")
-            })?;
-            crate::auth::user_data::run_user_migrations(&mut conn).map_err(|e| {
-                tracing::error!(error = %e, "Migrating user database failed; not using it until a migration succeeds");
-                format!("The user database could not be upgraded: {e}")
-            })?;
-            // Query planner statistics: nothing else ever runs ANALYZE. The
-            // 0x10002 form (SQLite's advice for opening a database) analyzes
-            // only tables that need it, with a work limit, so it stays cheap.
-            if let Err(e) = conn.execute_batch("PRAGMA optimize=0x10002;") {
-                tracing::debug!(error = %e, "PRAGMA optimize at open failed");
-            }
-        }
-
-        pools.insert(
-            user_hash.to_string(),
-            PoolEntry {
-                pool: pool.clone(),
-                last_accessed: Instant::now(),
-            },
-        );
-
-        Ok(pool)
+        let opener = self.opener();
+        let user_hash = user_hash.to_string();
+        tokio::task::spawn_blocking(move || opener.open(&user_hash))
+            .await
+            .map_err(|e| format!("Opening the user database panicked: {e}"))?
     }
 
     /// Drops any pool unused for longer than `idle_timeout`.
@@ -242,6 +222,95 @@ impl DbPoolManager {
                 self.evict_idle();
             }
         });
+    }
+}
+
+/// What opening a user's pool needs, owned so it can run on a blocking
+/// thread (see [`DbPoolManager::get_pool`]).
+struct Opener {
+    data_dir: String,
+    max_connections_per_user: u32,
+    max_users: usize,
+    pools: Arc<Mutex<HashMap<String, PoolEntry>>>,
+    opening: Arc<Mutex<HashMap<String, Arc<Mutex<()>>>>>,
+    gate: Arc<UserGate>,
+}
+
+impl Opener {
+    fn user_lock(&self, user_hash: &str) -> Arc<Mutex<()>> {
+        self.opening.lock().expect("db opening map poisoned").entry(user_hash.to_string()).or_default().clone()
+    }
+
+    /// Blocking: opens (and migrates) the user's database and keeps the pool.
+    fn open(&self, user_hash: &str) -> Result<Pool<SqliteConnectionManager>, String> {
+        let lock = self.user_lock(user_hash);
+        let _opening = lock.lock().unwrap_or_else(|e| e.into_inner());
+        // Opened by the request this one waited for, or being removed.
+        {
+            let mut pools = self.pools.lock().expect("db pool map poisoned");
+            if self.gate.is_deleted(user_hash) {
+                return Err("This user's data is being removed".to_string());
+            }
+            if let Some(entry) = pools.get_mut(user_hash) {
+                entry.last_accessed = Instant::now();
+                return Ok(entry.pool.clone());
+            }
+        }
+
+        let dir = Path::new(&self.data_dir).join(user_hash);
+        fs::create_dir_all(&dir).map_err(|e| format!("Failed to create db dir: {e}"))?;
+        let db_path = dir.join("db.sqlite");
+        let existed = db_path.exists();
+
+        let manager = SqliteConnectionManager::file(&db_path);
+        let pool = Pool::builder()
+            .max_size(self.max_connections_per_user)
+            .connection_customizer(Box::new(PragmaCustomizer))
+            .build(manager)
+            .map_err(|e| format!("Failed to build connection pool: {e}"))?;
+
+        // An existing database may predate migrations added since the user's
+        // last login; new ones are provisioned (and migrated) at login. One
+        // whose migrations fail is not used (code would meet a schema it
+        // does not know); the pool is not kept, so the next request tries
+        // again.
+        if existed {
+            let mut conn = pool.get().map_err(|e| {
+                tracing::error!(error = %e, "Could not open user database for migrations; not using it");
+                format!("Could not open the user database: {e}")
+            })?;
+            crate::auth::user_data::run_user_migrations(&mut conn).map_err(|e| {
+                tracing::error!(error = %e, "Migrating user database failed; not using it until a migration succeeds");
+                format!("The user database could not be upgraded: {e}")
+            })?;
+            // Query planner statistics: nothing else ever runs ANALYZE. The
+            // 0x10002 form (SQLite's advice for opening a database) analyzes
+            // only tables that need it, with a work limit, so it stays cheap.
+            if let Err(e) = conn.execute_batch("PRAGMA optimize=0x10002;") {
+                tracing::debug!(error = %e, "PRAGMA optimize at open failed");
+            }
+        }
+
+        let mut pools = self.pools.lock().expect("db pool map poisoned");
+        if self.gate.is_deleted(user_hash) {
+            return Err("This user's data is being removed".to_string());
+        }
+        if pools.len() >= self.max_users
+            && let Some(lru_key) = pools
+                .iter()
+                .min_by_key(|(_, entry)| entry.last_accessed)
+                .map(|(k, _)| k.clone())
+        {
+            pools.remove(&lru_key);
+        }
+        pools.insert(
+            user_hash.to_string(),
+            PoolEntry {
+                pool: pool.clone(),
+                last_accessed: Instant::now(),
+            },
+        );
+        Ok(pool)
     }
 }
 
@@ -290,7 +359,7 @@ where
     F: FnOnce(&Connection) -> Result<T, String> + Send + 'static,
     T: Send + 'static,
 {
-    let pool = manager.get_pool(user_hash)?;
+    let pool = manager.get_pool(user_hash).await?;
     let agent = AGENT.try_with(|a| *a).unwrap_or(false);
     tokio::task::spawn_blocking(move || {
         let conn = pool
