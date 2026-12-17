@@ -3,7 +3,8 @@
 Notes is a notebook next to your mail, inspired by [Trilium](https://github.com/TriliumNext/Trilium):
 a tree of notes at any depth, where every note can have notes below it and one note can sit in
 several places at once. It is on unless the administrator turns it off (`NOTES_ENABLED`, see
-[configuration](configuration.md)); the demo has no Notes.
+[configuration](configuration.md)). The [public demo](https://demo.rave.sensnology.se) has an
+example notebook to try; it cannot upload attachments or import a Trilium export.
 
 <p align="center">
   <img src="screenshots/notes-phone.webp" alt="Notes on a phone in the dark theme: the Launch plan note with its tag, the formatting bar, a Mermaid flowchart and a checklist, and the path bar showing the note is in two places, above the bottom bar with Mail, Notes, Calendar, Tasks and Files" width="22%">
