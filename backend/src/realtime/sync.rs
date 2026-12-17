@@ -1405,14 +1405,18 @@ async fn sync_condstore(
     db::pool::with_user_db(db_pool_manager, user_hash, {
         let folder_name = folder_name.to_string();
         let changed = changed.clone();
+        // One transaction: a write per row would be one fsync each
+        // (synchronous=FULL), thousands for "mark all read" elsewhere.
         move |conn| {
-            for (uid, flags) in &changed {
-                let mut sorted = flags.clone();
-                sorted.sort();
-                let flags_csv = sorted.join(",");
-                let _ = db::messages::update_message_flags(conn, &folder_name, *uid, &flags_csv);
-            }
-            Ok(())
+            db::write_atomic(conn, |conn| {
+                for (uid, flags) in &changed {
+                    let mut sorted = flags.clone();
+                    sorted.sort();
+                    let flags_csv = sorted.join(",");
+                    let _ = db::messages::update_message_flags(conn, &folder_name, *uid, &flags_csv);
+                }
+                Ok(())
+            })
         }
     })
     .await
@@ -1435,7 +1439,7 @@ async fn sync_condstore(
             db::pool::with_user_db(db_pool_manager, user_hash, {
                 let folder_name = folder_name.to_string();
                 let user = user_hash.to_string();
-                move |conn| {
+                move |conn| db::write_atomic(conn, |conn| {
                     let imap_uids: HashSet<u32> = imap_state.iter().map(|(uid, _)| *uid).collect();
                     let cached = db::messages::get_all_uids_and_flags(conn, &folder_name)
                         .unwrap_or_default();
@@ -1459,7 +1463,7 @@ async fn sync_condstore(
                         }
                     }
                     Ok(any_deleted)
-                }
+                })
             })
             .await
             .map_err(|e| format!("DB error: {e}"))
@@ -1581,7 +1585,8 @@ async fn sync_full(
         let exists = status.exists;
         let highest_modseq = status.highest_modseq;
         let user = user_hash.to_string();
-        move |conn| {
+        // One transaction for the whole pass (see the CONDSTORE flags above).
+        move |conn| db::write_atomic(conn, |conn| {
             let mut folder_changed = false;
             let vanished: Vec<u32> = cached.iter().map(|(u, _)| *u).filter(|u| !imap_map.contains_key(u)).collect();
             // Moved by another mail program: no new mail where it went.
@@ -1623,7 +1628,7 @@ async fn sync_full(
                 conn, &folder_name, uid_validity, exists, highest_modseq,
             );
             Ok(folder_changed)
-        }
+        })
     })
     .await
     .map_err(|e| format!("DB error: {e}"))?;
