@@ -29,6 +29,11 @@
 //!   new version, a new document, an upload as *Save as*, a picture edit, a
 //!   saved attachment or chat file) is refused here, whatever the editor or
 //!   the web does. Imports (Drive, Takeout) are refused too.
+//! - Notes (with `NOTES_ENABLED`, the default): the seeded notebook can be
+//!   read, written, arranged (move, clone, trash and restore, tags,
+//!   revisions, templates, day notes) and filled from the demo's own mail
+//!   and Files. Refused: uploading attachments (new bytes), emptying the
+//!   trash and importing a Trilium export.
 //! - `/privacy.html` is the demo's own privacy text ([`PRIVACY_PAGE`]).
 //! - Chat (feature `matrix`, against the demo's own internal homeserver):
 //!   reading, and in the joined (seeded) rooms text messages, replies,
@@ -228,6 +233,28 @@ const WRITES: &[(Method, &str, Class)] = &[
     (Method::PUT, "files/*/versions/*/pin", Class::Write),
     (Method::PUT, "files/*/tags/*", Class::Write),
     (Method::DELETE, "files/*/tags/*", Class::Write),
+    // Notes: writing and arranging the seeded notebook, day notes, notes
+    // from the demo's mail and attachments from its Files (the bytes are
+    // already there). Not uploads (`notebook/notes/*/attachments`), emptying
+    // the trash or Trilium imports.
+    (Method::POST, "notebook/notes", Class::Write),
+    (Method::PATCH, "notebook/notes/*", Class::Write),
+    (Method::DELETE, "notebook/notes/*", Class::Write),
+    (Method::POST, "notebook/notes/*/clone", Class::Write),
+    (Method::POST, "notebook/notes/*/restore", Class::Write),
+    (Method::PUT, "notebook/notes/*/tags/*", Class::Write),
+    (Method::DELETE, "notebook/notes/*/tags/*", Class::Write),
+    (Method::POST, "notebook/notes/*/revisions/*/restore", Class::Write),
+    (Method::PUT, "notebook/notes/*/revisions/*/pin", Class::Write),
+    (Method::POST, "notebook/notes/*/attachments/from", Class::Write),
+    (Method::DELETE, "notebook/attachments/*", Class::Write),
+    (Method::PATCH, "notebook/entries/*", Class::Write),
+    (Method::DELETE, "notebook/entries/*", Class::Write),
+    (Method::POST, "notebook/entries/*/move", Class::Write),
+    (Method::POST, "notebook/day/*", Class::Write),
+    (Method::POST, "notebook/inbox", Class::Write),
+    (Method::POST, "notebook/from-mail", Class::Write),
+    (Method::POST, "notebook/mail-link", Class::Write),
 ];
 
 /// Largest upload `demo.sh seed` sends while `DEMO_SEEDING` lets it fill
@@ -301,6 +328,12 @@ const ROW_CAPS: &[(Method, &str, &str, i64)] = &[
     (Method::POST, "files/*/versions/*/restore", "file_versions", 500),
     (Method::POST, "contacts/chat-suggestions/link", "chat_contact_links", 100),
     (Method::POST, "contacts/chat-suggestions/dismiss", "chat_link_dismissals", 100),
+    (Method::POST, "notebook/notes", "notes", 400),
+    (Method::POST, "notebook/day/*", "notes", 400),
+    (Method::POST, "notebook/inbox", "notes", 400),
+    (Method::POST, "notebook/from-mail", "notes", 400),
+    (Method::POST, "notebook/notes/*/clone", "note_tree", 600),
+    (Method::POST, "notebook/notes/*/attachments/from", "note_attachments", 100),
 ];
 
 /// Shared state of [`guard`]: the settings and the rate counters.
@@ -1122,6 +1155,24 @@ mod tests {
         }
         assert_eq!(write_class(&Method::DELETE, &seg("files/import/4")), None);
         assert_eq!(row_cap(&Method::POST, &seg("files/folders")), Some(("files", 300)));
+        // Notes: the seeded notebook can be written and arranged; no new bytes
+        // from outside (uploads, Trilium imports) and no emptying the trash.
+        assert_eq!(write_class(&Method::POST, &seg("notebook/notes")), Some(Class::Write));
+        assert_eq!(write_class(&Method::PATCH, &seg("notebook/notes/n1")), Some(Class::Write));
+        assert_eq!(write_class(&Method::POST, &seg("notebook/notes/n1/clone")), Some(Class::Write));
+        assert_eq!(write_class(&Method::POST, &seg("notebook/entries/e1/move")), Some(Class::Write));
+        assert_eq!(write_class(&Method::POST, &seg("notebook/day/2026-12-17")), Some(Class::Write));
+        assert_eq!(write_class(&Method::POST, &seg("notebook/notes/n1/revisions/4/restore")), Some(Class::Write));
+        assert_eq!(write_class(&Method::POST, &seg("notebook/notes/n1/attachments/from")), Some(Class::Write));
+        assert_eq!(write_class(&Method::POST, &seg("notebook/from-mail")), Some(Class::Write));
+        assert_eq!(write_class(&Method::POST, &seg("notebook/notes/n1/attachments")), None, "uploads");
+        assert_eq!(write_class(&Method::POST, &seg("notebook/trash/empty")), None);
+        assert_eq!(write_class(&Method::POST, &seg("notebook/import/trilium")), None);
+        assert_eq!(write_class(&Method::DELETE, &seg("notebook/import/3")), None);
+        assert!(!read_refused(&seg("notebook/tree")) && !read_refused(&seg("notebook/export")));
+        assert_eq!(row_cap(&Method::POST, &seg("notebook/notes")), Some(("notes", 400)));
+        assert_eq!(row_cap(&Method::POST, &seg("notebook/day/2026-12-17")), Some(("notes", 400)));
+        assert_eq!(row_cap(&Method::POST, &seg("notebook/notes/n1/clone")), Some(("note_tree", 600)));
                 // Tasks of Rave's own work in the demo; CalDAV and Google task lists do not.
         assert_eq!(write_class(&Method::POST, &seg("tasks")), Some(Class::Write));
         assert_eq!(write_class(&Method::PATCH, &seg("tasks/abc")), Some(Class::Write));

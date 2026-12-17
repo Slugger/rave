@@ -1053,10 +1053,10 @@ impl AppConfig {
         self.files_enabled && self.files_public_links && !self.demo.mode
     }
 
-    /// Notes (`NOTES_ENABLED`), never in the demo: it has no notes to show
-    /// and refuses every change a notebook makes.
+    /// Notes (`NOTES_ENABLED`). In the demo the seed fills the notebook and
+    /// `crate::demo` lets through only the changes that add no new bytes.
     pub fn notebook_on(&self) -> bool {
-        self.notes_enabled && !self.demo.mode
+        self.notes_enabled
     }
 
     /// Sharing files with other users (`FILES_ENABLED` and `FILES_SHARING`).

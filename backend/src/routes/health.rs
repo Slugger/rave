@@ -202,14 +202,13 @@ mod tests {
     }
 
     #[test]
-    fn notebook_is_a_capability_unless_off_or_the_demo() {
+    fn notebook_is_a_capability_unless_off() {
         let mut config: crate::config::AppConfig = figment::Figment::new().extract().unwrap();
         assert!(super::capabilities(&config, false, false).contains(&"notebook"), "on by default");
+        config.demo.mode = true;
+        assert!(super::capabilities(&config, false, false).contains(&"notebook"), "in the demo too");
         config.notes_enabled = false;
         assert!(!super::capabilities(&config, false, false).contains(&"notebook"));
-        config.notes_enabled = true;
-        config.demo.mode = true;
-        assert!(!super::capabilities(&config, false, false).contains(&"notebook"), "not in the demo");
     }
 
     #[test]

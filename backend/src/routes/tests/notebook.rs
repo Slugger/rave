@@ -96,15 +96,15 @@ fn code(v: &Value) -> &str {
 }
 
 #[tokio::test]
-async fn on_by_default_off_with_the_switch_and_in_the_demo() {
-    let e = env(|_| {});
-    let (status, v) = e.call("GET", "/api/notebook/tree", None).await;
-    assert_eq!(status, StatusCode::OK, "{v}");
-    for off in [|c: &mut AppConfig| c.notes_enabled = false, |c: &mut AppConfig| c.demo.mode = true] {
-        let e = env(off);
+async fn on_by_default_and_in_the_demo_off_with_the_switch() {
+    for on in [|_: &mut AppConfig| {}, |c: &mut AppConfig| c.demo.mode = true] {
+        let e = env(on);
         let (status, v) = e.call("GET", "/api/notebook/tree", None).await;
-        assert_eq!((status, code(&v)), (StatusCode::NOT_FOUND, "NOTEBOOK_DISABLED"), "{v}");
+        assert_eq!(status, StatusCode::OK, "{v}");
     }
+    let e = env(|c| c.notes_enabled = false);
+    let (status, v) = e.call("GET", "/api/notebook/tree", None).await;
+    assert_eq!((status, code(&v)), (StatusCode::NOT_FOUND, "NOTEBOOK_DISABLED"), "{v}");
     // A session is needed.
     let e = env(|_| {});
     let res = e.app.clone().oneshot(Request::builder().uri("/api/notebook/tree").body(Body::empty()).unwrap()).await.unwrap();
