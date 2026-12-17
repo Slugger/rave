@@ -23,9 +23,10 @@ use crate::ocr::{OcrError, render};
 pub async fn preview_jpg(
     Extension(session): Extension<SessionState>,
     Extension(imap_client): Extension<Arc<dyn ImapClient>>,
+    Extension(db_pool_manager): Extension<Arc<crate::db::pool::DbPoolManager>>,
     Path((folder_id, uid, attachment_id)): Path<(FolderId, u32, String)>,
 ) -> Result<Response, AppError> {
-    let (index, attachment) = super::fetch_attachment(&session, &imap_client, &folder_id, uid, &attachment_id).await?;
+    let (index, attachment) = super::fetch_attachment(&session, &imap_client, &db_pool_manager, &folder_id, uid, &attachment_id).await?;
     let stem = attachment.filename.as_deref().map(pdf_stem).filter(|s| !s.trim().is_empty()).unwrap_or_else(|| format!("attachment_{index}"));
     // The attachment never changes: the browser may keep the JPEG a while.
     heic_jpeg(&session.user_hash, &attachment.data, &stem, None).await

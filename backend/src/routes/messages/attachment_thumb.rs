@@ -90,7 +90,7 @@ pub async fn thumb(
     {
         return answer(cached, key, LASTING);
     }
-    let (_, attachment) = super::fetch_attachment(&session, &services.imap_client, &folder_id, uid, &attachment_id).await?;
+    let (_, attachment) = super::fetch_attachment(&session, &services.imap_client, &services.db_pool_manager, &folder_id, uid, &attachment_id).await?;
     let (key, cache) = match lasting {
         Some(k) => (k, LASTING),
         None => {

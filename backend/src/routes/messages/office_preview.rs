@@ -39,7 +39,7 @@ pub async fn preview_pdf(
     let Some(_slot) = converter.begin(&session.user_hash) else {
         return Ok(busy(StatusCode::TOO_MANY_REQUESTS, "Other previews are still being converted", "5"));
     };
-    let (index, attachment) = super::fetch_attachment(&session, &imap_client, &folder_id, uid, &attachment_id).await?;
+    let (index, attachment) = super::fetch_attachment(&session, &imap_client, &db_pool_manager, &folder_id, uid, &attachment_id).await?;
 
     let Some(ext) = office_extension(&attachment.content_type, attachment.filename.as_deref()).filter(|e| converter.handles(e)) else {
         return Err(status(StatusCode::UNSUPPORTED_MEDIA_TYPE, "PREVIEW_UNSUPPORTED_TYPE", "Not an office document"));
