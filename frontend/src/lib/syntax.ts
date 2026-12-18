@@ -174,12 +174,40 @@ const GUESS_MIN_CODE_CHARS = 0.02;
 export function guessLanguage(hl: Highlighter, text: string): string | null {
   const sample = text.slice(0, 20_000);
   if (sample.trim().length < 20) return null;
+  // highlight.js's scores are close between languages (a TypeScript test full of `key: value`
+  // scores as YAML): lines only one family writes decide the family first.
+  const family = GUESS_FAMILIES.find((f) => f.test(sample))?.languages;
+  // YAML has little code punctuation; a few keys on their own lines tell it from prose.
+  const yaml = family?.[0] === "yaml" && (sample.match(/^[ \t]*[\w.-]+:(?:[ \t]|$)/gm) ?? []).length >= 3;
   const code = (sample.match(/[{}()[\];=<>]/g) ?? []).length;
-  if (code / sample.length < GUESS_MIN_CODE_CHARS) return null;
+  if (!yaml && code / sample.length < GUESS_MIN_CODE_CHARS) return null;
   try {
-    const data = hl.highlightAuto(sample, { subset: GUESS_LANGUAGES }).data as { language?: string; relevance?: number } | undefined;
-    return data?.language && (data.relevance ?? 0) >= GUESS_MIN_RELEVANCE ? data.language : null;
+    const candidates = (family ?? GUESS_LANGUAGES).filter((l) => !(l === "yaml" && NOT_YAML.test(sample)));
+    let best: string | null = null;
+    let top = 0;
+    for (const language of candidates) {
+      const relevance = (hl.highlight(language, sample).data as { relevance?: number } | undefined)?.relevance ?? 0;
+      if (relevance > top) [best, top] = [language, relevance];
+    }
+    return best && top >= GUESS_MIN_RELEVANCE ? best : null;
   } catch {
     return null;
   }
 }
+
+/** Lines that only some languages write: a match limits the guess to them. */
+const GUESS_FAMILIES: { test: (text: string) => boolean; languages: string[] }[] = [
+  { test: (t) => /^package \w+\s*$/m.test(t) && /^func /m.test(t), languages: ["go"] },
+  { test: (t) => /^\s*(pub(\([\w:]+\))?\s+)?(fn|impl|use|mod|struct|enum)\s+[\w:{<]/m.test(t) && /::|let mut |->|&self/.test(t), languages: ["rust"] },
+  {
+    test: (t) => /^\s*(import\s.+\sfrom\s+['"]|import\s+['"]|export\s+(default\s+)?(async\s+)?(function|const|let|class|interface|type|enum)\b)/m.test(t),
+    languages: ["typescript", "javascript"],
+  },
+  { test: (t) => /^\s*(def \w+\(.*\)\s*(->.*)?:\s*$|from [\w.]+ import \w)/m.test(t), languages: ["python"] },
+  // A key at the start of the first line that is not a comment (Home Assistant's YAML with
+  // long Jinja templates otherwise scores as Python).
+  { test: (t) => /^(?:[ \t]*(?:#.*)?\n)*(?:---\n)?[\w.-]+:(?:[ \t\n]|$)/.test(t) && !NOT_YAML.test(t), languages: ["yaml"] },
+];
+
+/** Code YAML never is: statements ending in `;`, arrow functions (outside `#` comments). */
+const NOT_YAML = /^(?!\s*#).*(;\s*$|=>)/m;

@@ -57,4 +57,29 @@ describe("guessing a language", () => {
     const prose = "We moved the meeting to Thursday at ten, and the plans are in the shared folder. ".repeat(40);
     expect(guessLanguage(hl, prose)).toBeNull();
   });
+
+  it("takes a TypeScript test full of `key: value` for TypeScript, not YAML", async () => {
+    const { guessLanguage } = await import("../syntax");
+    const hl = await loadHighlighter();
+    const ts = [
+      'import { describe, expect, it } from "vitest";',
+      'import { mergeConfig } from "../src/config";',
+      "",
+      'describe("layout", () => {',
+      '  it("merges", () => {',
+      "    const config = mergeConfig({",
+      "      columns: 3,",
+      "      font: 12,",
+      '      title: "Hall",',
+      "      weather: true,",
+      "    });",
+      "    expect(config.columns).toBe(3);",
+      "  });",
+      "});",
+    ].join("\n");
+    expect(guessLanguage(hl, ts)).toBe("typescript");
+    const rs = "use std::fmt;\n\npub struct Point {\n    x: i32,\n    y: i32,\n}\n\nimpl fmt::Display for Point {\n    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {\n        write!(f, \"({}, {})\", self.x, self.y)\n    }\n}\n";
+    expect(guessLanguage(hl, rs)).toBe("rust");
+    expect(guessLanguage(hl, "server:\n  port: 8080\n  hosts:\n    - a.example.com\n    - b.example.com\nlogging:\n  level: debug\n")).toBe("yaml");
+  });
 });
