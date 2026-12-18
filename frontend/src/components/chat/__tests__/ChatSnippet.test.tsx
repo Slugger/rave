@@ -124,4 +124,15 @@ describe("chat text snippets", () => {
     await waitFor(() => expect(screen.getAllByTestId("chat-file").map((c) => c.textContent)).toEqual([expect.stringContaining("report.pdf"), expect.stringContaining("data.txt")]));
     expect(screen.getAllByTestId("chat-snippet")).toHaveLength(1);
   });
+
+  it("colours a snippet by its file's extension, and leaves a log plain", async () => {
+    setup([fileMsg(1, "main.rs", "text/plain", 30), fileMsg(2, "app.log", "text/plain", 20)], { $e1: 'fn main() {\n    let x = "a";\n}', $e2: "fn not code here" });
+    await waitFor(() => expect(screen.getAllByTestId("chat-snippet")).toHaveLength(2));
+    const [rust, log] = screen.getAllByTestId("chat-snippet");
+    await waitFor(() => expect(rust.querySelector(".hl-keyword")?.textContent).toBe("fn"));
+    expect(within(rust).getByTestId("chat-snippet-text").textContent).toContain('let x = "a";');
+    expect(rust.textContent).toContain("Rust");
+    await waitFor(() => expect(within(log).getByTestId("chat-snippet-text").textContent).toContain("fn not code here"));
+    expect(log.querySelector("[class^='hl-']")).toBeNull();
+  });
 });

@@ -1,6 +1,7 @@
 "use client";
 
-import { createContext, Fragment, type MouseEvent, type ReactNode, useContext, useMemo } from "react";
+import { createContext, Fragment, type MouseEvent, type ReactNode, useContext, useMemo, useRef } from "react";
+import { useCodeColours } from "@/lib/syntax";
 import { mentionTarget, mentionText } from "@/lib/chatFormat";
 import { sanitizeChatHtml } from "@/lib/sanitize";
 import { cn } from "@/lib/utils";
@@ -58,8 +59,11 @@ export function MessageBody({ body, formatted, text }: { body: string; formatted
     return text ? pieces.map((p, i) => (typeof p === "string" ? <Fragment key={`t${i}`}>{text(p)}</Fragment> : p)) : pieces;
   }, [html, body, text]);
   const onClick = (e: MouseEvent) => mentionClick(e, onMention);
+  // Code blocks with a language (```rust) get syntax colours.
+  const htmlRef = useRef<HTMLDivElement>(null);
+  useCodeColours(htmlRef, inner);
   if (linked === null && inner !== null) {
-    return <div className={HTML_CLASS} data-testid="chat-html" onClick={onClick} dangerouslySetInnerHTML={inner} />;
+    return <div ref={htmlRef} className={HTML_CLASS} data-testid="chat-html" onClick={onClick} dangerouslySetInnerHTML={inner} />;
   }
   return (
     <div className="whitespace-pre-wrap break-words" onClick={onClick}>

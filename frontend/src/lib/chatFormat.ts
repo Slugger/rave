@@ -149,7 +149,7 @@ function inline(text: string, allowed: Set<FormatKind>, slots: Slots, mentions: 
   return s;
 }
 
-type Block = { kind: "p" | "quote" | "ul" | "ol" | "pre"; lines: string[] };
+type Block = { kind: "p" | "quote" | "ul" | "ol" | "pre"; lines: string[]; lang?: string };
 
 const BULLET = /^\s*[-*•]\s+(.*)$/;
 const NUMBERED = /^\s*\d{1,3}[.)]\s+(.*)$/;
@@ -175,7 +175,9 @@ function blocks(text: string, allowed: Set<FormatKind>): Block[] {
         out.push({ kind: "pre", lines: [first.slice(0, -3)] });
         continue;
       }
-      if (first.trim() && !/^[\w+-]+$/.test(first.trim())) body.push(first);
+      // ```rust: the block's language (sent as Matrix's language-rust class, for colours).
+      const lang = /^[\w+#-]{1,30}$/.test(first.trim()) ? first.trim().toLowerCase() : undefined;
+      if (first.trim() && !lang) body.push(first);
       for (i = i + 1; i < lines.length; i++) {
         const l = lines[i];
         if (l.trimEnd().endsWith("```")) {
@@ -190,7 +192,7 @@ function blocks(text: string, allowed: Set<FormatKind>): Block[] {
         push("p", line);
         continue;
       }
-      out.push({ kind: "pre", lines: body });
+      out.push({ kind: "pre", lines: body, lang });
       continue;
     }
     let m: RegExpMatchArray | null;
@@ -217,7 +219,7 @@ export function toMatrix(text: string, opts: { allowed?: Set<FormatKind>; mentio
     .map((b, i, all) => {
       switch (b.kind) {
         case "pre":
-          return slots.put(`<pre><code>${esc(b.lines.join("\n"))}</code></pre>`);
+          return slots.put(`<pre><code${b.lang ? ` class="language-${esc(b.lang)}"` : ""}>${esc(b.lines.join("\n"))}</code></pre>`);
         case "quote":
           return `<blockquote>${b.lines.map(inl).join("<br>")}</blockquote>`;
         case "ul":
@@ -286,6 +288,12 @@ export function prefixLines(text: string, start: number, end: number, prefix: (n
   const next = text.slice(0, lineStart) + changed + text.slice(lineEnd);
   const delta = changed.length - (lineEnd - lineStart);
   return { text: next, start: lines.length === 1 ? Math.max(lineStart, start + (all ? -prefix(1).length : prefix(1).length)) : lineStart, end: end + delta };
+}
+
+/** A code block's language from its `language-x` class ("" when none). */
+function codeLanguage(pre: Element): string {
+  const m = (pre.querySelector("code")?.className ?? "").match(/(?:^|\s)language-([\w+#.-]{1,30})(?:\s|$)/);
+  return m ? m[1] : "";
 }
 
 /** A fenced code block around the selection (on lines of its own). */
@@ -397,7 +405,7 @@ export function fromMatrix(body: string, formatted: string | null | undefined): 
           break;
         case "pre":
           flush();
-          parts.push("```\n" + ((n as Element).textContent ?? "").replace(/\n$/, "") + "\n```");
+          parts.push("```" + codeLanguage(n as Element) + "\n" + ((n as Element).textContent ?? "").replace(/\n$/, "") + "\n```");
           break;
         case "blockquote":
           flush();

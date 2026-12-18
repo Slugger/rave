@@ -75,6 +75,12 @@ function getChatPurifier(): Purifier {
     if (data.tagName === "mx-reply") node.parentNode?.removeChild(node);
   });
   p.addHook("afterSanitizeAttributes", (node) => {
+    // Only a code block's language (`language-rust`, as Matrix sends it) keeps a class.
+    if ((node as Element).hasAttribute?.("class")) {
+      const lang = node.nodeName === "CODE" ? (node as Element).getAttribute("class")?.match(/(?:^|\s)(language-[\w+#-]{1,30})(?:\s|$)/) : null;
+      if (lang) (node as Element).setAttribute("class", lang[1]);
+      else (node as Element).removeAttribute("class");
+    }
     if (node.nodeName !== "A") return;
     const el = node as Element;
     const href = el.getAttribute("href");
@@ -98,13 +104,13 @@ function getChatPurifier(): Purifier {
 /**
  * A chat message's HTML (Matrix `formatted_body`) made safe to show: only
  * simple formatting (CHAT_TAGS), no attributes but a link's http(s)/mailto
- * href (no style or colour on span/font), no images; anything else becomes
+ * href and a code block's `language-x` class (no style or colour on span/font), no images; anything else becomes
  * its text.
  */
 export function sanitizeChatHtml(html: string): string {
   return getChatPurifier().sanitize(html, {
     ALLOWED_TAGS: CHAT_TAGS,
-    ALLOWED_ATTR: ["href"],
+    ALLOWED_ATTR: ["href", "class"],
     ALLOWED_URI_REGEXP: CHAT_LINK,
     ALLOW_DATA_ATTR: false,
     ALLOW_ARIA_ATTR: false,

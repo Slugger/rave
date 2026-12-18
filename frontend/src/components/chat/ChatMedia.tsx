@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { Check, Copy, Download, ExternalLink, File, Film, Image as ImageIcon, Music, WrapText, FileCode } from "lucide-react";
@@ -10,6 +10,7 @@ import { networkName } from "@/lib/chat";
 import { apiBytes } from "@/lib/api";
 import { decodeSnippet, isSnippetFile, SNIPPET_PREVIEW_LINES, snippetLanguage } from "@/lib/chatSnippet";
 import { cn } from "@/lib/utils";
+import { highlighter, highlightTokens, languageOfFile, loadHighlighter, maybeCode, tokenLines } from "@/lib/syntax";
 import { CHAT_ROOMS_KEY } from "@/hooks/useChat";
 import { ImageViewer } from "@/components/shared/ImageViewer";
 import { SaveToFilesDialog } from "@/components/files/SaveToFilesDialog";
@@ -143,8 +144,24 @@ function SnippetView({
   useEffect(() => {
     if (failed) onFail();
   }, [failed, onFail]);
+  const lines = useMemo(() => text.data?.replace(/\n$/, "").split("\n") ?? [], [text.data]);
+  // Syntax colours by the file's extension (main.rs, deploy.sh); plain text and logs stay plain.
+  const lang = languageOfFile(name);
+  const [hl, setHl] = useState(highlighter);
+  useEffect(() => {
+    if (hl || !maybeCode(lang)) return;
+    let live = true;
+    void loadHighlighter().then((loaded) => live && setHl(() => loaded));
+    return () => {
+      live = false;
+    };
+  }, [hl, lang]);
+  const coloured = useMemo(() => {
+    if (!hl || text.data === undefined) return null;
+    const tokens = highlightTokens(hl, lang, text.data.replace(/\n$/, ""));
+    return tokens ? tokenLines(tokens) : null;
+  }, [hl, lang, text.data]);
   if (failed) return null;
-  const lines = text.data?.replace(/\n$/, "").split("\n") ?? [];
   const shown = all ? lines : lines.slice(0, SNIPPET_PREVIEW_LINES);
   const more = lines.length - shown.length;
   const language = snippetLanguage(name);
@@ -190,7 +207,13 @@ function SnippetView({
               <span className="w-8 shrink-0 select-none pr-3 text-right opacity-40" aria-hidden>
                 {i + 1}
               </span>
-              <code className="min-w-0 flex-1">{line || "\u200b"}</code>
+              <code className="min-w-0 flex-1">
+                {coloured?.[i]
+                  ? coloured[i].length
+                    ? coloured[i].map((tok, j) => (tok.cls ? <span key={j} className={tok.cls}>{tok.text}</span> : tok.text))
+                    : "\u200b"
+                  : line || "\u200b"}
+              </code>
             </div>
           ))}
         </pre>

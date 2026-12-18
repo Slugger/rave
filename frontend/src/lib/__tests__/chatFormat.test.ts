@@ -37,6 +37,8 @@ describe("toMatrix", () => {
 
   it("makes blocks: code, quotes, lists", () => {
     expect(toMatrix("```\nlet a = <b>;\n*x*\n```").formatted).toBe("<pre><code>let a = &lt;b&gt;;\n*x*</code></pre>");
+    // ```rust names the language, as Matrix's class (for colours).
+    expect(toMatrix("```Rust\nfn main() {}\n```").formatted).toBe('<pre><code class="language-rust">fn main() {}</code></pre>');
     expect(toMatrix("> quoted *here*\n> more\nafter").formatted).toBe("<blockquote>quoted <strong>here</strong><br>more</blockquote>after");
     // The empty line after a quote only ends it; a second one is kept.
     expect(toMatrix("> quoted\n\nafter").formatted).toBe("<blockquote>quoted</blockquote>after");
@@ -127,6 +129,7 @@ describe("fromMatrix (editing a sent message)", () => {
   it("keeps plain text, code blocks and numbered lists, and drops the reply fallback", () => {
     expect(fromMatrix("plain", null)).toEqual({ text: "plain", mentions: [] });
     expect(fromMatrix("x", "<pre><code>a\nb\n</code></pre>").text).toBe("```\na\nb\n```");
+    expect(fromMatrix("x", '<pre><code class="language-py">a\n</code></pre>').text).toBe("```py\na\n```");
     expect(fromMatrix("x", "<ol><li>a</li><li>b</li></ol>").text).toBe("1. a\n2. b");
     expect(fromMatrix("x", "<mx-reply><blockquote>old</blockquote></mx-reply>new").text).toBe("new");
     expect(fromMatrix("x", '<a href="https://example.com">https://example.com</a>').text).toBe("https://example.com");
