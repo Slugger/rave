@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, type ReactNode } from "react";
+import { useState } from "react";
 import { CloudOff, MailWarning, Unplug } from "lucide-react";
 import { notDelivered, stalledAccounts, useFetchAccounts, type FetchAccount } from "@/hooks/useFetchAccounts";
 import { mailboxDown, useMailConnection } from "@/hooks/useStatus";
@@ -11,6 +11,7 @@ import { formatDateTime } from "@/lib/i18n/format";
 import { useTranslations } from "@/lib/i18n";
 import { useAuthStore } from "@/stores/useAuthStore";
 import { FetchSignInWarning } from "./FetchSignInWarning";
+import { WarningRow, WARNING_ACTION } from "@/components/shared/WarningRow";
 
 /** How often the mail view looks at the accounts and the mail connection. */
 const POLL_MS = 5 * 60_000;
@@ -43,20 +44,6 @@ function useSeen(): [Record<string, number>, (id: number) => void] {
   return [value, dismiss];
 }
 
-function Row({ icon, text, title, actions, testId }: { icon: ReactNode; text: string; title?: string; actions: ReactNode; testId: string }) {
-  return (
-    <div role="alert" className="flex flex-wrap items-center gap-x-3 gap-y-1 border-b border-amber-500/30 bg-amber-500/10 px-3 py-2 text-sm" data-testid={testId} title={title}>
-      <span className="shrink-0 text-amber-600 dark:text-amber-400" aria-hidden>
-        {icon}
-      </span>
-      <span className="min-w-0 flex-1">{text}</span>
-      {actions}
-    </div>
-  );
-}
-
-const ACTION = "shrink-0 font-medium text-amber-700 underline-offset-2 hover:underline dark:text-amber-300";
-
 function showAccount(a: FetchAccount) {
   openSettings("accounts");
   focusSettingsTarget(`account-card-mail-${a.id}`);
@@ -85,13 +72,13 @@ export function MailWarnings() {
   return (
     <>
       {down && connection?.failing_since && (
-        <Row
+        <WarningRow
           icon={<Unplug className="size-4" />}
           text={t("mailboxDown", { time: formatDateTime(connection.failing_since * 1000) })}
           title={connection.error ?? undefined}
           testId="mailbox-down-warning"
           actions={
-            <button type="button" onClick={() => openSettings("status")} className={ACTION}>
+            <button type="button" onClick={() => openSettings("status")} className={WARNING_ACTION}>
               {t("warningDetails")}
             </button>
           }
@@ -99,21 +86,21 @@ export function MailWarnings() {
       )}
       <FetchSignInWarning />
       {stalled.map((a) => (
-        <Row
+        <WarningRow
           key={`stalled-${a.id}`}
           icon={<CloudOff className="size-4" />}
           text={a.last_ok_at ? t("fetchStalled", { account: name(a), time: formatDateTime(a.last_ok_at * 1000) }) : t("fetchNeverWorked", { account: name(a) })}
           title={a.last_error ?? undefined}
           testId="fetch-stalled-warning"
           actions={
-            <button type="button" onClick={() => showAccount(a)} className={ACTION}>
+            <button type="button" onClick={() => showAccount(a)} className={WARNING_ACTION}>
               {t("warningDetails")}
             </button>
           }
         />
       ))}
       {undelivered.map((a) => (
-        <Row
+        <WarningRow
           key={`undelivered-${a.id}`}
           icon={<MailWarning className="size-4" />}
           text={t("notDelivered", { account: name(a), time: formatDateTime((a.last_not_delivered_at ?? 0) * 1000) })}
@@ -121,10 +108,10 @@ export function MailWarnings() {
           testId="not-delivered-warning"
           actions={
             <>
-              <button type="button" onClick={() => showAccount(a)} className={ACTION}>
+              <button type="button" onClick={() => showAccount(a)} className={WARNING_ACTION}>
                 {t("warningDetails")}
               </button>
-              <button type="button" onClick={() => dismiss(a.id)} className={ACTION} data-testid="not-delivered-dismiss">
+              <button type="button" onClick={() => dismiss(a.id)} className={WARNING_ACTION} data-testid="not-delivered-dismiss">
                 {t("warningDismiss")}
               </button>
             </>
