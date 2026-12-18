@@ -9,6 +9,7 @@ version may change configuration or behaviour. Details of each change are in
 ### Added
 
 - **Text snippets in chat**, as in Slack: **+** → *Text snippet* (or Ctrl/⌘+Shift+Enter) writes a title, a type and text in a monospace field, sent as a text file with the message. Text files in a chat (a Slack snippet, a log, code, up to 256 kB) show in place with line numbers, *Show all*, wrap, copy and download, instead of only a file card. See [Chat](docs/chat.md).
+- **Syntax colours for code** in Notes (code blocks of a known language, while editing and reading; the saved text is unchanged), chat snippets (by the file's extension) and chat code blocks that name their language (```` ```rust ````, which Rave now sends as Matrix's `language-rust` class). About 35 common languages, loaded only when code is shown; plain text, logs and Mermaid stay plain. See [Notes](docs/notes.md) and [Chat](docs/chat.md).
 - **A warning in the mail list when a connected account's sign-in fails.** When Rave can no longer sign in to a connected account (a Google or Microsoft sign-in that was revoked or expired, or a changed password), fetching stops until it is fixed; that only showed on the account's card in Settings. The mail list now shows a bar that names the account, with *Fix sign-in* opening its card ([#145](https://github.com/henrikekblad/rave/issues/145)).
 
 ### Changed

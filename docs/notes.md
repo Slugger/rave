@@ -47,7 +47,9 @@ and the calendar are in the ☰ drawer and the ＋ button makes a new note.
   light and dark); *Edit source* shows their code. A diagram never loads anything from another
   site: one with a picture node (`img:`) or a `url(…)` in its settings is shown as its code, and
   its links do nothing. In a code block the toolbar has a language
-  dropdown (plain text, Mermaid and common languages; *Other language…* takes any name). When a
+  dropdown (plain text, Mermaid and common languages; *Other language…* takes any name), and a
+  block in a known language (Python, Rust, JSON, shell and about 35 others) gets syntax colours,
+  while editing and when reading; only how it looks changes, the saved text does not. When a
   note starts with a diagram, code block or table, ↑ from its top (or a click above it) adds an
   empty line above it to write in.
 - **Links** open with Ctrl+click (⌘+click on a Mac) or a middle click, or with the *Open* button
