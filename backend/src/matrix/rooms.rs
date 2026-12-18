@@ -541,6 +541,18 @@ impl RoomMeta {
 
     /// The one other person (not the user, not a bridge bot) of a direct
     /// chat: its direct target, else its only hero. `None` for groups.
+    /// Whether the room is the user's chat with their own account on a
+    /// network: everyone in it but the user and bridge bots is one of the
+    /// user's own ghosts (and there is one).
+    async fn is_own_chat(&self, room: &Room) -> bool {
+        let bots = self.bots_of(room).await;
+        let me = self.client.user_id().map(|u| u.to_owned());
+        let targets: Vec<_> = room.direct_targets().into_iter().filter_map(|t| t.into_user_id()).collect();
+        let people = if targets.is_empty() { room.heroes().await.into_iter().map(|h| h.user_id).collect() } else { targets };
+        let others: Vec<_> = people.into_iter().filter(|u| Some(u) != me.as_ref() && !bots.iter().any(|b| b == u.as_str())).collect();
+        !others.is_empty() && others.iter().all(|u| self.is_own(u.as_str()))
+    }
+
     async fn chat_partner(&self, room: &Room) -> Option<matrix_sdk::ruma::OwnedUserId> {
         let bots = self.bots_of(room).await;
         let skip = |u: &UserId| self.is_own(u.as_str()) || bots.iter().any(|b| b == u.as_str());
@@ -1273,6 +1285,10 @@ impl RoomMeta {
             // The one other person of a chat with one (their Matrix ID), for
             // its menu's Link to contact; null in groups.
             "partner": if group { None } else { self.chat_partner(room).await.map(|u| u.to_string()) },
+            // The user's own chat on a network (Slack's chat with yourself,
+            // WhatsApp's "Message yourself"): its title is their own name
+            // there, so the list also finds it by the login's name.
+            "own_chat": !group && self.is_own_chat(room).await,
             // The bridged network (`whatsapp`, `signal`, ...); `matrix` for an
             // external account's own rooms, null for the internal account's.
             "network": bridge.info.as_ref().map(|i| i.network.as_str()).or(self.external.as_ref().map(|_| "matrix")),

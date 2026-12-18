@@ -150,6 +150,8 @@ export interface ChatRoom {
   direct: boolean;
   /** The one other person of a chat with one (their Matrix ID); null in groups (older servers leave it out). */
   partner?: string | null;
+  /** The user's own chat on a network (with their own account there: Slack's chat with yourself). */
+  own_chat?: boolean;
   unread: number;
   notifications: number;
   /** Muted in Matrix (push rules), or snoozed: left out of the Chat icon's count (older servers leave it out). */
