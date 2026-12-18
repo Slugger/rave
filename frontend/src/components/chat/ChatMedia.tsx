@@ -1,11 +1,15 @@
 "use client";
 
-import { useState } from "react";
-import { useQueryClient } from "@tanstack/react-query";
-import { Download, ExternalLink, File, Film, Image as ImageIcon, Music } from "lucide-react";
+import { useEffect, useState } from "react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { toast } from "sonner";
+import { Check, Copy, Download, ExternalLink, File, Film, Image as ImageIcon, Music, WrapText, FileCode } from "lucide-react";
 import { dragOutHandler } from "@/lib/dragOut";
 import { chatDownloadName, chatMediaPath, chatMediaUrl, fitBox, isInlineImage, previewSiteLabel } from "@/lib/chatMedia";
 import { networkName } from "@/lib/chat";
+import { apiBytes } from "@/lib/api";
+import { decodeSnippet, isSnippetFile, SNIPPET_PREVIEW_LINES, snippetLanguage } from "@/lib/chatSnippet";
+import { cn } from "@/lib/utils";
 import { CHAT_ROOMS_KEY } from "@/hooks/useChat";
 import { ImageViewer } from "@/components/shared/ImageViewer";
 import { SaveToFilesDialog } from "@/components/files/SaveToFilesDialog";
@@ -95,6 +99,108 @@ function FileCard({ media, name, href, path }: { media: Media; name: string; hre
       </span>
       <Download className="size-4 shrink-0 opacity-70" aria-hidden />
     </a>
+  );
+}
+
+/**
+ * A text file in the room (a snippet from Slack, a log, some code): shown in
+ * place as a block of code, the first lines until "Show all", with wrap,
+ * copy and download. Fetched through this server like any file; one that is
+ * not UTF-8 text after all is the file card (onFail).
+ */
+function SnippetView({
+  media,
+  name,
+  path,
+  href,
+  onFail,
+}: {
+  media: Media;
+  name: string;
+  path: string;
+  href: string;
+  onFail: () => void;
+}) {
+  const t = useTranslations("chat");
+  const tc = useTranslations("common");
+  const [all, setAll] = useState(false);
+  const [wrap, setWrap] = useState(false);
+  const [copied, setCopied] = useState(false);
+  const text = useQuery({
+    queryKey: ["chat-snippet", path],
+    queryFn: async () => {
+      const { bytes } = await apiBytes(path);
+      const decoded = decodeSnippet(bytes);
+      if (decoded === null) throw new Error("not text");
+      return decoded;
+    },
+    staleTime: Infinity,
+    gcTime: 10 * 60_000,
+    retry: false,
+  });
+  // Not text after all, or not fetched: the parent shows the file card.
+  const failed = text.isError;
+  useEffect(() => {
+    if (failed) onFail();
+  }, [failed, onFail]);
+  if (failed) return null;
+  const lines = text.data?.replace(/\n$/, "").split("\n") ?? [];
+  const shown = all ? lines : lines.slice(0, SNIPPET_PREVIEW_LINES);
+  const more = lines.length - shown.length;
+  const language = snippetLanguage(name);
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(text.data ?? "");
+      setCopied(true);
+      setTimeout(() => setCopied(false), 1500);
+    } catch {
+      toast.error(t("snippetCopyFailed"));
+    }
+  };
+  const tool = "flex size-7 items-center justify-center rounded hover:bg-black/10 dark:hover:bg-white/15";
+  return (
+    <div className="w-full max-w-2xl overflow-hidden rounded-md border border-border bg-muted/40" data-testid="chat-snippet">
+      <div className="flex items-center gap-2 border-b border-border px-2.5 py-1.5">
+        <FileCode className="size-4 shrink-0 opacity-70" aria-hidden />
+        <span className="min-w-0 flex-1 truncate text-sm font-medium">{name}</span>
+        <span className="shrink-0 text-xs opacity-70">
+          {[language, text.data !== undefined ? t("snippetLines", { count: lines.length }) : null, media.size != null ? formatFileSize(media.size) : null]
+            .filter(Boolean)
+            .join(" · ")}
+        </span>
+        <button type="button" className={cn(tool, wrap && "bg-black/10 dark:bg-white/15")} onClick={() => setWrap((w) => !w)} aria-pressed={wrap} aria-label={t("snippetWrap")} title={t("snippetWrap")} data-testid="chat-snippet-wrap-toggle">
+          <WrapText className="size-4" aria-hidden />
+        </button>
+        <button type="button" className={tool} onClick={() => void copy()} disabled={text.data === undefined} aria-label={t("snippetCopy")} title={t("snippetCopy")} data-testid="chat-snippet-copy">
+          {copied ? <Check className="size-4" aria-hidden /> : <Copy className="size-4" aria-hidden />}
+        </button>
+        <a href={href} download={name} className={tool} aria-label={tc("download")} title={tc("download")} >
+          <Download className="size-4" aria-hidden />
+        </a>
+      </div>
+      {text.data === undefined ? (
+        <div className="h-16 animate-pulse bg-black/5 dark:bg-white/5" aria-busy="true" />
+      ) : (
+        <pre
+          className={cn("max-h-[32rem] overflow-auto p-2.5 font-mono text-xs leading-relaxed [tab-size:4]", wrap ? "whitespace-pre-wrap break-words" : "whitespace-pre")}
+          data-testid="chat-snippet-text"
+        >
+          {shown.map((line, i) => (
+            <div key={i} className="flex">
+              <span className="w-8 shrink-0 select-none pr-3 text-right opacity-40" aria-hidden>
+                {i + 1}
+              </span>
+              <code className="min-w-0 flex-1">{line || "\u200b"}</code>
+            </div>
+          ))}
+        </pre>
+      )}
+      {(more > 0 || (all && lines.length > SNIPPET_PREVIEW_LINES)) && (
+        <button type="button" onClick={() => setAll((a) => !a)} className="w-full border-t border-border px-2.5 py-1.5 text-left text-xs font-medium hover:bg-black/5 dark:hover:bg-white/10" data-testid="chat-snippet-more">
+          {more > 0 ? t("snippetShowAll", { count: lines.length }) : t("snippetShowLess")}
+        </button>
+      )}
+    </div>
   );
 }
 
@@ -262,6 +368,10 @@ export function ChatMediaView({ room, m }: { room: string; m: ChatMessage }) {
         </a>
       </div>
     );
+  }
+
+  if (media.msgtype === "m.file" && !broken && isSnippetFile(media.mimetype, m.filename ?? name, media.size)) {
+    return <SnippetView media={media} name={name} path={chatMediaPath(room, m.event_id)} href={download} onFail={() => setBroken(true)} />;
   }
 
   return <FileCard media={media} name={name} href={download} path={chatMediaPath(room, m.event_id, { download: true, name: saveAs })} />;

@@ -1,0 +1,127 @@
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { RoomView } from "../RoomView";
+import { json } from "@/test/chatServer";
+import { clearChatDrafts } from "@/lib/chatDrafts";
+import type { ChatMessage, ChatRoom } from "@/types/chat";
+
+vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
+
+const T0 = new Date(2026, 5, 1, 12, 0).getTime();
+const ROOM: ChatRoom = {
+  id: "!team:chat.example.com",
+  name: "Team",
+  network: null,
+  is_group: true,
+  direct: false,
+  unread: 0,
+  notifications: 0,
+  ts: T0,
+  last: null,
+  avatar: null,
+};
+const enc = encodeURIComponent(ROOM.id);
+const msg = (n: number, over: Partial<ChatMessage> = {}): ChatMessage => ({
+  event_id: `$e${n}`,
+  sender: "@bob:chat.example.com",
+  sender_name: "Bob",
+  own: false,
+  ts: T0 + n * 60_000,
+  body: `message ${n}`,
+  formatted: null,
+  kind: "message",
+  msgtype: "m.text",
+  ...over,
+});
+const fileMsg = (n: number, filename: string, mimetype: string | null, size: number | null): ChatMessage =>
+  msg(n, {
+    kind: "media",
+    msgtype: "m.file",
+    filename,
+    body: null,
+    media: { msgtype: "m.file", mimetype, size, width: null, height: null, duration: null, mxc: "mxc://chat.example.com/x", encrypted: false, thumbnail: null },
+  });
+
+function setup(messages: ChatMessage[], files: Record<string, BodyInit> = {}) {
+  const sent: FormData[] = [];
+  const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const path = String(input).replace(/^.*\/api/, "");
+    const method = init?.method ?? "GET";
+    if (method === "GET" && path === `/chat/rooms/${enc}/timeline?back=50`) return json(200, { messages, utd: 0, prev_available: false });
+    if (method === "POST" && path === `/chat/rooms/${enc}/attachments`) {
+      sent.push(init?.body as FormData);
+      return json(200, { status: "sent" });
+    }
+    if (method === "POST") return json(200, { status: "ok" });
+    const media = path.match(/\/media\/([^?]+)$/);
+    if (media && files[decodeURIComponent(media[1])] !== undefined) return new Response(files[decodeURIComponent(media[1])], { status: 200 });
+    return json(404, { error: "not found" });
+  });
+  vi.stubGlobal("fetch", fetchMock);
+  render(
+    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+      <RoomView room={ROOM} />
+    </QueryClientProvider>,
+  );
+  return { sent, fetchMock };
+}
+
+afterEach(() => {
+  clearChatDrafts();
+  vi.unstubAllGlobals();
+});
+
+describe("chat text snippets", () => {
+  it("writes a snippet in a dialog from + and sends it as a text file with the message", async () => {
+    const { sent } = setup([msg(1)]);
+    await screen.findByText("message 1");
+    fireEvent.click(screen.getByTestId("chat-add"));
+    fireEvent.click(screen.getByTestId("chat-add-snippet"));
+    const dialog = await screen.findByTestId("chat-snippet-dialog");
+    const add = within(dialog).getByTestId("chat-snippet-add") as HTMLButtonElement;
+    expect(add.disabled).toBe(true);
+    fireEvent.change(within(dialog).getByTestId("chat-snippet-content"), { target: { value: '{"build": "green"}' } });
+    // Detected as JSON until another type is picked.
+    expect((within(dialog).getByTestId("chat-snippet-type") as HTMLSelectElement).selectedOptions[0].textContent).toBe("Auto-detect (JSON)");
+    fireEvent.change(within(dialog).getByTestId("chat-snippet-name"), { target: { value: "status" } });
+    fireEvent.click(add);
+    expect(screen.queryByTestId("chat-snippet-dialog")).toBeNull();
+    // Staged like any file: nothing sent until Send.
+    await waitFor(() => expect(screen.getByTestId("chat-staged").textContent).toContain("status.json"));
+    expect(sent).toHaveLength(0);
+    fireEvent.click(screen.getByTestId("chat-send"));
+    await waitFor(() => expect(sent).toHaveLength(1));
+    const file = sent[0].get("file") as File;
+    expect(file.name).toBe("status.json");
+    expect(file.type).toBe("text/plain");
+    expect(await file.text()).toBe('{"build": "green"}');
+  });
+
+  it("opens the snippet dialog with Ctrl+Shift+Enter in the composer", async () => {
+    setup([msg(1)]);
+    await screen.findByText("message 1");
+    const field = screen.getByTestId("chat-composer").querySelector("textarea") as HTMLTextAreaElement;
+    fireEvent.keyDown(field, { key: "Enter", ctrlKey: true, shiftKey: true });
+    expect(await screen.findByTestId("chat-snippet-dialog")).toBeTruthy();
+  });
+
+  it("shows a text file in place, the first lines until Show all, and other files as cards", async () => {
+    const long = Array.from({ length: 30 }, (_, i) => `line ${i + 1}`).join("\n");
+    setup(
+      [fileMsg(1, "build.log", "text/plain", long.length), fileMsg(2, "report.pdf", "application/pdf", 2048), fileMsg(3, "data.txt", "text/plain", 4)],
+      { $e1: long, $e3: new Uint8Array([0xff, 0xfe, 0x00, 0x41]) },
+    );
+    const snippet = await screen.findByTestId("chat-snippet");
+    await waitFor(() => expect(within(snippet).getByTestId("chat-snippet-text").textContent).toContain("line 12"));
+    expect(snippet.textContent).toContain("build.log");
+    expect(snippet.textContent).toContain("30 lines");
+    expect(within(snippet).getByTestId("chat-snippet-text").textContent).not.toContain("line 13");
+    fireEvent.click(within(snippet).getByTestId("chat-snippet-more"));
+    expect(within(snippet).getByTestId("chat-snippet-text").textContent).toContain("line 30");
+    expect(within(snippet).getByTestId("chat-snippet-more").textContent).toBe("Show less");
+    // The PDF is a card, and a ".txt" that is not text falls back to one.
+    await waitFor(() => expect(screen.getAllByTestId("chat-file").map((c) => c.textContent)).toEqual([expect.stringContaining("report.pdf"), expect.stringContaining("data.txt")]));
+    expect(screen.getAllByTestId("chat-snippet")).toHaveLength(1);
+  });
+});
