@@ -757,6 +757,19 @@ pub fn not_delivered(conn: &Connection, account_id: i64) -> (u32, Option<String>
     (count, last)
 }
 
+/// When the account's last message that was not delivered here was fetched
+/// (Unix seconds), as counted by [`not_delivered`]; None when none.
+pub fn last_not_delivered_at(conn: &Connection, account_id: i64) -> Option<i64> {
+    conn.query_row(
+        "SELECT MAX(fetched_at) FROM fetch_ledger WHERE account_id = ?1 AND result NOT IN ('lmtp', 'append', 'local', 'pending')
+             AND gm_msgid IS NULL AND message_key NOT LIKE 'gmuid:%' AND message_key NOT LIKE 'imp:%'",
+        [account_id],
+        |r| r.get(0),
+    )
+    .ok()
+    .flatten()
+}
+
 /// Messages fetched for the account since `since` (Unix seconds), not
 /// counting ones that were already here.
 pub fn fetched_since(conn: &Connection, account_id: i64, since: i64) -> u32 {

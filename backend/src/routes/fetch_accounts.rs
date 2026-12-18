@@ -108,6 +108,8 @@ pub struct AccountView {
     /// (refused by the server here, or too large), and the latest reason.
     pub not_delivered: u32,
     pub last_not_delivered: Option<String>,
+    /// When the last of those was fetched (Unix seconds): the mail view warns about new ones.
+    pub last_not_delivered_at: Option<i64>,
     /// "Import the whole account": its progress (`None`: never asked for).
     pub import: Option<crate::fetch::import::ImportView>,
     /// Imported mail being (or last) removed at the source: the batch.
@@ -190,6 +192,7 @@ pub fn view(a: FetchAccount, fetched_today: u32, not_delivered: (u32, Option<Str
         colour: a.colour.unwrap_or_else(|| db::fetch_accounts::colour::AUTO.to_string()),
         not_delivered: not_delivered.0,
         last_not_delivered: not_delivered.1,
+        last_not_delivered_at: None,
         import: None,
         source_cleanup: None,
     }
@@ -213,7 +216,8 @@ pub async fn list_views(dbm: &db::pool::DbPoolManager, user_hash: &str, zone: Op
                 let nd = db::fetch_accounts::not_delivered(c, a.id);
                 let import = crate::fetch::import::view(c, a.id, daily, now).unwrap_or(None);
                 let source_cleanup = db::import_cleanup::get(c, a.id).unwrap_or(None);
-                AccountView { import, source_cleanup, ..view(a, n, nd) }
+                let last_not_delivered_at = if nd.0 > 0 { db::fetch_accounts::last_not_delivered_at(c, a.id) } else { None };
+                AccountView { import, source_cleanup, last_not_delivered_at, ..view(a, n, nd) }
             })
             .collect())
     })

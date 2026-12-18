@@ -135,6 +135,8 @@ pub struct SyncStatus {
     /// Connected since / failed at (Unix seconds).
     pub idle_since: Option<i64>,
     pub idle_error: Option<String>,
+    /// Failing since (Unix seconds): the first failure after the last connection.
+    pub idle_failing_since: Option<i64>,
     /// Whether the sync worker is running.
     pub worker_running: bool,
     /// Last sync that finished without error, since the server started.
@@ -206,6 +208,36 @@ fn dir_size(path: &Path) -> u64 {
         .unwrap_or(0)
 }
 
+/// The live IMAP connection (IDLE on INBOX) of a user: what
+/// `GET /api/status/connection` answers, and part of `GET /api/status`.
+#[derive(Debug, Serialize)]
+pub struct ConnectionStatus {
+    /// "connected", "connecting", "error" or "off".
+    pub idle: &'static str,
+    /// Connected since / failed at (Unix seconds).
+    pub since: Option<i64>,
+    pub error: Option<String>,
+    /// Failing since (Unix seconds): the first failure after the last connection.
+    pub failing_since: Option<i64>,
+}
+
+fn connection_of(user: &str) -> ConnectionStatus {
+    let (idle, since, error, failing_since) = match crate::realtime::idle::idle_state(user) {
+        Some(IdleState::Connected { since }) => ("connected", Some(since), None, None),
+        Some(IdleState::Connecting) => ("connecting", None, None, None),
+        Some(IdleState::Failed { at, since, error }) => ("error", Some(at), Some(error), Some(since)),
+        None => ("off", None, None, None),
+    };
+    ConnectionStatus { idle, since, error, failing_since }
+}
+
+/// `GET /api/status/connection`: only the mail connection's state, cheap
+/// enough for the mail view to ask now and then (the full status counts
+/// storage on disk).
+pub async fn get_connection(Extension(session): Extension<SessionState>) -> Response {
+    Json(connection_of(&session.user_hash)).into_response()
+}
+
 /// `GET /api/status`; `?time_zone=` (the browser's IANA zone) sets the day
 /// the connected accounts' "fetched today" counts.
 pub async fn get_status(
@@ -239,12 +271,8 @@ pub async fn get_status(
         None => None,
     };
 
-    let (idle, idle_since, idle_error) = match crate::realtime::idle::idle_state(&user) {
-        Some(IdleState::Connected { since }) => ("connected", Some(since), None),
-        Some(IdleState::Connecting) => ("connecting", None, None),
-        Some(IdleState::Failed { at, error }) => ("error", Some(at), Some(error)),
-        None => ("off", None, None),
-    };
+    let connection = connection_of(&user);
+    let (idle, idle_since, idle_error, idle_failing_since) = (connection.idle, connection.since, connection.error, connection.failing_since);
     let sync = crate::realtime::worker::sync_state(&user);
     let watch = crate::realtime::background::global().and_then(|w| w.status(&user));
     let push = crate::web_push::global();
@@ -335,6 +363,7 @@ pub async fn get_status(
             idle,
             idle_since,
             idle_error,
+            idle_failing_since,
             worker_running: sync_worker_manager.is_running(&user),
             last_sync: sync.last_ok,
             last_error_at: sync.last_error.as_ref().map(|(at, _)| *at),

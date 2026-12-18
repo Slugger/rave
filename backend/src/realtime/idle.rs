@@ -171,8 +171,9 @@ pub enum IdleState {
     Connecting,
     /// Connected and idling since (Unix seconds).
     Connected { since: i64 },
-    /// The last attempt failed; retried after a back-off.
-    Failed { at: i64, error: String },
+    /// The last attempt failed (at), failing since the first failure after the
+    /// last connection (since); retried after a back-off.
+    Failed { at: i64, since: i64, error: String },
 }
 
 static IDLE_STATE: std::sync::LazyLock<DashMap<(String, String), IdleState>> = std::sync::LazyLock::new(DashMap::new);
@@ -186,6 +187,17 @@ fn unix_now() -> i64 {
 
 fn set_state(user_hash: &str, folder: &str, state: IdleState) {
     IDLE_STATE.insert((user_hash.to_string(), folder.to_string()), state);
+}
+
+/// A failed attempt: the time it has been failing since carries over from
+/// the attempts before it (the mail view warns when that gets long).
+fn set_failed(user_hash: &str, folder: &str, error: String) {
+    let now = unix_now();
+    let since = match IDLE_STATE.get(&(user_hash.to_string(), folder.to_string())).map(|s| s.clone()) {
+        Some(IdleState::Failed { since, .. }) => since,
+        _ => now,
+    };
+    set_state(user_hash, folder, IdleState::Failed { at: now, since, error });
 }
 
 /// The state of the user's IDLE connection (INBOX), or None when none runs.
@@ -235,7 +247,7 @@ async fn idle_loop(
                 break;
             }
             Err(e) if e == AUTH_FAILED => {
-                set_state(user_hash, folder, IdleState::Failed { at: unix_now(), error: "The mail server rejected the login".to_string() });
+                set_failed(user_hash, folder, "The mail server rejected the login".to_string());
                 // The password no longer works (changed elsewhere). Retrying
                 // every minute would get the server's address banned by auth
                 // penalties or fail2ban: drop a background login that uses it,
@@ -247,7 +259,7 @@ async fn idle_loop(
                 tokio::time::sleep(AUTH_RETRY).await;
             }
             Err(e) => {
-                set_state(user_hash, folder, IdleState::Failed { at: unix_now(), error: e.clone() });
+                set_failed(user_hash, folder, e.clone());
                 tracing::warn!(
                     user_hash = %user_hash,
                     folder = %folder,
@@ -1244,5 +1256,27 @@ mod tests {
         assert!(vacation_in_date_range(&v, "2026-07-01"));
         assert!(vacation_in_date_range(&v, "2026-07-14"));
         assert!(!vacation_in_date_range(&v, "2026-07-15"));
+    }
+
+    #[test]
+    fn failing_since_carries_over_until_connected() {
+        let (user, folder) = ("failing-since-user", "INBOX");
+        set_state(user, folder, IdleState::Failed { at: 100, since: 100, error: "x".into() });
+        set_failed(user, folder, "down".into());
+        match idle_state(user) {
+            Some(IdleState::Failed { since, at, error }) => {
+                assert_eq!(since, 100, "the first failure's time is kept");
+                assert!(at > 100);
+                assert_eq!(error, "down");
+            }
+            other => panic!("{other:?}"),
+        }
+        set_state(user, folder, IdleState::Connected { since: 200 });
+        set_failed(user, folder, "down again".into());
+        match idle_state(user) {
+            Some(IdleState::Failed { since, .. }) => assert!(since > 200, "a connection in between starts anew"),
+            other => panic!("{other:?}"),
+        }
+        IDLE_STATE.remove(&(user.to_string(), folder.to_string()));
     }
 }
