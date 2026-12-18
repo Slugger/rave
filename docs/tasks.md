@@ -146,6 +146,12 @@ priority and no reminders. So for Google lists Rave offers no priority, time or 
 form hides them, and the API refuses them); a task moved into a Google list loses them. The link
 to the mail is kept in Rave only.
 
+## When a sync fails
+
+Tasks from a CalDAV account or Google Tasks that have not synced for 6 hours (or never), or that
+need you to sign in again, show a yellow bar above the lists with a way to the account (see
+[Calendar: When a sync fails](calendar.md#when-a-sync-fails)).
+
 ## Boards
 
 Any list can be shown as a **board** (Kanban): the **List / Board** switch above the list. Rave

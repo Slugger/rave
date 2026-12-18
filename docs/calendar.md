@@ -123,6 +123,15 @@ Good to know:
   does not know are shown in UTC, with a note in the list.
 - Not available in the public demo (it would fetch from other servers).
 
+## When a sync fails
+
+A subscription or a calendar account (CalDAV, Microsoft) that has not synced for 6 hours, or
+has never synced, shows a yellow bar at the top of the calendar naming it and since when; one
+that needs you to sign in again (a refused password, Microsoft asking for consent) shows at
+once. *Details* or *Fix* opens its card in Settings → Accounts; a failing one can be dismissed
+until it has worked and fails again. The bar goes by itself once the sync works. Contacts and
+tasks have the same bar in their views. Google calendars are not covered yet.
+
 ## Calendar & contacts accounts (CalDAV/CardDAV: Nextcloud, iCloud, Fastmail, Radicale)
 
 1. Settings → My account → **Accounts** → *Connected accounts* → **Add calendar & contacts account**.

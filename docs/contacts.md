@@ -100,6 +100,12 @@ of duplicates.
   are not offered as recipients.
   The setup: [Contacts (CardDAV)](calendar.md#contacts-carddav).
 
+## When a sync fails
+
+Contacts from a CardDAV account or Google that have not synced for 6 hours (or never), or that
+need you to sign in again, show a yellow bar above the contact list with a way to the account
+(see [Calendar: When a sync fails](calendar.md#when-a-sync-fails)).
+
 ## Google Contacts
 
 - Google Contacts (*Sync contacts* on a Google account): its My Contacts as an address book, both
