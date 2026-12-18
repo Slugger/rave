@@ -8,7 +8,7 @@ import { dragOutHandler } from "@/lib/dragOut";
 import { chatDownloadName, chatMediaPath, chatMediaUrl, fitBox, isInlineImage, previewSiteLabel } from "@/lib/chatMedia";
 import { networkName } from "@/lib/chat";
 import { apiBytes } from "@/lib/api";
-import { decodeSnippet, isSnippetFile, SNIPPET_PREVIEW_LINES, SNIPPET_TYPES, snippetLanguage, snippetTypeOfLanguage } from "@/lib/chatSnippet";
+import { decodeSnippet, isSnippetFile, SNIPPET_PREVIEW_LINES, SNIPPET_TYPES, SNIPPET_VIEW_AS, snippetLanguage, snippetTypeOfLanguage } from "@/lib/chatSnippet";
 import { cn } from "@/lib/utils";
 import { guessLanguage, highlighter, highlightTokens, knownLanguage, languageOfFile, loadHighlighter, maybeCode, tokenLines } from "@/lib/syntax";
 import { CHAT_ROOMS_KEY } from "@/hooks/useChat";
@@ -103,9 +103,6 @@ function FileCard({ media, name, href, path }: { media: Media; name: string; hre
   );
 }
 
-/** "View as" picked on a snippet (by its media path), for this visit. */
-const VIEW_AS = new Map<string, string>();
-
 /**
  * A text file in the room (a snippet from Slack, a log, some code): shown in
  * place as a block of code, the first lines until "Show all", with wrap,
@@ -152,10 +149,10 @@ function SnippetView({
   // else, for a file named as plain text (snippet.txt) or not at all, highlight.js's guess.
   const ext = languageOfFile(name);
   const guessable = ext === "txt" || ext === "text" || !name.includes(".");
-  const [viewAs, setViewAsState] = useState<string | null>(() => VIEW_AS.get(path) ?? null);
+  const [viewAs, setViewAsState] = useState<string | null>(() => SNIPPET_VIEW_AS.get(path) ?? null);
   const setViewAs = (id: string | null) => {
-    if (id) VIEW_AS.set(path, id);
-    else VIEW_AS.delete(path);
+    if (id) SNIPPET_VIEW_AS.set(path, id);
+    else SNIPPET_VIEW_AS.delete(path);
     setViewAsState(id);
   };
   const picked = viewAs ? (SNIPPET_TYPES.find((s) => s.id === viewAs) ?? null) : null;
@@ -194,7 +191,7 @@ function SnippetView({
   };
   const tool = "flex size-7 items-center justify-center rounded hover:bg-black/10 dark:hover:bg-white/15";
   return (
-    <div className="w-full max-w-2xl overflow-hidden rounded-md border border-border bg-muted/40" data-testid="chat-snippet">
+    <div className="w-full overflow-hidden rounded-md border border-border bg-muted/40" data-testid="chat-snippet">
       <div className="flex items-center gap-2 border-b border-border px-2.5 py-1.5">
         <FileCode className="size-4 shrink-0 opacity-70" aria-hidden />
         <span className="min-w-0 flex-1 truncate text-sm font-medium">{name}</span>

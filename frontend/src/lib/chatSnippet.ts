@@ -66,6 +66,9 @@ const TEXT_MIMES = new Set([
 /** The largest text file shown in place; a bigger one is a file card. */
 export const SNIPPET_MAX_BYTES = 256 * 1024;
 
+/** "View as" picked on a snippet (by its media path), for this visit: the view and "Save as note" follow it. */
+export const SNIPPET_VIEW_AS = new Map<string, string>();
+
 /** Lines shown before "Show all". */
 export const SNIPPET_PREVIEW_LINES = 12;
 
