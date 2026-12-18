@@ -144,8 +144,10 @@ The ☰ above the chat list (the **+** beside *Chat* on a wide screen) has two e
   (Slack shows it as a snippet). Text files in a chat (a snippet from Slack, a log, some code, up
   to 256 kB) show in place as a block with line numbers: the first 12 lines, **Show all**, wrap,
   copy and download. Larger files, and a file that turns out not to be text, are a file card.
-  A snippet of code is coloured by its file's extension (`main.rs`, `deploy.sh`); plain text and
-  logs stay plain. Code blocks in messages are coloured too when they name their language
+  A snippet of code is coloured by its file's extension (`main.rs`, `deploy.sh`); one named as
+  plain text (`snippet.txt`, as many are) is coloured when it clearly is code, as the dialog's
+  *Auto-detect* guesses it too; logs and prose stay plain. **View as** over a snippet picks
+  another language (or plain text) for showing it here; the file itself is not changed. Code blocks in messages are coloured too when they name their language
   (```` ```rust ````, sent to Matrix as its `language-rust` class).
 - **Voice messages** from the microphone button, sent as voice notes.
 - **@-mentions** of anyone in the chat, and emoji.

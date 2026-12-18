@@ -5218,6 +5218,7 @@
     "snippetPlainText": "Plain text",
     "snippetContent": "Content",
     "snippetWrap": "Wrap lines",
+    "snippetViewAs": "View as",
     "snippetAdd": "Add",
     "snippetCancel": "Cancel",
     "snippetDiscard": "Discard this snippet?",

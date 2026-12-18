@@ -5218,6 +5218,7 @@
     "snippetPlainText": "Обычный текст",
     "snippetContent": "Содержимое",
     "snippetWrap": "Переносить строки",
+    "snippetViewAs": "Показать как",
     "snippetAdd": "Добавить",
     "snippetCancel": "Отмена",
     "snippetDiscard": "Удалить этот фрагмент?",

@@ -125,6 +125,33 @@ describe("chat text snippets", () => {
     expect(screen.getAllByTestId("chat-snippet")).toHaveLength(1);
   });
 
+  it("guesses the language of a snippet named as plain text, and View as picks another", async () => {
+    const ts = 'import { describe, expect, it } from "vitest";\n\ninterface Box { x: number; y: number }\nconst area = (b: Box): number => b.x * b.y;\nexport function check(): void {\n  expect(area({ x: 2, y: 3 })).toBe(6);\n}\n';
+    setup([fileMsg(7, "snippet.txt", "text/plain", ts.length)], { $e7: ts });
+    const snippet = await screen.findByTestId("chat-snippet");
+    await waitFor(() => expect(snippet.querySelector(".hl-keyword")).not.toBeNull());
+    const viewAs = within(snippet).getByTestId("chat-snippet-view-as") as HTMLSelectElement;
+    expect(viewAs.selectedOptions[0].textContent).toBe("TypeScript");
+    fireEvent.change(viewAs, { target: { value: "text" } });
+    expect(snippet.querySelector("[class^='hl-']")).toBeNull();
+  });
+
+  it("detects the language when writing a snippet", async () => {
+    const { sent } = setup([msg(1)]);
+    await screen.findByText("message 1");
+    fireEvent.click(screen.getByTestId("chat-add"));
+    fireEvent.click(screen.getByTestId("chat-add-snippet"));
+    const dialog = await screen.findByTestId("chat-snippet-dialog");
+    fireEvent.change(within(dialog).getByTestId("chat-snippet-content"), {
+      target: { value: "use std::collections::HashMap;\n\nfn main() {\n    let mut m: HashMap<&str, i32> = HashMap::new();\n    m.insert(\"a\", 1);\n    println!(\"{:?}\", m);\n}\n" },
+    });
+    await waitFor(() => expect((within(dialog).getByTestId("chat-snippet-type") as HTMLSelectElement).selectedOptions[0].textContent).toBe("Auto-detect (Rust)"));
+    fireEvent.click(within(dialog).getByTestId("chat-snippet-add"));
+    await waitFor(() => expect(screen.getByTestId("chat-staged").textContent).toContain("snippet.rs"));
+    fireEvent.click(screen.getByTestId("chat-send"));
+    await waitFor(() => expect(sent).toHaveLength(1));
+  });
+
   it("colours a snippet by its file's extension, and leaves a log plain", async () => {
     setup([fileMsg(1, "main.rs", "text/plain", 30), fileMsg(2, "app.log", "text/plain", 20)], { $e1: 'fn main() {\n    let x = "a";\n}', $e2: "fn not code here" });
     await waitFor(() => expect(screen.getAllByTestId("chat-snippet")).toHaveLength(2));

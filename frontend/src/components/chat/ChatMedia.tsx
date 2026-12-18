@@ -8,9 +8,9 @@ import { dragOutHandler } from "@/lib/dragOut";
 import { chatDownloadName, chatMediaPath, chatMediaUrl, fitBox, isInlineImage, previewSiteLabel } from "@/lib/chatMedia";
 import { networkName } from "@/lib/chat";
 import { apiBytes } from "@/lib/api";
-import { decodeSnippet, isSnippetFile, SNIPPET_PREVIEW_LINES, snippetLanguage } from "@/lib/chatSnippet";
+import { decodeSnippet, isSnippetFile, SNIPPET_PREVIEW_LINES, SNIPPET_TYPES, snippetLanguage, snippetTypeOfLanguage } from "@/lib/chatSnippet";
 import { cn } from "@/lib/utils";
-import { highlighter, highlightTokens, languageOfFile, loadHighlighter, maybeCode, tokenLines } from "@/lib/syntax";
+import { guessLanguage, highlighter, highlightTokens, knownLanguage, languageOfFile, loadHighlighter, maybeCode, tokenLines } from "@/lib/syntax";
 import { CHAT_ROOMS_KEY } from "@/hooks/useChat";
 import { ImageViewer } from "@/components/shared/ImageViewer";
 import { SaveToFilesDialog } from "@/components/files/SaveToFilesDialog";
@@ -103,6 +103,9 @@ function FileCard({ media, name, href, path }: { media: Media; name: string; hre
   );
 }
 
+/** "View as" picked on a snippet (by its media path), for this visit. */
+const VIEW_AS = new Map<string, string>();
+
 /**
  * A text file in the room (a snippet from Slack, a log, some code): shown in
  * place as a block of code, the first lines until "Show all", with wrap,
@@ -145,26 +148,41 @@ function SnippetView({
     if (failed) onFail();
   }, [failed, onFail]);
   const lines = useMemo(() => text.data?.replace(/\n$/, "").split("\n") ?? [], [text.data]);
-  // Syntax colours by the file's extension (main.rs, deploy.sh); plain text and logs stay plain.
-  const lang = languageOfFile(name);
+  // Syntax colours: as picked under "View as", else by the file's extension (main.rs, deploy.sh),
+  // else, for a file named as plain text (snippet.txt) or not at all, highlight.js's guess.
+  const ext = languageOfFile(name);
+  const guessable = ext === "txt" || ext === "text" || !name.includes(".");
+  const [viewAs, setViewAsState] = useState<string | null>(() => VIEW_AS.get(path) ?? null);
+  const setViewAs = (id: string | null) => {
+    if (id) VIEW_AS.set(path, id);
+    else VIEW_AS.delete(path);
+    setViewAsState(id);
+  };
+  const picked = viewAs ? (SNIPPET_TYPES.find((s) => s.id === viewAs) ?? null) : null;
   const [hl, setHl] = useState(highlighter);
   useEffect(() => {
-    if (hl || !maybeCode(lang)) return;
+    if (hl || !(picked?.hljs || maybeCode(ext) || guessable)) return;
     let live = true;
     void loadHighlighter().then((loaded) => live && setHl(() => loaded));
     return () => {
       live = false;
     };
-  }, [hl, lang]);
+  }, [hl, picked, ext, guessable]);
+  const autoLang = useMemo(() => {
+    if (!hl) return null;
+    if (knownLanguage(hl, ext)) return ext;
+    return guessable && text.data !== undefined ? guessLanguage(hl, text.data) : null;
+  }, [hl, ext, guessable, text.data]);
+  const lang = picked ? picked.hljs : autoLang;
   const coloured = useMemo(() => {
-    if (!hl || text.data === undefined) return null;
+    if (!hl || !lang || text.data === undefined) return null;
     const tokens = highlightTokens(hl, lang, text.data.replace(/\n$/, ""));
     return tokens ? tokenLines(tokens) : null;
   }, [hl, lang, text.data]);
   if (failed) return null;
   const shown = all ? lines : lines.slice(0, SNIPPET_PREVIEW_LINES);
   const more = lines.length - shown.length;
-  const language = snippetLanguage(name);
+  const autoLabel = snippetLanguage(name) ?? snippetTypeOfLanguage(autoLang)?.label ?? null;
   const copy = async () => {
     try {
       await navigator.clipboard.writeText(text.data ?? "");
@@ -181,10 +199,25 @@ function SnippetView({
         <FileCode className="size-4 shrink-0 opacity-70" aria-hidden />
         <span className="min-w-0 flex-1 truncate text-sm font-medium">{name}</span>
         <span className="shrink-0 text-xs opacity-70">
-          {[language, text.data !== undefined ? t("snippetLines", { count: lines.length }) : null, media.size != null ? formatFileSize(media.size) : null]
+          {[text.data !== undefined ? t("snippetLines", { count: lines.length }) : null, media.size != null ? formatFileSize(media.size) : null]
             .filter(Boolean)
             .join(" · ")}
         </span>
+        <select
+          value={viewAs ?? "auto"}
+          onChange={(e) => setViewAs(e.target.value === "auto" ? null : e.target.value)}
+          aria-label={t("snippetViewAs")}
+          title={t("snippetViewAs")}
+          data-testid="chat-snippet-view-as"
+          className="h-7 shrink-0 rounded border-0 bg-transparent px-1 text-xs opacity-80 hover:bg-black/10 dark:hover:bg-white/15"
+        >
+          <option value="auto">{autoLabel ?? t("snippetPlainText")}</option>
+          {SNIPPET_TYPES.map((s) => (
+            <option key={s.id} value={s.id}>
+              {s.label ?? t("snippetPlainText")}
+            </option>
+          ))}
+        </select>
         <button type="button" className={cn(tool, wrap && "bg-black/10 dark:bg-white/15")} onClick={() => setWrap((w) => !w)} aria-pressed={wrap} aria-label={t("snippetWrap")} title={t("snippetWrap")} data-testid="chat-snippet-wrap-toggle">
           <WrapText className="size-4" aria-hidden />
         </button>
