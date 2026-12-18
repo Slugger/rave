@@ -357,12 +357,15 @@ export function MessageToolbar({
   features,
   open,
   menuRequest = null,
+  raised = false,
 }: {
   h: MessageHandlers;
   features: RoomFeatures | null | undefined;
   open: boolean;
   /** Raised to open the ⋮ menu from elsewhere (a right-click on a picture), at its point. */
   menuRequest?: MenuRequest | null;
+  /** Higher up, off the message's own tools (a snippet's row of buttons). */
+  raised?: boolean;
 }) {
   const t = useTranslations("chat");
   const [picking, setPicking] = useState(false);
@@ -388,7 +391,9 @@ export function MessageToolbar({
       aria-label={t("messageActions")}
       data-testid="chat-message-toolbar"
       className={cn(
-        "absolute -top-4 right-2 z-10 items-center gap-0.5 rounded-lg border border-border bg-popover p-0.5 shadow-md",
+        "absolute right-2 z-10 items-center gap-0.5 rounded-lg border border-border bg-popover p-0.5 shadow-md",
+        // Over a snippet's own tool row, higher up (over the message before).
+        raised ? "-top-10" : "-top-4",
         open || sticky ? "flex" : "hidden group-focus-within:flex group-hover:flex",
       )}
     >

@@ -46,6 +46,7 @@ import { usePersonLinkItems } from "./ContactLink";
 import { isSnoozed, notifyMark } from "@/lib/chatNotify";
 import { MessageReactions } from "./MessageReactions";
 import { MessageActionSheet, MessageToolbar, type MenuRequest } from "./MessageToolbar";
+import { isSnippetFile } from "@/lib/chatSnippet";
 import { useMessageActions } from "./useMessageActions";
 import { useQuoteSelection, type QuoteSelection } from "./useQuoteSelection";
 import { allowedReactions, lastEditable } from "@/lib/chatActions";
@@ -475,7 +476,15 @@ function MessageRow({
           </button>
         </div>
       )}
-      {canAct && !mobile && <MessageToolbar h={h} features={room.features} open={actionsOpen} menuRequest={menuRequest} />}
+      {canAct && !mobile && (
+        <MessageToolbar
+          h={h}
+          features={room.features}
+          open={actionsOpen}
+          menuRequest={menuRequest}
+          raised={m.kind === "media" && m.media?.msgtype === "m.file" && isSnippetFile(m.media.mimetype, m.filename ?? m.body ?? null, m.media.size)}
+        />
+      )}
       {canAct && mobile && actions.sheetFor === m.event_id && (
         <MessageActionSheet h={h} features={room.features} allowed={allowedReactions(room.features)} onClose={() => actions.setSheetFor(null)} />
       )}
