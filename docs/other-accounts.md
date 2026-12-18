@@ -228,6 +228,16 @@ entered for: change the server, port, security or username and it must be typed 
   sender who writes the first line into their own mail cannot know the token.
 - Settings → Server → Status shows each account's last check, its last error and today's count.
   *Fetch now* runs a fetch at once.
+- Lasting problems also show above the mail list, each with *Details* (the account's card, or
+  Status) and gone by itself when fixed:
+  - an account whose sign-in failed (an expired or revoked Google/Microsoft sign-in, a changed
+    password);
+  - an account that has not been fetched for over 6 hours for another reason (the server
+    unreachable, a certificate, timeouts);
+  - mail fetched from an account that could not be delivered here in the last two weeks (a full
+    mailbox, a message too large), until you dismiss it on that device (it comes back with the next
+    one);
+  - your own mailbox's connection failing for over 5 minutes, when no new mail arrives at all.
 - Without LMTP, fetched mail is stored with your own IMAP login. The server keeps it while you have
   other accounts (with `BACKGROUND_WATCH`, the default), so fetching goes on when no window is
   open. With LMTP, Rave needs no login of yours.
