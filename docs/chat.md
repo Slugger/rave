@@ -136,6 +136,15 @@ The ☰ above the chat list (the **+** beside *Chat* on a wide screen) has two e
   **From Immich** picks photos, sent as Immich's preview (about 1440 px JPEG), never the
   original. Videos cannot be sent from Immich yet: save one to Files first and send it from
   there. In a thread's composer the files go into the thread.
+- **Text snippets**, as in Slack: **+** → **Text snippet** (or Ctrl/⌘+Shift+Enter in the composer)
+  opens a dialog for a title, a type (detected from the text, or pick plain text, Markdown, JSON,
+  shell, Python and other languages) and the text in a monospace field, with Tab for indenting
+  and *Wrap lines*. It waits in the composer as a text file named after the title and type
+  (`status.json`, `snippet.txt`) and goes with your message, so bridged networks get a file
+  (Slack shows it as a snippet). Text files in a chat (a snippet from Slack, a log, some code, up
+  to 256 kB) show in place as a block with line numbers: the first 12 lines, **Show all**, wrap,
+  copy and download. Larger files, and a file that turns out not to be text, are a file card.
+  There is no syntax colouring.
 - **Voice messages** from the microphone button, sent as voice notes.
 - **@-mentions** of anyone in the chat, and emoji.
 - **Typed or pasted mentions.** A name written as `@Name` without picking it from the list (a
