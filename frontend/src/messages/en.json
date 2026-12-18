@@ -2695,6 +2695,12 @@
   "mailList": {
     "fetchSignInFailed": "Mail fetching has stopped for {account}: its sign-in failed. Sign in again to resume.",
     "fetchSignInFix": "Fix sign-in",
+    "mailboxDown": "Rave has had no contact with your mail server since {time}; new mail won't arrive until it's back.",
+    "fetchStalled": "Mail from {account} hasn't been fetched since {time}.",
+    "fetchNeverWorked": "Mail from {account} can't be fetched.",
+    "notDelivered": "Some mail from {account} couldn't be delivered here (latest {time}). It's still at {account}.",
+    "warningDetails": "Details",
+    "warningDismiss": "Dismiss",
     "actionFailed": "Failed: {error}",
     "archive": "Archive",
     "archived": "Archived",

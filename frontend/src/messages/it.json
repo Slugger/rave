@@ -2695,6 +2695,12 @@
   "mailList": {
     "fetchSignInFailed": "Il recupero della posta si è fermato per {account}: l'accesso non è riuscito. Accedi di nuovo per riprendere.",
     "fetchSignInFix": "Correggi accesso",
+    "mailboxDown": "Rave non ha contatto con il tuo server di posta da {time}; la nuova posta non arriverà finché non torna.",
+    "fetchStalled": "La posta di {account} non viene scaricata da {time}.",
+    "fetchNeverWorked": "La posta di {account} non può essere scaricata.",
+    "notDelivered": "Alcuni messaggi di {account} non sono stati recapitati qui (ultimo: {time}). Sono ancora su {account}.",
+    "warningDetails": "Dettagli",
+    "warningDismiss": "Chiudi",
     "actionFailed": "Non riuscito: {error}",
     "archive": "Archivia",
     "archived": "Archiviato",

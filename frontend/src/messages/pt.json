@@ -2695,6 +2695,12 @@
   "mailList": {
     "fetchSignInFailed": "A obtenção de correio parou para {account}: o início de sessão falhou. Inicie sessão novamente para retomar.",
     "fetchSignInFix": "Corrigir início de sessão",
+    "mailboxDown": "O Rave está sem contato com seu servidor de e-mail desde {time}; e-mails novos só chegarão quando ele voltar.",
+    "fetchStalled": "Os e-mails de {account} não são buscados desde {time}.",
+    "fetchNeverWorked": "Os e-mails de {account} não podem ser buscados.",
+    "notDelivered": "Alguns e-mails de {account} não puderam ser entregues aqui (último: {time}). Eles continuam em {account}.",
+    "warningDetails": "Detalhes",
+    "warningDismiss": "Fechar",
     "actionFailed": "Falhou: {error}",
     "archive": "Arquivar",
     "archived": "Arquivado",

@@ -2695,6 +2695,12 @@
   "mailList": {
     "fetchSignInFailed": "Henting av e-post har stoppet for {account}: innloggingen mislyktes. Logg inn på nytt for å fortsette.",
     "fetchSignInFix": "Fiks innlogging",
+    "mailboxDown": "Rave har ikke hatt kontakt med e-postserveren din siden {time}; ny e-post kommer ikke inn før den er tilbake.",
+    "fetchStalled": "E-post fra {account} er ikke hentet siden {time}.",
+    "fetchNeverWorked": "E-post fra {account} kan ikke hentes.",
+    "notDelivered": "Noen e-poster fra {account} kunne ikke leveres hit (sist {time}). De ligger fortsatt hos {account}.",
+    "warningDetails": "Detaljer",
+    "warningDismiss": "Lukk",
     "actionFailed": "Mislyktes: {error}",
     "archive": "Arkiver",
     "archived": "Arkivert",

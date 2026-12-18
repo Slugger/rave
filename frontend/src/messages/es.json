@@ -2695,6 +2695,12 @@
   "mailList": {
     "fetchSignInFailed": "La descarga de correo se ha detenido para {account}: el inicio de sesión ha fallado. Vuelve a iniciar sesión para continuar.",
     "fetchSignInFix": "Arreglar inicio de sesión",
+    "mailboxDown": "Rave no tiene contacto con tu servidor de correo desde {time}; el correo nuevo no llegará hasta que vuelva.",
+    "fetchStalled": "El correo de {account} no se ha recogido desde {time}.",
+    "fetchNeverWorked": "El correo de {account} no se puede recoger.",
+    "notDelivered": "Parte del correo de {account} no se pudo entregar aquí (último: {time}). Sigue en {account}.",
+    "warningDetails": "Detalles",
+    "warningDismiss": "Cerrar",
     "actionFailed": "Error: {error}",
     "archive": "Archivar",
     "archived": "Archivado",

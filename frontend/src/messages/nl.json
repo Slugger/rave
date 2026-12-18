@@ -2695,6 +2695,12 @@
   "mailList": {
     "fetchSignInFailed": "Het ophalen van mail is gestopt voor {account}: inloggen is mislukt. Log opnieuw in om verder te gaan.",
     "fetchSignInFix": "Inloggen herstellen",
+    "mailboxDown": "Rave heeft sinds {time} geen contact met je mailserver; nieuwe mail komt pas binnen als die terug is.",
+    "fetchStalled": "Mail van {account} is sinds {time} niet opgehaald.",
+    "fetchNeverWorked": "Mail van {account} kan niet worden opgehaald.",
+    "notDelivered": "Sommige mail van {account} kon hier niet worden afgeleverd (laatst {time}). Die staat nog bij {account}.",
+    "warningDetails": "Details",
+    "warningDismiss": "Sluiten",
     "actionFailed": "Mislukt: {error}",
     "archive": "Archiveren",
     "archived": "Gearchiveerd",

@@ -13,6 +13,8 @@ export interface ServerStatus {
     idle: "connected" | "connecting" | "error" | "off";
     idle_since: number | null;
     idle_error: string | null;
+    /** Failing since (Unix seconds): the first failure after the last connection. */
+    idle_failing_since?: number | null;
     worker_running: boolean;
     last_sync: number | null;
     last_error: string | null;
@@ -161,4 +163,32 @@ export function useRebuildSearchIndex() {
     mutationFn: () => apiPost<{ status: string }>("/search/rebuild", {}),
     onSettled: () => qc.invalidateQueries({ queryKey: ["server-status"] }),
   });
+}
+
+/** The mail connection's state alone (`GET /api/status/connection`), cheap to ask. */
+export interface MailConnection {
+  idle: "connected" | "connecting" | "error" | "off";
+  since: number | null;
+  error: string | null;
+  failing_since: number | null;
+}
+
+/** The mail connection's state, every `pollMs` (the mail view's warning). */
+export function useMailConnection(pollMs: number) {
+  const account = useAuthStore((s) => s.activeAccountId);
+  return useQuery({
+    queryKey: ["mail-connection", account],
+    queryFn: () => apiGet<MailConnection>("/status/connection"),
+    enabled: !!account,
+    refetchInterval: pollMs,
+    staleTime: pollMs,
+  });
+}
+
+/** How long the mail connection may fail before the mail view says so. */
+export const MAILBOX_DOWN_AFTER_SECONDS = 5 * 60;
+
+/** Whether the mail connection has been failing for over MAILBOX_DOWN_AFTER_SECONDS. */
+export function mailboxDown(c: MailConnection | undefined, now: number): boolean {
+  return c?.idle === "error" && !!c.failing_since && now - c.failing_since > MAILBOX_DOWN_AFTER_SECONDS;
 }

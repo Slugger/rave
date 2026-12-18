@@ -2695,6 +2695,12 @@
   "mailList": {
     "fetchSignInFailed": "La récupération du courrier est arrêtée pour {account} : la connexion a échoué. Reconnectez-vous pour reprendre.",
     "fetchSignInFix": "Corriger la connexion",
+    "mailboxDown": "Rave n'a plus de contact avec ton serveur de messagerie depuis {time} ; les nouveaux messages n'arriveront pas avant son retour.",
+    "fetchStalled": "Les messages de {account} n'ont pas été relevés depuis {time}.",
+    "fetchNeverWorked": "Les messages de {account} ne peuvent pas être relevés.",
+    "notDelivered": "Certains messages de {account} n'ont pas pu être remis ici (dernier : {time}). Ils sont toujours chez {account}.",
+    "warningDetails": "Détails",
+    "warningDismiss": "Masquer",
     "actionFailed": "Échec : {error}",
     "archive": "Archiver",
     "archived": "Archivé",

@@ -2695,6 +2695,12 @@
   "mailList": {
     "fetchSignInFailed": "Получение почты для {account} остановлено: не удалось войти. Войдите снова, чтобы продолжить.",
     "fetchSignInFix": "Исправить вход",
+    "mailboxDown": "У Rave нет связи с вашим почтовым сервером с {time}; новая почта не придёт, пока он не вернётся.",
+    "fetchStalled": "Почта из {account} не забиралась с {time}.",
+    "fetchNeverWorked": "Почту из {account} не удаётся забрать.",
+    "notDelivered": "Часть почты из {account} не удалось доставить сюда (последнее: {time}). Она осталась в {account}.",
+    "warningDetails": "Подробнее",
+    "warningDismiss": "Скрыть",
     "actionFailed": "Ошибка: {error}",
     "archive": "Архивировать",
     "archived": "В архиве",

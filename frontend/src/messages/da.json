@@ -2695,6 +2695,12 @@
   "mailList": {
     "fetchSignInFailed": "Hentning af mail er stoppet for {account}: login mislykkedes. Log ind igen for at fortsætte.",
     "fetchSignInFix": "Ret login",
+    "mailboxDown": "Rave har ikke haft kontakt med din mailserver siden {time}; ny mail kommer ikke ind, før den er tilbage.",
+    "fetchStalled": "Mail fra {account} er ikke hentet siden {time}.",
+    "fetchNeverWorked": "Mail fra {account} kan ikke hentes.",
+    "notDelivered": "Nogle mails fra {account} kunne ikke leveres her (senest {time}). De ligger stadig hos {account}.",
+    "warningDetails": "Detaljer",
+    "warningDismiss": "Luk",
     "actionFailed": "Mislykkedes: {error}",
     "archive": "Arkivér",
     "archived": "Arkiveret",

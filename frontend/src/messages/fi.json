@@ -2695,6 +2695,12 @@
   "mailList": {
     "fetchSignInFailed": "Postin nouto on pysähtynyt tilille {account}: kirjautuminen epäonnistui. Kirjaudu uudelleen jatkaaksesi.",
     "fetchSignInFix": "Korjaa kirjautuminen",
+    "mailboxDown": "Ravella ei ole ollut yhteyttä sähköpostipalvelimeesi {time} jälkeen; uutta postia ei tule ennen kuin yhteys palaa.",
+    "fetchStalled": "Postia tililtä {account} ei ole haettu {time} jälkeen.",
+    "fetchNeverWorked": "Postia tililtä {account} ei voi hakea.",
+    "notDelivered": "Osaa postista tililtä {account} ei voitu toimittaa tänne (viimeksi {time}). Ne ovat yhä tilillä {account}.",
+    "warningDetails": "Tiedot",
+    "warningDismiss": "Sulje",
     "actionFailed": "Epäonnistui: {error}",
     "archive": "Arkistoi",
     "archived": "Arkistoitu",

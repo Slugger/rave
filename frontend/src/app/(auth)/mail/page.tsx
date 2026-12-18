@@ -18,7 +18,7 @@ import { BottomTabBar, useBottomTabs } from "@/components/shared/BottomTabBar";
 import { ComposeFab } from "@/components/shared/ComposeFab";
 import { FolderTree } from "@/components/mail/FolderTree";
 import { MessageList } from "@/components/mail/MessageList";
-import { FetchSignInWarning } from "@/components/mail/FetchSignInWarning";
+import { MailWarnings } from "@/components/mail/MailWarnings";
 import { BulkJobProgress } from "@/components/mail/BulkJobProgress";
 import { FilterSuggestionPrompt } from "@/components/mail/FilterSuggestionPrompt";
 import { ReadingPane } from "@/components/mail/ReadingPane";
@@ -125,7 +125,7 @@ export default function MailPage() {
     viewContent = (
       <ThreePanelLayout
         sidebar={<FolderTree />}
-        messageList={<MessageList banner={<FetchSignInWarning />} />}
+        messageList={<MessageList banner={<MailWarnings />} />}
         readingPane={<ReadingPane />}
       />
     );
