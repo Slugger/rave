@@ -2687,6 +2687,8 @@
     }
   },
   "mailList": {
+    "fetchSignInFailed": "A obtenção de correio parou para {account}: o início de sessão falhou. Inicie sessão novamente para retomar.",
+    "fetchSignInFix": "Corrigir início de sessão",
     "actionFailed": "Falhou: {error}",
     "archive": "Arquivar",
     "archived": "Arquivado",

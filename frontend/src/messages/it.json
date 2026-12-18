@@ -2687,6 +2687,8 @@
     }
   },
   "mailList": {
+    "fetchSignInFailed": "Il recupero della posta si è fermato per {account}: l'accesso non è riuscito. Accedi di nuovo per riprendere.",
+    "fetchSignInFix": "Correggi accesso",
     "actionFailed": "Non riuscito: {error}",
     "archive": "Archivia",
     "archived": "Archiviato",

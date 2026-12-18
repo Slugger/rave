@@ -2687,6 +2687,8 @@
     }
   },
   "mailList": {
+    "fetchSignInFailed": "Postin nouto on pysähtynyt tilille {account}: kirjautuminen epäonnistui. Kirjaudu uudelleen jatkaaksesi.",
+    "fetchSignInFix": "Korjaa kirjautuminen",
     "actionFailed": "Epäonnistui: {error}",
     "archive": "Arkistoi",
     "archived": "Arkistoitu",

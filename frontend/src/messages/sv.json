@@ -2687,6 +2687,8 @@
     }
   },
   "mailList": {
+    "fetchSignInFailed": "Hämtningen av mail har stoppat för {account}: inloggningen misslyckades. Logga in igen för att fortsätta.",
+    "fetchSignInFix": "Åtgärda inloggning",
     "actionFailed": "Misslyckades: {error}",
     "archive": "Arkivera",
     "archived": "Arkiverat",

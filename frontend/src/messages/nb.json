@@ -2687,6 +2687,8 @@
     }
   },
   "mailList": {
+    "fetchSignInFailed": "Henting av e-post har stoppet for {account}: innloggingen mislyktes. Logg inn på nytt for å fortsette.",
+    "fetchSignInFix": "Fiks innlogging",
     "actionFailed": "Mislyktes: {error}",
     "archive": "Arkiver",
     "archived": "Arkivert",

@@ -2687,6 +2687,8 @@
     }
   },
   "mailList": {
+    "fetchSignInFailed": "Der Mailabruf für {account} wurde gestoppt: die Anmeldung ist fehlgeschlagen. Melde dich erneut an, um fortzufahren.",
+    "fetchSignInFix": "Anmeldung reparieren",
     "actionFailed": "Fehlgeschlagen: {error}",
     "archive": "Archivieren",
     "archived": "Archiviert",

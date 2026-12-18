@@ -2687,6 +2687,8 @@
     }
   },
   "mailList": {
+    "fetchSignInFailed": "La descarga de correo se ha detenido para {account}: el inicio de sesión ha fallado. Vuelve a iniciar sesión para continuar.",
+    "fetchSignInFix": "Arreglar inicio de sesión",
     "actionFailed": "Error: {error}",
     "archive": "Archivar",
     "archived": "Archivado",

@@ -2687,6 +2687,8 @@
     }
   },
   "mailList": {
+    "fetchSignInFailed": "Получение почты для {account} остановлено: не удалось войти. Войдите снова, чтобы продолжить.",
+    "fetchSignInFix": "Исправить вход",
     "actionFailed": "Ошибка: {error}",
     "archive": "Архивировать",
     "archived": "В архиве",

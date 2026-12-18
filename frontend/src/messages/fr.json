@@ -2687,6 +2687,8 @@
     }
   },
   "mailList": {
+    "fetchSignInFailed": "La récupération du courrier est arrêtée pour {account} : la connexion a échoué. Reconnectez-vous pour reprendre.",
+    "fetchSignInFix": "Corriger la connexion",
     "actionFailed": "Échec : {error}",
     "archive": "Archiver",
     "archived": "Archivé",

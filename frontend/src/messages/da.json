@@ -2687,6 +2687,8 @@
     }
   },
   "mailList": {
+    "fetchSignInFailed": "Hentning af mail er stoppet for {account}: login mislykkedes. Log ind igen for at fortsætte.",
+    "fetchSignInFix": "Ret login",
     "actionFailed": "Mislykkedes: {error}",
     "archive": "Arkivér",
     "archived": "Arkiveret",

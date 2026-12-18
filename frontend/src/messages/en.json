@@ -2687,6 +2687,8 @@
     }
   },
   "mailList": {
+    "fetchSignInFailed": "Mail fetching has stopped for {account}: its sign-in failed. Sign in again to resume.",
+    "fetchSignInFix": "Fix sign-in",
     "actionFailed": "Failed: {error}",
     "archive": "Archive",
     "archived": "Archived",
