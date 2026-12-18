@@ -154,3 +154,32 @@ export function useCodeColours(ref: RefObject<HTMLElement | null>, content: unkn
     };
   }, [ref, content]);
 }
+
+/** The languages a guess picks from (those a snippet can be): highlight.js names. */
+export const GUESS_LANGUAGES = [
+  "typescript", "javascript", "python", "rust", "go", "java", "c", "cpp", "csharp", "bash", "sql", "yaml", "json",
+  "css", "markdown", "diff",
+];
+
+/** Below this highlight.js's relevance a guess is plain text (a line of prose scores 2–3). */
+const GUESS_MIN_RELEVANCE = 5;
+
+/** The share of code punctuation text needs to be guessed as code (prose has almost none, however long). */
+const GUESS_MIN_CODE_CHARS = 0.02;
+
+/**
+ * A guess at the language of text with no name to go by (a snippet called snippet.txt): one of
+ * GUESS_LANGUAGES when highlight.js is fairly sure, else null. Only the first 20,000 characters count.
+ */
+export function guessLanguage(hl: Highlighter, text: string): string | null {
+  const sample = text.slice(0, 20_000);
+  if (sample.trim().length < 20) return null;
+  const code = (sample.match(/[{}()[\];=<>]/g) ?? []).length;
+  if (code / sample.length < GUESS_MIN_CODE_CHARS) return null;
+  try {
+    const data = hl.highlightAuto(sample, { subset: GUESS_LANGUAGES }).data as { language?: string; relevance?: number } | undefined;
+    return data?.language && (data.relevance ?? 0) >= GUESS_MIN_RELEVANCE ? data.language : null;
+  } catch {
+    return null;
+  }
+}

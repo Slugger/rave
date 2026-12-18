@@ -45,3 +45,16 @@ describe("syntax colours", () => {
     expect(languageOfFile("")).toBeNull();
   });
 });
+
+describe("guessing a language", () => {
+  it("guesses code it is fairly sure of, and leaves prose plain", async () => {
+    const { guessLanguage } = await import("../syntax");
+    const hl = await loadHighlighter();
+    expect(guessLanguage(hl, "def area(w, h):\n    return w * h\n\nif __name__ == '__main__':\n    print(area(2, 3))\n")).toBe("python");
+    expect(guessLanguage(hl, "Hi all, the meeting moves to Thursday at ten. Bring the plans and the budget for next year.")).toBeNull();
+    expect(guessLanguage(hl, "short")).toBeNull();
+    // Long prose scores in some language, but has no code punctuation.
+    const prose = "We moved the meeting to Thursday at ten, and the plans are in the shared folder. ".repeat(40);
+    expect(guessLanguage(hl, prose)).toBeNull();
+  });
+});

@@ -1,10 +1,11 @@
 "use client";
 
-import { useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Dialog } from "@/components/ui/Dialog";
 import { Button } from "@/components/ui/button";
 import { useConfirm } from "@/components/shared/confirmStore";
-import { detectSnippetType, snippetFile, SNIPPET_TYPES } from "@/lib/chatSnippet";
+import { detectSnippetType, snippetFile, snippetTypeOfLanguage, SNIPPET_TYPES, type SnippetType } from "@/lib/chatSnippet";
+import { guessLanguage, loadHighlighter } from "@/lib/syntax";
 import { useTranslations } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
 
@@ -21,13 +22,34 @@ export function SnippetDialog({ onAdd, onClose }: { onAdd: (file: File) => void;
   const [content, setContent] = useState("");
   const [wrap, setWrap] = useState(false);
   const field = useRef<HTMLTextAreaElement>(null);
-  const detected = useMemo(() => detectSnippetType(content), [content]);
+  // What the text plainly is (JSON, a script with #!, XML, a diff), else highlight.js's guess at
+  // the language (loaded on demand), shown in "Auto-detect (…)" shortly after typing stops.
+  const sure = useMemo(() => detectSnippetType(content), [content]);
+  const [guess, setGuess] = useState<{ text: string; type: SnippetType | null } | null>(null);
+  const needsGuess = sure.id === "text" && content.trim() !== "";
+  useEffect(() => {
+    if (!needsGuess) return;
+    let live = true;
+    const timer = setTimeout(() => {
+      void loadHighlighter().then((hl) => live && setGuess({ text: content, type: snippetTypeOfLanguage(guessLanguage(hl, content)) }));
+    }, 250);
+    return () => {
+      live = false;
+      clearTimeout(timer);
+    };
+  }, [content, needsGuess]);
+  const detected = (needsGuess && guess?.text === content ? guess.type : null) ?? sure;
   const chosen = type === "auto" ? "auto" : (SNIPPET_TYPES.find((s) => s.id === type) ?? "auto");
   const canAdd = content.trim() !== "";
 
-  const add = () => {
+  const add = async () => {
     if (!canAdd) return;
-    onAdd(snippetFile(title, content, chosen));
+    // The guess for exactly this text, also when Add came before the guess.
+    let auto = detected;
+    if (type === "auto" && needsGuess && guess?.text !== content) {
+      auto = snippetTypeOfLanguage(guessLanguage(await loadHighlighter(), content)) ?? sure;
+    }
+    onAdd(snippetFile(title, content, chosen, auto));
     onClose();
   };
 
@@ -45,7 +67,7 @@ export function SnippetDialog({ onAdd, onClose }: { onAdd: (file: File) => void;
           <Button variant="outline" onClick={onClose}>
             {t("snippetCancel")}
           </Button>
-          <Button onClick={add} disabled={!canAdd} data-testid="chat-snippet-add">
+          <Button onClick={() => void add()} disabled={!canAdd} data-testid="chat-snippet-add">
             {t("snippetAdd")}
           </Button>
         </>
@@ -92,7 +114,7 @@ export function SnippetDialog({ onAdd, onClose }: { onAdd: (file: File) => void;
               // Ctrl/Cmd+Enter adds it; Tab writes a tab (code), as in Slack.
               if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) {
                 e.preventDefault();
-                add();
+                void add();
               } else if (e.key === "Tab" && !e.shiftKey && !e.altKey && !e.ctrlKey && !e.metaKey) {
                 e.preventDefault();
                 const el = e.currentTarget;

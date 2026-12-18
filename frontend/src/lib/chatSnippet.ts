@@ -9,30 +9,32 @@ export interface SnippetType {
   /** The language's name (not translated); null: "Plain text". */
   label: string | null;
   ext: string;
+  /** highlight.js's name for it (colours and guessing); null: plain. */
+  hljs: string | null;
 }
 
 /** The types offered when writing one, plain text first. */
 export const SNIPPET_TYPES: SnippetType[] = [
-  { id: "text", label: null, ext: "txt" },
-  { id: "markdown", label: "Markdown", ext: "md" },
-  { id: "json", label: "JSON", ext: "json" },
-  { id: "yaml", label: "YAML", ext: "yaml" },
-  { id: "shell", label: "Shell", ext: "sh" },
-  { id: "python", label: "Python", ext: "py" },
-  { id: "javascript", label: "JavaScript", ext: "js" },
-  { id: "typescript", label: "TypeScript", ext: "ts" },
-  { id: "rust", label: "Rust", ext: "rs" },
-  { id: "go", label: "Go", ext: "go" },
-  { id: "java", label: "Java", ext: "java" },
-  { id: "c", label: "C", ext: "c" },
-  { id: "cpp", label: "C++", ext: "cpp" },
-  { id: "csharp", label: "C#", ext: "cs" },
-  { id: "sql", label: "SQL", ext: "sql" },
-  { id: "html", label: "HTML", ext: "html" },
-  { id: "css", label: "CSS", ext: "css" },
-  { id: "xml", label: "XML", ext: "xml" },
-  { id: "diff", label: "Diff", ext: "diff" },
-  { id: "log", label: "Log", ext: "log" },
+  { id: "text", label: null, ext: "txt", hljs: null },
+  { id: "markdown", label: "Markdown", ext: "md", hljs: "markdown" },
+  { id: "json", label: "JSON", ext: "json", hljs: "json" },
+  { id: "yaml", label: "YAML", ext: "yaml", hljs: "yaml" },
+  { id: "shell", label: "Shell", ext: "sh", hljs: "bash" },
+  { id: "python", label: "Python", ext: "py", hljs: "python" },
+  { id: "javascript", label: "JavaScript", ext: "js", hljs: "javascript" },
+  { id: "typescript", label: "TypeScript", ext: "ts", hljs: "typescript" },
+  { id: "rust", label: "Rust", ext: "rs", hljs: "rust" },
+  { id: "go", label: "Go", ext: "go", hljs: "go" },
+  { id: "java", label: "Java", ext: "java", hljs: "java" },
+  { id: "c", label: "C", ext: "c", hljs: "c" },
+  { id: "cpp", label: "C++", ext: "cpp", hljs: "cpp" },
+  { id: "csharp", label: "C#", ext: "cs", hljs: "csharp" },
+  { id: "sql", label: "SQL", ext: "sql", hljs: "sql" },
+  { id: "html", label: "HTML", ext: "html", hljs: "xml" },
+  { id: "css", label: "CSS", ext: "css", hljs: "css" },
+  { id: "xml", label: "XML", ext: "xml", hljs: "xml" },
+  { id: "diff", label: "Diff", ext: "diff", hljs: "diff" },
+  { id: "log", label: "Log", ext: "log", hljs: null },
 ];
 
 /** Extensions of text beyond the types above, shown in place too. */
@@ -98,18 +100,24 @@ export function detectSnippetType(content: string): SnippetType {
   return byId("text");
 }
 
+/** The snippet type of a highlight.js language (a guess), or null. */
+export function snippetTypeOfLanguage(language: string | null): SnippetType | null {
+  return language ? (SNIPPET_TYPES.find((t) => t.hljs === language) ?? null) : null;
+}
+
 /**
  * The file a snippet is sent as: the title (or "snippet") with the type's
  * extension (kept when the title already ends in it, or ends in any
- * extension of text while the type is detected), as UTF-8 text.
+ * extension of text while the type is detected), as UTF-8 text. `guess`:
+ * the detected type when "auto" (else detectSnippetType's).
  */
-export function snippetFile(title: string, content: string, type: SnippetType | "auto"): File {
+export function snippetFile(title: string, content: string, type: SnippetType | "auto", guess?: SnippetType | null): File {
   const cleaned = title.trim().replace(/[\\/:*?"<>|\u0000-\u001f]+/g, "-").replace(/^\.+/, "");
   const base = cleaned || "snippet";
   let name: string;
   if (type === "auto") {
     const ext = extOf(base);
-    name = base.includes(".") && TEXT_EXTS.has(ext) ? base : `${base}.${detectSnippetType(content).ext}`;
+    name = base.includes(".") && TEXT_EXTS.has(ext) ? base : `${base}.${(guess ?? detectSnippetType(content)).ext}`;
   } else {
     name = extOf(base) === type.ext && base.includes(".") ? base : `${base}.${type.ext}`;
   }
