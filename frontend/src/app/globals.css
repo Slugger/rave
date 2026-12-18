@@ -667,3 +667,117 @@ mark.search-hit {
   outline: 2px solid var(--primary);
   border-radius: 2px;
 }
+
+/*
+ * Syntax colours for code (lib/syntax.ts: highlight.js classes as hl-*),
+ * in Notes, chat snippets and chat code blocks. Close to GitHub's, light and dark.
+ */
+.hl-comment,
+.hl-quote,
+.hl-meta {
+  color: #6e7781;
+  font-style: italic;
+}
+.hl-keyword,
+.hl-selector-tag,
+.hl-doctag,
+.hl-template-tag,
+.hl-type {
+  color: #cf222e;
+}
+.hl-string,
+.hl-regexp,
+.hl-addition,
+.hl-meta .hl-string {
+  color: #0a3069;
+}
+.hl-number,
+.hl-literal,
+.hl-variable,
+.hl-template-variable,
+.hl-attr,
+.hl-attribute,
+.hl-selector-attr,
+.hl-selector-class,
+.hl-selector-id,
+.hl-built_in,
+.hl-symbol,
+.hl-link {
+  color: #0550ae;
+}
+.hl-title,
+.hl-section,
+.hl-name,
+.hl-selector-pseudo {
+  color: #8250df;
+}
+.hl-tag,
+.hl-bullet,
+.hl-params,
+.hl-subst {
+  color: #116329;
+}
+.hl-deletion {
+  color: #82071e;
+  background: #ffebe9;
+}
+.hl-addition {
+  background: #dafbe1;
+}
+.hl-emphasis {
+  font-style: italic;
+}
+.hl-strong {
+  font-weight: 600;
+}
+.dark .hl-comment,
+.dark .hl-quote,
+.dark .hl-meta {
+  color: #8b949e;
+}
+.dark .hl-keyword,
+.dark .hl-selector-tag,
+.dark .hl-doctag,
+.dark .hl-template-tag,
+.dark .hl-type {
+  color: #ff7b72;
+}
+.dark .hl-string,
+.dark .hl-regexp,
+.dark .hl-addition,
+.dark .hl-meta .hl-string {
+  color: #a5d6ff;
+}
+.dark .hl-number,
+.dark .hl-literal,
+.dark .hl-variable,
+.dark .hl-template-variable,
+.dark .hl-attr,
+.dark .hl-attribute,
+.dark .hl-selector-attr,
+.dark .hl-selector-class,
+.dark .hl-selector-id,
+.dark .hl-built_in,
+.dark .hl-symbol,
+.dark .hl-link {
+  color: #79c0ff;
+}
+.dark .hl-title,
+.dark .hl-section,
+.dark .hl-name,
+.dark .hl-selector-pseudo {
+  color: #d2a8ff;
+}
+.dark .hl-tag,
+.dark .hl-bullet,
+.dark .hl-params,
+.dark .hl-subst {
+  color: #7ee787;
+}
+.dark .hl-deletion {
+  color: #ffdcd7;
+  background: #67060c;
+}
+.dark .hl-addition {
+  background: #033a16;
+}
