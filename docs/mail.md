@@ -23,7 +23,10 @@ The view and pins follow your mailbox across browsers and the Android app.
   A selected conversation row stands for all of its messages in the folder (as many as its count
   says, within the list's filters): delete, archive, move, junk, mark as read/unread, snooze and
   export take them all; star and tags mark the row's own message.
-- Compose in a window you can move and enlarge; recipients complete from your contacts and the
+- Compose in a window you can move and enlarge, in the full view, or in place of the reading
+  pane, as in Outlook (Settings → Composing → *Compose in*, kept per device; outside the mail
+  view the reading pane choice opens a window). The buttons in compose's title bar move a draft
+  between the three as you write. Recipients complete from your contacts and the
   people you write to most recently (or A–Z). Templates, *Send later*, undo send, a
   reminder when the text mentions an attachment that is not there, and in-browser PGP.
 - Pictures in the message body (inline images): *Insert image* in the editor's toolbar, or paste
