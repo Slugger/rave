@@ -6,6 +6,10 @@ version may change configuration or behaviour. Details of each change are in
 
 ## [Unreleased]
 
+### Added
+
+- **A warning in the mail list when a connected account's sign-in fails.** When Rave can no longer sign in to a connected account (a Google or Microsoft sign-in that was revoked or expired, or a changed password), fetching stops until it is fixed; that only showed on the account's card in Settings. The mail list now shows a bar that names the account, with *Fix sign-in* opening its card ([#145](https://github.com/henrikekblad/rave/issues/145)).
+
 ### Changed
 
 - **Notes in the demo.** The public demo has an example notebook (a project tree, a launch plan with a table and a Mermaid diagram, recipes, templates and a journal of day notes) that visitors can write in and arrange; uploading attachments, emptying the trash and Trilium imports stay off. `DEMO_MODE` no longer turns Notes off.

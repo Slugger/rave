@@ -4,7 +4,7 @@ import { isPhoneLayout } from "@/lib/layout";
 import { showListAvatars } from "@/lib/senderImages";
 import { setSenderImageLookupsPaused } from "@/hooks/useSenderImage";
 import { recallDraft } from "@/lib/recentDrafts";
-import { useRef, useCallback, useEffect, useMemo, useState, useLayoutEffect } from "react";
+import { useRef, useCallback, useEffect, useMemo, useState, useLayoutEffect, type ReactNode } from "react";
 import { toast } from "sonner";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { AnimatePresence } from "framer-motion";
@@ -140,7 +140,7 @@ function ToggleReadingPaneButton() {
   );
 }
 
-export function MessageList() {
+export function MessageList({ banner }: { banner?: ReactNode } = {}) {
   const t = useTranslations("mailList");
   const tc = useTranslations("common");
   const activeFolder = useUiStore((s) => s.activeFolder);
@@ -884,6 +884,9 @@ export function MessageList() {
         </div>
         )}
       </div>
+
+      {/* Warnings from the page above the rows, e.g. a connected account whose sign-in failed (#145) */}
+      {banner}
 
       {/* "Select all N matching" once the loaded rows are all selected (not on a tag's list) */}
       {!isTagView && !showingPrevious && (
