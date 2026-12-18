@@ -265,3 +265,23 @@ describe("AlertDialog", () => {
     await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("textbox", { name: "Period" })));
   });
 });
+
+describe("a movable dialog", () => {
+  it("moves by its title row on a desktop", async () => {
+    const wide = vi.spyOn(window, "matchMedia").mockImplementation(
+      (q: string) => ({ matches: true, media: q, addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {}, onchange: null, dispatchEvent: () => false }) as MediaQueryList,
+    );
+    Element.prototype.setPointerCapture ??= () => {};
+    render(<Dialog title="Editor" onClose={() => {}} movable testId="mover">body</Dialog>);
+    const panel = await screen.findByTestId("mover");
+    const handle = panel.querySelector("[data-dialog-drag]") as HTMLElement;
+    expect(panel.className).toContain("md:resize");
+    fireEvent.pointerDown(handle, { button: 0, clientX: 100, clientY: 100, pointerId: 1 });
+    fireEvent.pointerMove(handle, { clientX: 160, clientY: 130, pointerId: 1 });
+    fireEvent.pointerUp(handle, { pointerId: 1 });
+    await waitFor(() => expect(panel.style.left).toBe("60px"));
+    expect(panel.style.top).toBe("30px");
+    expect(panel.style.translate).toBe("none");
+    wide.mockRestore();
+  });
+});

@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useInsertionEffect, useMemo, useRef, type ReactNode, type RefObject } from "react";
+import { useCallback, useInsertionEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from "react";
 import { Dialog as RDialog } from "radix-ui";
 import { AnimatePresence } from "framer-motion";
 import { X } from "lucide-react";
@@ -58,6 +58,11 @@ interface DialogBaseProps {
   className?: string;
   bodyClassName?: string;
   overlayClassName?: string;
+  /**
+   * On a desktop (md and up): moved by its title row and resized from its corner (an editor
+   * someone wants beside what they copy from). Phones keep the plain layout.
+   */
+  movable?: boolean;
   /** data-testid of the panel. */
   testId?: string;
   /** Keys on the panel (e.g. stopPropagation so the page's shortcuts don't see typing). */
@@ -116,6 +121,7 @@ export function Dialog({
   footer,
   children,
   size = "md",
+  movable = false,
   mobile,
   dismissable = true,
   dismissOnOutside = true,
@@ -146,6 +152,48 @@ export function Dialog({
     if (open) opener.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
   }, [open]);
   const phone = mobile ?? (size === "lg" || size === "full" ? "full" : "sheet");
+
+  // Movable: once moved or resized, placed by its corner in pixels (no longer centred), its
+  // size its own; null until then.
+  const [place, setPlace] = useState<{ left: number; top: number; width: number; height: number } | null>(null);
+  const desktop = () => typeof window !== "undefined" && window.matchMedia("(min-width: 768px)").matches;
+  const pin = () => {
+    const panel = panelRef.current;
+    if (!movable || !panel || !desktop()) return null;
+    const r = panel.getBoundingClientRect();
+    const at = place ?? { left: r.left, top: r.top, width: r.width, height: r.height };
+    if (!place) setPlace(at);
+    return at;
+  };
+  const drag = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (e.button !== 0 || (e.target as HTMLElement).closest("button, a, input, select, textarea")) return;
+    const at = pin();
+    if (!at) return;
+    e.preventDefault();
+    const el = e.currentTarget;
+    el.setPointerCapture(e.pointerId);
+    const x0 = e.clientX;
+    const y0 = e.clientY;
+    const move = (ev: PointerEvent) => {
+      const panel = panelRef.current;
+      const w = panel?.offsetWidth ?? at.width;
+      // Its title row stays in the window.
+      const left = Math.min(Math.max(at.left + ev.clientX - x0, 48 - w), window.innerWidth - 48);
+      const top = Math.min(Math.max(at.top + ev.clientY - y0, 0), window.innerHeight - 48);
+      setPlace((p) => (p ? { ...p, left, top, width: panel?.offsetWidth ?? p.width, height: panel?.offsetHeight ?? p.height } : p));
+    };
+    const up = () => {
+      el.removeEventListener("pointermove", move);
+      el.removeEventListener("pointerup", up);
+      el.removeEventListener("pointercancel", up);
+    };
+    el.addEventListener("pointermove", move);
+    el.addEventListener("pointerup", up);
+    el.addEventListener("pointercancel", up);
+  };
+  const placed: CSSProperties | undefined = place
+    ? { left: place.left, top: place.top, width: place.width, height: place.height, translate: "none", maxWidth: "calc(100vw - 1rem)", maxHeight: "calc(100dvh - 1rem)" }
+    : undefined;
 
   const requestClose = useCallback(async () => {
     if (!dismissable || asking.current) return;
@@ -231,13 +279,22 @@ export function Dialog({
                   DESKTOP,
                   SIZE[size],
                   size === "full" && "md:max-h-none",
+                  movable && "md:min-h-64 md:min-w-80 md:resize md:overflow-hidden",
                   className,
                 )}
+                style={placed}
+                // A press on the resize corner (or anywhere) first places it by its corner, so
+                // resizing grows it from there rather than from its centre.
+                onPointerDownCapture={movable ? () => void pin() : undefined}
               >
                 {header !== undefined ? (
                   header
                 ) : (
-                  <div className={cn("flex items-start gap-2 px-5 pt-5", hideTitle && "sr-only")}>
+                  <div
+                    className={cn("flex items-start gap-2 px-5 pt-5", hideTitle && "sr-only", movable && "md:cursor-move md:select-none")}
+                    onPointerDown={movable ? drag : undefined}
+                    data-dialog-drag={movable ? "" : undefined}
+                  >
                     <div className="min-w-0 flex-1">
                       <RDialog.Title className="text-base font-semibold">{title}</RDialog.Title>
                       {description ? (
