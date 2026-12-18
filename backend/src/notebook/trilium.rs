@@ -329,7 +329,7 @@ impl Pending {
         running().remove(&(self.user.clone(), self.id));
         if let Some(pools) = self.pools.take() {
             let (user, id) = (self.user.clone(), self.id);
-            let _ = crate::db::pool::with_user_db(&pools, &self.user, move |c| delete_job(c, &user, id)).await;
+            let _ = crate::db::pool::with_user_db(&pools, &self.user, move |c| remove_job(c, &user, id)).await;
         }
     }
 }
@@ -343,7 +343,7 @@ impl Drop for Pending {
         if let Ok(rt) = tokio::runtime::Handle::try_current() {
             rt.spawn(async move {
                 let u = user.clone();
-                let _ = crate::db::pool::with_user_db(&pools, &u, move |c| delete_job(c, &user, id)).await;
+                let _ = crate::db::pool::with_user_db(&pools, &u, move |c| remove_job(c, &user, id)).await;
             });
         }
     }
@@ -419,10 +419,16 @@ pub fn set_size(conn: &Connection, id: i64, size: u64) -> Result<(), String> {
     conn.execute("UPDATE notebook_imports SET archive_size = ?2 WHERE id = ?1", params![id, size as i64]).map(|_| ()).map_err(sql)
 }
 
-pub fn delete_job(conn: &Connection, user: &str, id: i64) -> Result<bool, String> {
-    if running().contains(&(user.to_string(), id)) {
-        return Ok(false);
-    }
+/// Forget an import that has ended. Its row says so: the background task
+/// writes `done`/`error` as its last step on the database (a job cut off by a
+/// restart is marked so at start), so a job seen ended can be forgotten at
+/// once, even while the task is still tidying up after it.
+pub fn delete_job(conn: &Connection, _user: &str, id: i64) -> Result<bool, String> {
+    conn.execute("DELETE FROM notebook_imports WHERE id = ?1 AND state <> 'running'", [id]).map(|n| n > 0).map_err(sql)
+}
+
+/// Remove a job whose upload never finished (it never ran).
+fn remove_job(conn: &Connection, _user: &str, id: i64) -> Result<bool, String> {
     conn.execute("DELETE FROM notebook_imports WHERE id = ?1", [id]).map(|n| n > 0).map_err(sql)
 }
 
@@ -477,6 +483,8 @@ pub fn spawn(env: Env, mut job: Pending, parent: Option<String>) {
         let result = crate::db::pool::with_user_db(&env.pools, &user, move |conn| {
             let sink = StoreSink { store: store.as_ref(), lock: &lock, quota, max_file };
             let out = import(conn, &p, parent.as_deref(), &sink, &mut |done, total| progress(conn, id, done, total), super::now());
+            // The archive goes before the job shows as ended.
+            let _ = std::fs::remove_file(&p);
             finish(conn, id, &out);
             out
         })
@@ -484,6 +492,7 @@ pub fn spawn(env: Env, mut job: Pending, parent: Option<String>) {
         if let Err(e) = &result {
             tracing::warn!(error = %e, "Notes: a Trilium import failed");
         }
+        // Already gone, unless the database could not be opened.
         let _ = tokio::fs::remove_file(&path).await;
         running().remove(&(user.clone(), id));
         env.events.publish(&user, crate::realtime::events::MailEvent::NotebookChanged { ids: Vec::new() }).await;
