@@ -267,6 +267,12 @@ pictures the mail loads from the web are left out (most are trackers), the table
 use for their layout are read as their content, and a Mermaid diagram in the mail stays code (it is
 not drawn). A message then offers to *Open* the note.
 
+A chat message's **⋮** menu (on a phone, a long press) has **Save as note** and **Add to note…**
+too. The note gets who wrote it and in which chat, when, and **Open in chat**, a link back to the
+message, then its text with its formatting (bold, lists, quotes, links, code blocks) as Markdown.
+A text snippet becomes a code block in its language (as **View as** shows it); a picture or other
+file becomes the note's attachment.
+
 The Inbox is a note at the top of the notebook, made the first time something is saved to it.
 An inbox imported from Trilium (its `#inbox` label) is used instead. Rename or move it as you
 like; it stays the Inbox (if it goes to the trash, the next save makes a new one).

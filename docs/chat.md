@@ -147,7 +147,12 @@ The ☰ above the chat list (the **+** beside *Chat* on a wide screen) has two e
   A snippet of code is coloured by its file's extension (`main.rs`, `deploy.sh`); one named as
   plain text (`snippet.txt`, as many are) is coloured when it clearly is code, as the dialog's
   *Auto-detect* guesses it too; logs and prose stay plain. **View as** over a snippet picks
-  another language (or plain text) for showing it here; the file itself is not changed. Code blocks in messages are coloured too when they name their language
+  another language (or plain text) for showing it here; the file itself is not changed. Your own
+  snippet has a pencil in its header: **Edit** opens the dialog with its text, name and type (the
+  dialog can be moved by its title and resized from its corner). A file cannot be changed in place
+  over the bridges, so saving sends the new snippet (in the same thread) and deletes the old one;
+  the new one comes last in the chat. The message's own buttons (react, answer, ⋮) sit in the
+  snippet's header beside its own. Code blocks in messages are coloured too when they name their language
   (```` ```rust ````, sent to Matrix as its `language-rust` class).
 - **Voice messages** from the microphone button, sent as voice notes.
 - **@-mentions** of anyone in the chat, and emoji.
