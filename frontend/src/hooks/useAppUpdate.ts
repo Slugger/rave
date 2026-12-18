@@ -6,6 +6,8 @@ import { useComposeStore } from "@/stores/useComposeStore";
 import { translate } from "@/lib/i18n/runtime";
 
 const CHECK_EVERY_MS = 5 * 60_000;
+/** Coming back to the window checks at most this often. */
+const FOCUS_CHECK_GAP_MS = 30_000;
 
 /** This build's id (next.config.ts); the server's pages carry the id of the build they belong to. */
 const BUILD_ID = process.env.NEXT_PUBLIC_BUILD_ID ?? "";
@@ -24,7 +26,10 @@ export function isOtherBuild(html: string, buildId: string = BUILD_ID): boolean 
  * Notice a new deploy and switch to it. The page is fetched again now and then;
  * when it belongs to another build, a newer version is out. The app then reloads
  * the next time it is in the background (not while a message is being written);
- * while in front it offers a Reload button.
+ * while in front it offers a Reload button. Besides the timer it checks when
+ * the tab is shown again and when the window gets focus: a browser window
+ * left visible next to another app is never hidden, so it never got the
+ * visibility check.
  */
 export function useAppUpdate() {
   useEffect(() => {
@@ -37,8 +42,10 @@ export function useAppUpdate() {
       if (outdated && document.hidden && !useComposeStore.getState().isOpen) window.location.reload();
     };
 
+    let lastCheck = 0;
     const check = async () => {
       if (outdated) return;
+      lastCheck = Date.now();
       try {
         const res = await fetch(window.location.pathname, { cache: "no-store" });
         if (!res.ok) return;
@@ -63,10 +70,15 @@ export function useAppUpdate() {
       if (document.hidden) reloadIfIdle();
       else void check();
     };
+    const onFocus = () => {
+      if (Date.now() - lastCheck >= FOCUS_CHECK_GAP_MS) void check();
+    };
     document.addEventListener("visibilitychange", onVisibility);
+    window.addEventListener("focus", onFocus);
     const timer = window.setInterval(check, CHECK_EVERY_MS);
     return () => {
       document.removeEventListener("visibilitychange", onVisibility);
+      window.removeEventListener("focus", onFocus);
       window.clearInterval(timer);
     };
   }, []);
