@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import {
   Bell,
@@ -157,6 +157,24 @@ function ReminderChoices({ onPick }: { onPick: (at: Date) => void }) {
       )}
     </div>
   );
+}
+
+/**
+ * A place in the message for its toolbar (a snippet's header, beside its own buttons): the row
+ * gives the toolbar, the place shows it and says so (`claim`), and the row then has no floating one.
+ */
+export const ToolbarSlot = createContext<{ toolbar: ReactNode; claim: (on: boolean) => void } | null>(null);
+
+/** The message's toolbar for a place of its own (null outside a message row), claimed while shown. */
+export function useToolbarSlot(): ReactNode {
+  const slot = useContext(ToolbarSlot);
+  const claim = slot?.claim;
+  useLayoutEffect(() => {
+    if (!claim) return;
+    claim(true);
+    return () => claim(false);
+  }, [claim]);
+  return slot?.toolbar ?? null;
 }
 
 /** A request to open a message's ⋮ menu from elsewhere: `n` counts requests, `at` is where. */
@@ -357,15 +375,15 @@ export function MessageToolbar({
   features,
   open,
   menuRequest = null,
-  raised = false,
+  inline = false,
 }: {
   h: MessageHandlers;
   features: RoomFeatures | null | undefined;
   open: boolean;
   /** Raised to open the ⋮ menu from elsewhere (a right-click on a picture), at its point. */
   menuRequest?: MenuRequest | null;
-  /** Higher up, off the message's own tools (a snippet's row of buttons). */
-  raised?: boolean;
+  /** In a row of the message's own (a snippet's header), not floating over its corner. */
+  inline?: boolean;
 }) {
   const t = useTranslations("chat");
   const [picking, setPicking] = useState(false);
@@ -391,9 +409,8 @@ export function MessageToolbar({
       aria-label={t("messageActions")}
       data-testid="chat-message-toolbar"
       className={cn(
-        "absolute right-2 z-10 items-center gap-0.5 rounded-lg border border-border bg-popover p-0.5 shadow-md",
-        // Over a snippet's own tool row, higher up (over the message before).
-        raised ? "-top-10" : "-top-4",
+        "z-10 items-center gap-0.5",
+        inline ? "shrink-0" : "absolute -top-4 right-2 rounded-lg border border-border bg-popover p-0.5 shadow-md",
         open || sticky ? "flex" : "hidden group-focus-within:flex group-hover:flex",
       )}
     >

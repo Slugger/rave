@@ -45,8 +45,7 @@ import { ResizeHandle } from "@/components/shared/ResizeHandle";
 import { usePersonLinkItems } from "./ContactLink";
 import { isSnoozed, notifyMark } from "@/lib/chatNotify";
 import { MessageReactions } from "./MessageReactions";
-import { MessageActionSheet, MessageToolbar, type MenuRequest } from "./MessageToolbar";
-import { isSnippetFile } from "@/lib/chatSnippet";
+import { MessageActionSheet, MessageToolbar, ToolbarSlot, type MenuRequest } from "./MessageToolbar";
 import { useMessageActions } from "./useMessageActions";
 import { useQuoteSelection, type QuoteSelection } from "./useQuoteSelection";
 import { allowedReactions, lastEditable } from "@/lib/chatActions";
@@ -399,6 +398,12 @@ function MessageRow({
   const all = actions.handlersFor(m);
   const h = inThread ? { ...all, thread: null, reply: null } : all;
   const [menuRequest, setMenuRequest] = useState<MenuRequest | null>(null);
+  // A snippet shows the toolbar in its header (beside its own buttons) instead of over its corner.
+  const [slotClaimed, setSlotClaimed] = useState(false);
+  const slot = {
+    toolbar: canAct && !mobile ? <MessageToolbar h={h} features={room.features} open={actionsOpen} menuRequest={menuRequest} inline /> : null,
+    claim: setSlotClaimed,
+  };
   const onThread = h.thread;
   if (m.event_id && actions.editing === m.event_id) {
     return (
@@ -456,13 +461,15 @@ function MessageRow({
       {selectable && m.deleted && !actions.selected && (
         <button className="text-xs text-muted-foreground hover:underline" onClick={h.select}>{t("selectMessages")}</button>
       )}
-      {m.kind === "system" ? (
-        <SystemLine m={m} />
-      ) : layout === "bubbles" ? (
-        <Bubble m={m} room={room.id} group={room.is_group} showSender={newDay || !sameRun(prev, m)} below={reactions} />
-      ) : (
-        <CompactRow m={m} room={room.id} header={newRun} below={reactions} />
-      )}
+      <ToolbarSlot.Provider value={slot}>
+        {m.kind === "system" ? (
+          <SystemLine m={m} />
+        ) : layout === "bubbles" ? (
+          <Bubble m={m} room={room.id} group={room.is_group} showSender={newDay || !sameRun(prev, m)} below={reactions} />
+        ) : (
+          <CompactRow m={m} room={room.id} header={newRun} below={reactions} />
+        )}
+      </ToolbarSlot.Provider>
       {replies > 0 && onThread && (
         <div className={cn("mt-0.5 flex", layout === "bubbles" ? (m.own ? "justify-end" : "justify-start") : "pl-10")}>
           <button
@@ -476,15 +483,7 @@ function MessageRow({
           </button>
         </div>
       )}
-      {canAct && !mobile && (
-        <MessageToolbar
-          h={h}
-          features={room.features}
-          open={actionsOpen}
-          menuRequest={menuRequest}
-          raised={m.kind === "media" && m.media?.msgtype === "m.file" && isSnippetFile(m.media.mimetype, m.filename ?? m.body ?? null, m.media.size)}
-        />
-      )}
+      {canAct && !mobile && !slotClaimed && <MessageToolbar h={h} features={room.features} open={actionsOpen} menuRequest={menuRequest} />}
       {canAct && mobile && actions.sheetFor === m.event_id && (
         <MessageActionSheet h={h} features={room.features} allowed={allowedReactions(room.features)} onClose={() => actions.setSheetFor(null)} />
       )}

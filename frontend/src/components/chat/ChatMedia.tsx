@@ -16,6 +16,7 @@ import { useDeleteChatMessage } from "@/hooks/useChatActions";
 import { canDelete } from "@/lib/chatActions";
 import { errorMessage } from "@/lib/apiErrors";
 import { SnippetDialog, type SnippetDraft } from "./SnippetDialog";
+import { useToolbarSlot } from "./MessageToolbar";
 import { ImageViewer } from "@/components/shared/ImageViewer";
 import { SaveToFilesDialog } from "@/components/files/SaveToFilesDialog";
 import { useFilesEnabled } from "@/hooks/useFiles";
@@ -131,6 +132,8 @@ function SnippetView({
 }) {
   const t = useTranslations("chat");
   const tc = useTranslations("common");
+  // The message's toolbar (react, answer, ⋮) sits in the header beside the snippet's own buttons.
+  const toolbar = useToolbarSlot();
   const [all, setAll] = useState(false);
   const [wrap, setWrap] = useState(false);
   const [copied, setCopied] = useState(false);
@@ -207,6 +210,7 @@ function SnippetView({
             .filter(Boolean)
             .join(" · ")}
         </span>
+        {toolbar}
         <select
           value={viewAs ?? "auto"}
           onChange={(e) => setViewAs(e.target.value === "auto" ? null : e.target.value)}

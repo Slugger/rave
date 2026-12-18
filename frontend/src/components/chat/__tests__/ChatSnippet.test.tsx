@@ -195,4 +195,15 @@ describe("chat text snippets", () => {
     expect(await file.text()).toBe("const a = 2;\n");
     await waitFor(() => expect(deleted).toEqual([expect.stringContaining(encodeURIComponent("$e8"))]));
   });
+
+  it("puts the message's toolbar in the snippet's header, and over other messages' corner", async () => {
+    setup([msg(1), fileMsg(2, "build.log", "text/plain", 5)], { $e2: "hello" });
+    const snippet = await screen.findByTestId("chat-snippet");
+    await waitFor(() => expect(within(snippet).getByTestId("chat-message-toolbar")).toBeTruthy());
+    const toolbars = screen.getAllByTestId("chat-message-toolbar");
+    expect(toolbars).toHaveLength(2);
+    expect(toolbars.filter((tb) => snippet.contains(tb))).toHaveLength(1);
+    expect(toolbars.find((tb) => !snippet.contains(tb))?.className).toContain("absolute");
+  });
 });
+

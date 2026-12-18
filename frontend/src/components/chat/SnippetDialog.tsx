@@ -74,6 +74,8 @@ export function SnippetDialog({ onAdd, onClose, initial }: { onAdd: (file: File)
       title={initial ? t("snippetEditTitle") : t("snippetTitle")}
       onClose={onClose}
       size="lg"
+      movable
+      bodyClassName="flex flex-col"
       testId="chat-snippet-dialog"
       initialFocus={field}
       dismissOnOutside={false}
@@ -89,7 +91,7 @@ export function SnippetDialog({ onAdd, onClose, initial }: { onAdd: (file: File)
         </>
       }
     >
-      <div className="flex flex-col gap-3">
+      <div className="flex min-h-0 flex-1 flex-col gap-3">
         <div className="flex flex-col gap-3 sm:flex-row">
           <label className="flex min-w-0 flex-1 flex-col gap-1 text-sm font-medium">
             {t("snippetName")}
@@ -120,7 +122,7 @@ export function SnippetDialog({ onAdd, onClose, initial }: { onAdd: (file: File)
             </select>
           </label>
         </div>
-        <label className="flex flex-col gap-1 text-sm font-medium">
+        <label className="flex min-h-0 flex-1 flex-col gap-1 text-sm font-medium">
           {t("snippetContent")}
           <textarea
             ref={field}
@@ -145,7 +147,7 @@ export function SnippetDialog({ onAdd, onClose, initial }: { onAdd: (file: File)
             rows={14}
             data-testid="chat-snippet-content"
             className={cn(
-              "min-h-48 resize-y rounded-md border border-input bg-muted/40 p-3 font-mono text-xs font-normal leading-relaxed [tab-size:4]",
+              "min-h-48 flex-1 resize-y rounded-md md:resize-none border border-input bg-muted/40 p-3 font-mono text-xs font-normal leading-relaxed [tab-size:4]",
               wrap ? "whitespace-pre-wrap" : "overflow-x-auto whitespace-pre",
             )}
           />
