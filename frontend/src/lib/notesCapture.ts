@@ -5,7 +5,7 @@
  * kept as a note in the Inbox, and a note's `mid:` link back to its mail.
  */
 import { toast } from "sonner";
-import { apiPost, apiPostBytes } from "@/lib/api";
+import { apiBytes, apiGet, apiPost, apiPostBytes } from "@/lib/api";
 import { ApiRequestError, errorMessage } from "@/lib/apiErrors";
 import { translate } from "@/lib/i18n";
 import { saveNote } from "@/hooks/useNotebook";
@@ -110,4 +110,45 @@ export async function saveShareAsNote(share: SharedForNote): Promise<NoteDetail>
   const body = [note.body.trim(), ...lines].filter(Boolean).join("\n\n");
   note = await saveNote(note.id, { body }, note.etag);
   return note;
+}
+
+/** A chat message for a note: its title, its Markdown, and a file of its to attach. */
+export interface ChatForNote {
+  title: string;
+  /** The header and the message's text (or a snippet's code block). */
+  body: string;
+  /** A picture or file to keep with it: fetched from this server's media path. */
+  file?: { path: string; name: string; mime: string | null } | null;
+}
+
+/** A chat file as the note's attachment, as a Markdown line (a picture shown, else a link); null when it could not be kept. */
+async function attachChatFile(noteId: string, file: NonNullable<ChatForNote["file"]>): Promise<string | null> {
+  try {
+    const { bytes } = await apiBytes(file.path);
+    const blob = new Blob([bytes], { type: file.mime || "application/octet-stream" });
+    const a = await apiPostBytes<NoteAttachmentEntry>(`/notebook/notes/${encodeURIComponent(noteId)}/attachments?name=${encodeURIComponent(file.name)}`, blob);
+    return PICTURE.test(a.mime) ? `![${mdText(a.name)}](attachment:${a.id})` : `[${mdText(a.name)}](attachment:${a.id})`;
+  } catch (err) {
+    toast.error(translate("notes.capture")("fileFailed", { name: file.name, error: errorMessage(err) }));
+    return null;
+  }
+}
+
+/**
+ * A chat message as a new note in the Inbox (`noteId` absent), or as a
+ * section (its title a heading) at the end of a note; its file, if any,
+ * as the note's attachment. Answers the note.
+ */
+export async function noteFromChat(msg: ChatForNote, noteId?: string): Promise<NoteDetail> {
+  if (!noteId) {
+    const inbox = await openInbox();
+    const note = await apiPost<NoteDetail>("/notebook/notes", { parent_id: inbox.id, title: msg.title, body: msg.body });
+    if (!msg.file) return note;
+    const line = await attachChatFile(note.id, msg.file);
+    return line ? saveNote(note.id, { body: `${note.body.trim()}\n\n${line}` }, note.etag) : note;
+  }
+  const line = msg.file ? await attachChatFile(noteId, msg.file) : null;
+  const note = await apiGet<NoteDetail>(`/notebook/notes/${encodeURIComponent(noteId)}`);
+  const section = [`## ${mdText(msg.title)}`, msg.body, line].filter(Boolean).join("\n\n");
+  return saveNote(noteId, { body: [note.body.trim(), section].filter(Boolean).join("\n\n") }, note.etag);
 }
