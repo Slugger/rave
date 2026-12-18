@@ -133,9 +133,15 @@ doubles its time and memory. On a 16 GB machine or in a small sandbox:
 
 ## Release artifacts
 
-A version tag (`vX.Y.Z`, matching `backend/Cargo.toml`) runs the release in
-[CI](../.github/workflows/ci.yml): the multi-arch image `ghcr.io/henrikekblad/rave:X.Y.Z` and a
-GitHub Release with tarballs for installing without Docker:
+A release is built once, on develop, and then promoted. The release commit ("Release X.Y.Z",
+version edits by `scripts/release.sh bump X.Y.Z`) is pushed to develop, where
+[CI](../.github/workflows/ci.yml) tests it and pushes its images as a release candidate
+(`ghcr.io/henrikekblad/rave:candidate-<sha>`, the same for `rave-office` and `rave-aio`, the AIO
+image tested by `deploy/aio/test.sh`) and keeps its release tarballs. Every push to develop also
+updates `:edge`. The version tag (`vX.Y.Z`, matching `backend/Cargo.toml`) on that commit then
+compiles nothing: [release.yml](../.github/workflows/release.yml) checks the candidate's green run
+and gives its images the release tags (`X.Y.Z`, `X.Y`, `latest`) and makes the GitHub Release
+with tarballs for installing without Docker:
 
 ```
 https://github.com/henrikekblad/rave/releases/download/vX.Y.Z/rave_X.Y.Z_linux_amd64.tar.gz

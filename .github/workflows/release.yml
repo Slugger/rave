@@ -1,0 +1,200 @@
+name: Release
+
+# A version tag compiles nothing: it promotes a release candidate. The
+# release commit ("Release X.Y.Z") is pushed to develop first; ci.yml builds,
+# tests and pushes its images (rave and rave-office `candidate-<sha>`,
+# rave-aio `candidate-<sha>` and `candidate-<sha>-full`) and keeps its release
+# tarballs as artifacts. Here the tag's commit must have that green run; the
+# release tags are then put on those very images and the GitHub Release is
+# made from those tarballs.
+#
+#   rave, rave-office   X.Y.Z  X.Y  latest
+#   rave-aio            X.Y.Z  X.Y  latest   and  X.Y.Z-full  X.Y-full  full
+#
+# `latest` and `full` move only when the tag is the newest release.
+# By hand (workflow_dispatch) with dry_run: every check, nothing pushed.
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Release tag (v0.21.0); with dry run, any commit on develop (sha) works too
+        type: string
+        required: true
+      dry_run:
+        description: Check only (no tags, no GitHub Release)
+        type: boolean
+        required: false
+        default: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ inputs.tag || github.ref_name }}
+  cancel-in-progress: false
+
+jobs:
+  promote:
+    name: Promote the release candidate
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: write # the GitHub Release
+      packages: write # tags on ghcr
+      actions: read # the candidate's run and its artifacts
+      id-token: write # build provenance attestation
+      attestations: write
+    env:
+      REF: ${{ inputs.tag || github.ref_name }}
+      DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run }}
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          ref: ${{ inputs.tag || github.ref }}
+
+      - name: The candidate
+        id: cand
+        run: |
+          set -euo pipefail
+          sha=$(git rev-parse "$REF^{commit}")
+          version=$(grep -m1 '^version' backend/Cargo.toml | sed -E 's/version = "(.*)"/\1/')
+          if [[ $REF == v* ]]; then
+            [[ "v$version" == "$REF" ]] || { echo "::error::tag $REF does not match version $version in backend/Cargo.toml"; exit 1; }
+          elif [[ $DRY_RUN != true ]]; then
+            echo "::error::only a version tag can be released ($REF)"; exit 1
+          fi
+          # The stack's editors and converter run the rave-office image of their release.
+          for f in deploy/stack/compose.editors.yml deploy/stack/compose.convert.yml; do
+            if grep -q 'rave-office:' "$f" && grep 'rave-office:' "$f" | grep -vq "rave-office:${version}}"; then
+              echo "::error::$f must pin ghcr.io/henrikekblad/rave-office:${version}"; exit 1
+            fi
+          done
+          git fetch -q origin develop
+          git merge-base --is-ancestor "$sha" origin/develop || {
+            echo "::error::$sha is not on develop. Push the release commit to develop first, wait for CI to pass, then tag that commit."; exit 1; }
+          run=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow ci.yml --branch develop --commit "$sha" \
+            --status success --json databaseId,event --jq '[.[] | select(.event == "push" or .event == "workflow_dispatch")][0].databaseId // empty')
+          [[ -n $run ]] || {
+            echo "::error::no successful CI run on develop for $sha. Push the release commit (\"Release $version\") to develop and wait for CI (it builds the candidate); then tag that commit."; exit 1; }
+          newest=$(git tag -l 'v*' --sort=-v:refname | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | head -1)
+          {
+            echo "sha=$sha"
+            echo "run=$run"
+            echo "version=$version"
+            echo "minor=$(cut -d. -f1-2 <<<"$version")"
+            echo "latest=$([[ "v$version" == "$newest" ]] && echo true || echo false)"
+          } >> "$GITHUB_OUTPUT"
+          echo "Release $version from $sha (CI run $run; newest release tag: $newest)"
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+        with:
+          # BuildKit from Google's Docker Hub mirror: the runners' own Docker Hub login fails at times.
+          driver-opts: image=mirror.gcr.io/moby/buildkit:buildx-stable-1
+
+      - name: Log in to GHCR
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.repository_owner }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Candidate images exist
+        env:
+          SHA: ${{ steps.cand.outputs.sha }}
+        run: |
+          set -euo pipefail
+          base="ghcr.io/${GITHUB_REPOSITORY,,}"
+          missing=
+          for ref in "$base:candidate-$SHA" "$base-office:candidate-$SHA" "$base-aio:candidate-$SHA" "$base-aio:candidate-$SHA-full"; do
+            if docker buildx imagetools inspect "$ref" >/dev/null 2>&1; then
+              echo "found $ref"
+            else
+              echo "::error::missing $ref"; missing=1
+            fi
+          done
+          [[ -z $missing ]] || { echo "::error::the candidate is incomplete: the CI run of a \"Release X.Y.Z\" commit builds all four (or run ci.yml by hand on develop with candidate: true)"; exit 1; }
+
+      - name: Release tags on the candidate's images
+        env:
+          SHA: ${{ steps.cand.outputs.sha }}
+          VERSION: ${{ steps.cand.outputs.version }}
+          MINOR: ${{ steps.cand.outputs.minor }}
+          LATEST: ${{ steps.cand.outputs.latest }}
+        run: |
+          set -euo pipefail
+          base="ghcr.io/${GITHUB_REPOSITORY,,}"
+          promote() { # <source> <tag>...
+            local src=$1; shift
+            local args=()
+            for t in "$@"; do args+=(-t "$t"); done
+            echo "$src -> $*"
+            if [[ $DRY_RUN == true ]]; then return; fi
+            docker buildx imagetools create "${args[@]}" "$src"
+          }
+          for img in "$base" "$base-office"; do
+            tags=("$img:$VERSION" "$img:$MINOR")
+            [[ $LATEST != true ]] || tags+=("$img:latest")
+            promote "$img:candidate-$SHA" "${tags[@]}"
+          done
+          tags=("$base-aio:$VERSION" "$base-aio:$MINOR")
+          [[ $LATEST != true ]] || tags+=("$base-aio:latest")
+          promote "$base-aio:candidate-$SHA" "${tags[@]}"
+          tags=("$base-aio:$VERSION-full" "$base-aio:$MINOR-full")
+          [[ $LATEST != true ]] || tags+=("$base-aio:full")
+          promote "$base-aio:candidate-$SHA-full" "${tags[@]}"
+
+      - name: Release tarballs from the candidate's run
+        uses: actions/download-artifact@v4
+        with:
+          path: dist/
+          pattern: release-linux-*
+          merge-multiple: true
+          run-id: ${{ steps.cand.outputs.run }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Checksums
+        working-directory: dist/
+        env:
+          VERSION: ${{ steps.cand.outputs.version }}
+        run: |
+          set -euo pipefail
+          for arch in amd64 arm64; do
+            test -f "rave_${VERSION}_linux_${arch}.tar.gz" || { echo "::error::rave_${VERSION}_linux_${arch}.tar.gz missing from the candidate's run"; exit 1; }
+          done
+          sha256sum rave_*.tar.gz > SHA256SUMS
+          cat SHA256SUMS
+
+      - name: Release notes from CHANGELOG.md
+        env:
+          VERSION: ${{ steps.cand.outputs.version }}
+        run: |
+          # The section of CHANGELOG.md for this version (from its heading to the next one).
+          awk -v v="$VERSION" '
+            /^## / { if (found) exit; if (index($0, "[" v "]") || index($0, " " v)) { found = 1; next } }
+            found { print }
+          ' CHANGELOG.md > release-notes.md
+          test -s release-notes.md || echo "See CHANGELOG.md." > release-notes.md
+          cat release-notes.md
+
+      - name: Build provenance attestation
+        if: env.DRY_RUN != 'true'
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: dist/rave_*.tar.gz
+
+      - name: Create GitHub Release
+        if: env.DRY_RUN != 'true'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ env.REF }}
+          name: Rave ${{ env.REF }}
+          body_path: release-notes.md
+          files: |
+            dist/rave_*.tar.gz
+            dist/SHA256SUMS
