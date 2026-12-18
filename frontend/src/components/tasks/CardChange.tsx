@@ -32,7 +32,7 @@ export function CardChangeMark({ reasons, change, assignable }: { reasons: strin
   const name = assignable.names.get(change.by) ?? change.by;
   const title = change.agent ? t("byAgent", { reasons: text }) : name ? t("by", { reasons: text, name }) : text;
   return (
-    <span className="inline-flex min-w-0 items-center gap-1 self-start text-[11px] font-medium text-primary" title={title} data-testid="card-change">
+    <span className="inline-flex min-w-0 max-w-full items-center gap-1 self-start text-[11px] font-medium text-primary" title={title} data-testid="card-change">
       <span aria-hidden className="size-1.5 shrink-0 rounded-full bg-primary" />
       <span className="sr-only">{title}</span>
       <span aria-hidden className="truncate">
