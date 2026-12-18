@@ -10,6 +10,7 @@ import type { Node as PMNode } from "@tiptap/pm/model";
 import { Plugin, PluginKey, Selection, TextSelection, type EditorState } from "@tiptap/pm/state";
 import { Decoration, DecorationSet, type EditorView } from "@tiptap/pm/view";
 import { isDarkNow, onThemeChange, renderMermaid } from "@/lib/mermaid";
+import { codeHighlightPlugin } from "./noteHighlight";
 
 /** What a link in a note points at: an address (`note:<id>`, a web address …) or a `[[Title]]`. */
 export type LinkTarget = { href: string } | { wiki: string };
@@ -110,11 +111,16 @@ export interface MermaidLabels {
 /**
  * The code block, with Mermaid blocks (```mermaid) drawn as their diagram
  * below an editable source that is hidden until asked for (and shown while
- * the diagram cannot be drawn). Other code blocks are as they are.
+ * the diagram cannot be drawn). Other code blocks are coloured when their
+ * language is known (noteHighlight).
  */
 export const MermaidCodeBlock = CodeBlock.extend<{ labels: MermaidLabels } & Record<string, unknown>>({
   addOptions() {
     return { ...this.parent?.(), labels: { editSource: "Edit source", hideSource: "Hide source", failed: "The diagram could not be drawn.", diagram: "Diagram" } } as never;
+  },
+  // Syntax colours for a block of a known language (noteHighlight), as decorations: the saved text is unchanged.
+  addProseMirrorPlugins() {
+    return [...(this.parent?.() ?? []), codeHighlightPlugin(this.name)];
   },
   addNodeView() {
     const labels = (this.options as unknown as { labels: MermaidLabels }).labels;

@@ -11,6 +11,15 @@ const api = vi.hoisted(() => ({ apiGet: vi.fn() }));
 vi.mock("@/lib/api", async (orig) => ({ ...(await orig<typeof import("@/lib/api")>()), apiGet: api.apiGet }));
 
 describe("Notes → a note's text as shown", () => {
+  it("colours code blocks of a known language, and leaves plain ones", async () => {
+    render(<NoteBody markdown={"```rust\nfn main() {}\n```\n\n```\nfn plain\n```"} onOpenNote={vi.fn()} />);
+    const body = screen.getByTestId("note-body");
+    await waitFor(() => expect(body.querySelector(".hl-keyword")?.textContent).toBe("fn"));
+    const [rust, plain] = Array.from(body.querySelectorAll("pre code"));
+    expect(rust.textContent).toBe("fn main() {}\n");
+    expect(plain.querySelector("span")).toBeNull();
+  });
+
   it("drops unsafe link addresses and keeps safe ones", () => {
     const md = [
       "[run](javascript:alert(1)) [data](data:text/html,<b>x</b>) [vb](  JaVaScRiPt:alert(2))",

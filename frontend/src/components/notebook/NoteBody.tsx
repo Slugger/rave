@@ -1,6 +1,7 @@
 "use client";
 
-import { useEffect, useMemo, useState, useSyncExternalStore, type MouseEvent } from "react";
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type MouseEvent } from "react";
+import { useCodeColours } from "@/lib/syntax";
 import { Loader2 } from "lucide-react";
 import { toast } from "sonner";
 import { findWikiLinkNote } from "@/hooks/useNotebook";
@@ -85,6 +86,9 @@ export function NoteBody({
   // would drop a selection in the note on any re-render.
   const blocks = useMemo(() => noteBlocks(markdown).map((b) => (b.kind === "html" ? { ...b, inner: { __html: b.html } } : b)), [markdown]);
   const t = useTranslations("notes");
+  // Code blocks with a language (```rust) get syntax colours.
+  const root = useRef<HTMLDivElement>(null);
+  useCodeColours(root, blocks);
   // A click opens the note here; Ctrl/⌘+click or a middle click in a new tab.
   const onClick = (e: MouseEvent) => {
     // A mail a note links to (`mid:`): opened in Mail, wherever it is now.
@@ -127,7 +131,7 @@ export function NoteBody({
     );
   };
   return (
-    <div className={cn("note-body text-sm", className)} onClick={onClick}
+    <div ref={root} className={cn("note-body text-sm", className)} onClick={onClick}
       onMouseDown={(e) => {
         if (e.button === 1 && (e.target as HTMLElement).closest("a[data-note-link], a[data-note-ref]")) e.preventDefault();
       }}
