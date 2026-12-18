@@ -6260,6 +6260,8 @@
       "from": "Fra",
       "date": "Dato",
       "openEmail": "Åpne e-posten",
+      "openChat": "Åpne i chatten",
+      "addChatToNoteTitle": "Legg meldingen til i et notat",
       "noSubject": "(uten emne)",
       "mailGone": "E-posten finnes ikke lenger",
       "shareToNotes": "Lagre i Notater",

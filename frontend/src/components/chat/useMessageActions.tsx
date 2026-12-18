@@ -52,6 +52,7 @@ import { chatDownloadName, chatMediaUrl, isInlineImage } from "@/lib/chatMedia";
 import { networkName } from "@/lib/chat";
 import { MessageSourceDialog } from "./ChatSpecial";
 import { useShownLabel } from "./useShownLabel";
+import { useNoteFromChat } from "./useNoteFromChat";
 
 /** The plain text a message stands for (copy, mail, task): its body, or its label (a photo, a file). */
 function useMessageText() {
@@ -103,6 +104,7 @@ export function useMessageActions({
   const toggleSaved = useToggleSaved();
   const createTask = useCreateTask();
   const qc = useQueryClient();
+  const toNote = useNoteFromChat(room, textOf);
   const [editing, setEditing] = useState<string | null>(null);
   const [forwardFor, setForwardFor] = useState<ChatMessage | null>(null);
   const [taskFor, setTaskFor] = useState<ChatMessage | null>(null);
@@ -257,6 +259,8 @@ export function useMessageActions({
       copyLink: () => void copy(link(m), t("linkCopied"), t("copyFailed")),
       copyMatrixLink: sharesMatrixLinks(room) ? () => void copy(matrixToLink(room.id, m.event_id), t("linkCopied"), t("copyFailed")) : null,
       copyText: shown ? () => void copy(textOf(m), t("textCopied"), t("copyFailed")) : null,
+      saveAsNote: shown && toNote.save && m.event_id ? () => toNote.save?.(m) : null,
+      addToNote: shown && toNote.add && m.event_id ? () => toNote.add?.(m) : null,
       viewSource: () => setSourceFor(m.event_id),
     };
   };
@@ -288,7 +292,7 @@ export function useMessageActions({
   useEffect(() => {
     handlersRef.current = handlersFor;
   });
-  const busy = !!selected || !!forwardFor || !!taskFor || !!deleteFor || !!editing || !!sourceFor || !!saveFor;
+  const busy = !!selected || !!forwardFor || !!taskFor || !!deleteFor || !!editing || !!sourceFor || !!saveFor || toNote.picking;
   useEffect(() => {
     if (busy) return;
     const onKey = (e: KeyboardEvent) => {
@@ -367,6 +371,7 @@ export function useMessageActions({
       )}
       {sourceFor && <MessageSourceDialog room={room.id} eventId={sourceFor} onClose={() => setSourceFor(null)} />}
       {saveFor && <SaveToFilesDialog chatFile={saveFor} onClose={() => setSaveFor(null)} />}
+      {toNote.dialog}
     </>
   );
 

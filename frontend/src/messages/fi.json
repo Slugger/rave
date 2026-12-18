@@ -6260,6 +6260,8 @@
       "from": "Lähettäjä",
       "date": "Päivämäärä",
       "openEmail": "Avaa sähköposti",
+      "openChat": "Avaa chatissa",
+      "addChatToNoteTitle": "Lisää viesti muistiinpanoon",
       "noSubject": "(ei aihetta)",
       "mailGone": "Sähköpostia ei enää ole",
       "shareToNotes": "Tallenna Muistiinpanoihin",

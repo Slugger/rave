@@ -6260,6 +6260,8 @@
       "from": "Van",
       "date": "Datum",
       "openEmail": "De e-mail openen",
+      "openChat": "Openen in chat",
+      "addChatToNoteTitle": "Bericht aan een notitie toevoegen",
       "noSubject": "(geen onderwerp)",
       "mailGone": "De e-mail bestaat niet meer",
       "shareToNotes": "Opslaan in Notities",

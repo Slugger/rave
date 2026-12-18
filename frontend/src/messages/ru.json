@@ -6260,6 +6260,8 @@
       "from": "От",
       "date": "Дата",
       "openEmail": "Открыть письмо",
+      "openChat": "Открыть в чате",
+      "addChatToNoteTitle": "Добавить сообщение в заметку",
       "noSubject": "(без темы)",
       "mailGone": "Письма больше нет",
       "shareToNotes": "Сохранить в заметки",

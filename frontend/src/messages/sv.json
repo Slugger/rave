@@ -6260,6 +6260,8 @@
       "from": "Från",
       "date": "Datum",
       "openEmail": "Öppna mejlet",
+      "openChat": "Öppna i chatten",
+      "addChatToNoteTitle": "Lägg till meddelandet i en anteckning",
       "noSubject": "(inget ämne)",
       "mailGone": "Mejlet finns inte längre",
       "shareToNotes": "Spara i Anteckningar",

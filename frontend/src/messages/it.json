@@ -6260,6 +6260,8 @@
       "from": "Da",
       "date": "Data",
       "openEmail": "Apri l’email",
+      "openChat": "Apri nella chat",
+      "addChatToNoteTitle": "Aggiungi il messaggio a una nota",
       "noSubject": "(nessun oggetto)",
       "mailGone": "L’email non c’è più",
       "shareToNotes": "Salva in Note",

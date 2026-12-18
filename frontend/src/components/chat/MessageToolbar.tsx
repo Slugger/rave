@@ -13,6 +13,7 @@ import {
   CornerUpLeft,
   Download,
   FileCode,
+  FilePlus2,
   FolderInput,
   Image as ImageIcon,
   Forward,
@@ -20,6 +21,7 @@ import {
   MailOpen,
   MessageSquareText,
   MoreVertical,
+  NotebookPen,
   Pencil,
   SmilePlus,
   Trash2,
@@ -61,6 +63,10 @@ export interface MessageHandlers {
   saveAs?: (() => void) | null;
   /** A picture: on the clipboard. */
   copyImage?: (() => void) | null;
+  /** Save as note: a new note in the Notes Inbox (Notes on). */
+  saveAsNote?: (() => void) | null;
+  /** Add to note…: pick a note, the message goes at its end (Notes on). */
+  addToNote?: (() => void) | null;
 }
 
 /** The menu's shortcuts (active while the message is hovered or focused), as shown beside each entry. */
@@ -163,6 +169,7 @@ export interface MenuRequest {
 function MoreItems({ h, close }: { h: MessageHandlers; close: () => void }) {
   const t = useTranslations("chat");
   const ti = useTranslations("imageMenu");
+  const tn = useTranslations("notes.capture");
   const [reminders, setReminders] = useState(false);
   const run = (f: (() => void) | null) => () => {
     close();
@@ -202,6 +209,9 @@ function MoreItems({ h, close }: { h: MessageHandlers; close: () => void }) {
         />
       )}
       {h.follow && <MenuItem icon={<Bell className="size-4" />} label={t("followThread")} onClick={run(h.follow)} testId="chat-menu-follow" />}
+      {(h.saveAsNote || h.addToNote) && <div className="my-1 border-t border-border" />}
+      {h.saveAsNote && <MenuItem icon={<NotebookPen className="size-4" />} label={tn("saveAsNote")} onClick={run(h.saveAsNote)} testId="chat-menu-save-as-note" />}
+      {h.addToNote && <MenuItem icon={<FilePlus2 className="size-4" />} label={tn("addToNote")} onClick={run(h.addToNote)} testId="chat-menu-add-to-note" />}
       {(h.saveToFiles || h.saveAs || h.copyImage) && <div className="my-1 border-t border-border" />}
       {h.saveToFiles && <MenuItem icon={<FolderInput className="size-4" />} label={ti("saveToFiles")} onClick={run(h.saveToFiles)} testId="chat-menu-save-to-files" />}
       {h.saveAs && <MenuItem icon={<Download className="size-4" />} label={ti("saveAs")} onClick={run(h.saveAs)} testId="chat-menu-save-as" />}
