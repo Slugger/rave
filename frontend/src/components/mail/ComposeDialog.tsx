@@ -17,6 +17,8 @@ import {
   Loader2,
   Save,
   Maximize2,
+  PanelRight,
+  PictureInPicture2,
   Minimize2,
   Upload,
   FileText,
@@ -52,6 +54,7 @@ import type { PgpKeyRecord, PgpSendRequest } from "@/types/pgp";
 import { useDisplayPreferences } from "@/hooks/useDisplayPreferences";
 import { cn } from "@/lib/utils";
 import { useFloatingWindow } from "@/hooks/useFloatingWindow";
+import { getComposePlacement, useComposeAnchor, useElementRect } from "@/lib/composePlacement";
 import { useUiStore } from "@/stores/useUiStore";
 import { eventMatchesAny } from "@/lib/shortcuts/engine";
 import { resolveBindings } from "@/lib/shortcuts/presets";
@@ -264,7 +267,28 @@ export function ComposeDialog() {
   // Desktop: a movable, resizable window over the app, not a modal dialog, so
   // other mail can be read and copied from while writing.
   const { attachWindow, ...floating } = useFloatingWindow("compose", 640, 620);
-  const windowed = !isMobile && !expanded;
+  // "Compose in: Reading pane": the draft covers the mail view's reading
+  // pane. Without one on screen (other views) it is a window as usual.
+  const [inPane, setInPane] = useState(false);
+  const composeAnchor = useComposeAnchor();
+  const paneRect = useElementRect(!isMobile && inPane ? composeAnchor : null);
+  const pane = !isMobile && inPane && paneRect !== null;
+  const canDock = !isMobile && composeAnchor !== null;
+  const windowed = !isMobile && !expanded && !pane;
+  // Each compose opens where Settings → Composing says (desktop only); set
+  // while rendering the open, so it never shows in the wrong place first.
+  const [placedOpen, setPlacedOpen] = useState(false);
+  if (isOpen !== placedOpen) {
+    setPlacedOpen(isOpen);
+    if (isOpen && !isMobile) {
+      const where = getComposePlacement();
+      setInPane(where === "pane");
+      setExpanded(where === "full");
+    }
+  }
+  const toWindow = () => { setInPane(false); setExpanded(false); };
+  const toFull = () => { setInPane(false); setExpanded(true); };
+  const toPane = () => { setInPane(true); setExpanded(false); };
   const [previewAttId, setPreviewAttId] = useState<string | null>(null);
   const [isDragging, setIsDragging] = useState(false);
   const dragCounterRef = useRef(0);
@@ -326,6 +350,7 @@ export function ComposeDialog() {
       setField("body", injectSignature(body, identity.signature_html, isHtml));
     }
   }, [isOpen, replySignaturePending, fromIdentityId, identities]); // eslint-disable-line react-hooks/exhaustive-deps
+
 
   // Auto-focus: body editor for replies/forwards (To is pre-filled), To field for new messages
   useEffect(() => {
@@ -1169,11 +1194,22 @@ export function ComposeDialog() {
                         ? expanded
                           ? "inset-0 rounded-none"
                           : "inset-x-0 bottom-0 rounded-t-xl max-h-[45dvh]"
-                        : expanded
-                          ? "inset-4 rounded-xl sm:left-14"
-                          : "rounded-xl"
+                        : pane
+                          ? "rounded-none border-y-0 border-r-0 shadow-none"
+                          : expanded
+                            ? "inset-4 rounded-xl sm:left-14"
+                            : "rounded-xl"
                     )}
-                    style={isMobile ? { paddingBottom: "env(safe-area-inset-bottom)" } : windowed ? floating.style : undefined}
+                    data-placement={isMobile ? "sheet" : pane ? "pane" : expanded ? "full" : "window"}
+                    style={
+                      isMobile
+                        ? { paddingBottom: "env(safe-area-inset-bottom)" }
+                        : pane
+                          ? { left: paneRect.left, top: paneRect.top, width: paneRect.width, height: paneRect.height }
+                          : windowed
+                            ? floating.style
+                            : undefined
+                    }
                     onKeyDown={handleKeyDown}
                     onDragEnter={handleDragEnter}
                     onDragLeave={handleDragLeave}
@@ -1211,7 +1247,9 @@ export function ComposeDialog() {
                 isMobile
                   ? undefined
                   : (e) => {
-                      if (!(e.target as HTMLElement).closest("button, input, a")) setExpanded((v) => !v);
+                      if ((e.target as HTMLElement).closest("button, input, a")) return;
+                      if (expanded) toWindow();
+                      else toFull();
                     }
               }
               style={isMobile && !expanded ? { cursor: "pointer" } : windowed ? floating.dragProps.style : undefined}
@@ -1231,8 +1269,22 @@ export function ComposeDialog() {
                 )}
               </div>
               <div className="flex items-center gap-1">
+                {canDock && (
+                  <button
+                    type="button"
+                    data-testid={pane ? "compose-pop-out" : "compose-dock"}
+                    onClick={(e) => { e.stopPropagation(); if (pane) toWindow(); else toPane(); }}
+                    className="hidden md:flex rounded-md p-1 text-muted-foreground hover:bg-accent hover:text-foreground"
+                    title={pane ? t("popOut") : t("dockInPane")}
+                    aria-label={pane ? t("popOut") : t("dockInPane")}
+                  >
+                    {pane ? <PictureInPicture2 className="size-4" /> : <PanelRight className="size-4" />}
+                  </button>
+                )}
                 <button
-                  onClick={(e) => { e.stopPropagation(); setExpanded((v) => !v); }}
+                  type="button"
+                  data-testid="compose-maximize"
+                  onClick={(e) => { e.stopPropagation(); if (expanded) toWindow(); else toFull(); }}
                   className="hidden md:flex rounded-md p-1 text-muted-foreground hover:bg-accent hover:text-foreground"
                   title={expanded ? t("minimize") : t("maximize")}
                 >
