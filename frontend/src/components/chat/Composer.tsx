@@ -18,6 +18,7 @@ import {
   ListOrdered,
   Mic,
   Paperclip,
+  FileCode,
   Plus,
   Quote,
   SendHorizontal,
@@ -63,6 +64,7 @@ import type { ChatMember, ChatMessage, ChatRoom } from "@/types/chat";
 import { ChatAvatar } from "./ChatAvatar";
 import { pastedFiles } from "./ChatFiles";
 import { useShownLabel } from "./useShownLabel";
+import { SnippetDialog } from "./SnippetDialog";
 import { createPortal } from "react-dom";
 import { caretRect, placeAboveSelection } from "@/lib/textareaCaret";
 
@@ -271,6 +273,7 @@ function AddSheet({
   mobile,
   onClose,
   onFiles,
+  onSnippet,
   onRecordAudio,
   canRecord,
   sources,
@@ -279,6 +282,7 @@ function AddSheet({
   mobile: boolean;
   onClose: () => void;
   onFiles: (files: File[]) => void;
+  onSnippet: () => void;
   onRecordAudio: () => void;
   canRecord: boolean;
   sources: { files: boolean; immich: boolean };
@@ -374,6 +378,7 @@ function AddSheet({
         }, "chat-add-audio")}
         {row(<Video className="size-4" />, t("recordVideo"), () => videoCam.current?.click(), "chat-add-video")}
         {row(<Paperclip className="size-4" />, t("uploadFile"), () => any.current?.click(), "chat-add-file")}
+        {row(<FileCode className="size-4" />, t("textSnippet"), onSnippet, "chat-add-snippet")}
         {sources.files && row(<FolderOpen className="size-4" />, t("fromFiles"), () => onPickFrom("files"), "chat-add-from-files")}
         {sources.immich && row(<Images className="size-4" />, t("fromImmich"), () => onPickFrom("immich"), "chat-add-from-immich")}
       </div>
@@ -520,6 +525,8 @@ export function Composer({
     });
   const [emojiOpen, setEmojiOpen] = useState(false);
   const [addOpen, setAddOpen] = useState(false);
+  // "+" → Text snippet (or Ctrl/Cmd+Shift+Enter): written in a dialog, staged as a text file.
+  const [snippetOpen, setSnippetOpen] = useState(false);
   // "+" → From Files / From Immich: picked there, fetched, then staged as a file from the computer.
   const filesOn = useFilesEnabled();
   const immichAccount = useImmichAccount();
@@ -719,6 +726,12 @@ export function Composer({
       e.preventDefault();
       return;
     }
+    // Ctrl/Cmd+Shift+Enter: a text snippet, as in Slack (not while editing a message, nor in the demo).
+    if (e.key === "Enter" && e.shiftKey && (e.ctrlKey || e.metaKey) && !e.altKey && !editMode && !demo) {
+      e.preventDefault();
+      setSnippetOpen(true);
+      return;
+    }
     if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing && (!mobile || !!editMode)) {
       e.preventDefault();
       submit();
@@ -818,6 +831,10 @@ export function Composer({
           mobile={mobile}
           onClose={() => setAddOpen(false)}
           onFiles={onStage}
+          onSnippet={() => {
+            setAddOpen(false);
+            setSnippetOpen(true);
+          }}
           onRecordAudio={startRecording}
           canRecord={canRecord}
           sources={sources}
@@ -825,6 +842,15 @@ export function Composer({
             setAddOpen(false);
             setPickingFrom(source);
           }}
+        />
+      )}
+      {snippetOpen && (
+        <SnippetDialog
+          onAdd={(file) => {
+            onStage([file]);
+            area.current?.focus();
+          }}
+          onClose={() => setSnippetOpen(false)}
         />
       )}
       {pickingFrom && (

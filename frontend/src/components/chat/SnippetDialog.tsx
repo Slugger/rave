@@ -1,0 +1,122 @@
+"use client";
+
+import { useMemo, useRef, useState } from "react";
+import { Dialog } from "@/components/ui/Dialog";
+import { Button } from "@/components/ui/button";
+import { useConfirm } from "@/components/shared/confirmStore";
+import { detectSnippetType, snippetFile, SNIPPET_TYPES } from "@/lib/chatSnippet";
+import { useTranslations } from "@/lib/i18n";
+import { cn } from "@/lib/utils";
+
+/**
+ * Writing a text snippet, as in Slack: a title, a type and the text in a
+ * monospace field. Added to the files waiting in the composer, so it goes
+ * with the message written there.
+ */
+export function SnippetDialog({ onAdd, onClose }: { onAdd: (file: File) => void; onClose: () => void }) {
+  const t = useTranslations("chat");
+  const confirm = useConfirm();
+  const [title, setTitle] = useState("");
+  const [type, setType] = useState("auto");
+  const [content, setContent] = useState("");
+  const [wrap, setWrap] = useState(false);
+  const field = useRef<HTMLTextAreaElement>(null);
+  const detected = useMemo(() => detectSnippetType(content), [content]);
+  const chosen = type === "auto" ? "auto" : (SNIPPET_TYPES.find((s) => s.id === type) ?? "auto");
+  const canAdd = content.trim() !== "";
+
+  const add = () => {
+    if (!canAdd) return;
+    onAdd(snippetFile(title, content, chosen));
+    onClose();
+  };
+
+  return (
+    <Dialog
+      title={t("snippetTitle")}
+      onClose={onClose}
+      size="lg"
+      testId="chat-snippet-dialog"
+      initialFocus={field}
+      dismissOnOutside={false}
+      confirmClose={async () => !canAdd || (await confirm({ message: t("snippetDiscard"), confirmLabel: t("snippetDiscardYes"), destructive: true }))}
+      footer={
+        <>
+          <Button variant="outline" onClick={onClose}>
+            {t("snippetCancel")}
+          </Button>
+          <Button onClick={add} disabled={!canAdd} data-testid="chat-snippet-add">
+            {t("snippetAdd")}
+          </Button>
+        </>
+      }
+    >
+      <div className="flex flex-col gap-3">
+        <div className="flex flex-col gap-3 sm:flex-row">
+          <label className="flex min-w-0 flex-1 flex-col gap-1 text-sm font-medium">
+            {t("snippetName")}
+            <input
+              value={title}
+              onChange={(e) => setTitle(e.target.value)}
+              placeholder={`snippet.${type === "auto" ? detected.ext : (SNIPPET_TYPES.find((s) => s.id === type)?.ext ?? "txt")}`}
+              data-testid="chat-snippet-name"
+              className="h-9 rounded-md border border-input bg-background px-3 text-sm font-normal"
+            />
+          </label>
+          <label className="flex flex-col gap-1 text-sm font-medium sm:w-56">
+            {t("snippetType")}
+            <select
+              value={type}
+              onChange={(e) => setType(e.target.value)}
+              data-testid="chat-snippet-type"
+              className="h-9 rounded-md border border-input bg-background px-2 text-sm font-normal"
+            >
+              <option value="auto">
+                {content.trim() ? t("snippetAutoDetected", { type: detected.label ?? t("snippetPlainText") }) : t("snippetAuto")}
+              </option>
+              {SNIPPET_TYPES.map((s) => (
+                <option key={s.id} value={s.id}>
+                  {s.label ?? t("snippetPlainText")}
+                </option>
+              ))}
+            </select>
+          </label>
+        </div>
+        <label className="flex flex-col gap-1 text-sm font-medium">
+          {t("snippetContent")}
+          <textarea
+            ref={field}
+            value={content}
+            onChange={(e) => setContent(e.target.value)}
+            onKeyDown={(e) => {
+              // Ctrl/Cmd+Enter adds it; Tab writes a tab (code), as in Slack.
+              if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) {
+                e.preventDefault();
+                add();
+              } else if (e.key === "Tab" && !e.shiftKey && !e.altKey && !e.ctrlKey && !e.metaKey) {
+                e.preventDefault();
+                const el = e.currentTarget;
+                const { selectionStart: s, selectionEnd: end } = el;
+                const next = `${content.slice(0, s)}\t${content.slice(end)}`;
+                setContent(next);
+                requestAnimationFrame(() => el.setSelectionRange(s + 1, s + 1));
+              }
+            }}
+            wrap={wrap ? "soft" : "off"}
+            spellCheck={false}
+            rows={14}
+            data-testid="chat-snippet-content"
+            className={cn(
+              "min-h-48 resize-y rounded-md border border-input bg-muted/40 p-3 font-mono text-xs font-normal leading-relaxed [tab-size:4]",
+              wrap ? "whitespace-pre-wrap" : "overflow-x-auto whitespace-pre",
+            )}
+          />
+        </label>
+        <label className="flex items-center gap-2 text-sm">
+          <input type="checkbox" checked={wrap} onChange={(e) => setWrap(e.target.checked)} data-testid="chat-snippet-wrap" />
+          {t("snippetWrap")}
+        </label>
+      </div>
+    </Dialog>
+  );
+}
