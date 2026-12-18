@@ -6919,6 +6919,12 @@
         assert_eq!(cache["to_index"], 0);
         assert!(cache["auto_vacuum"].is_string() && cache["reclaimable_bytes"].is_u64());
         assert_eq!(json["mail_backup"], serde_json::Value::Null);
+        // A calendar subscription that has not worked for a day: a warning in the calendar.
+        conn.execute("INSERT INTO cal_sources (kind, name, url_enc, status, last_ok_at, last_error) VALUES ('ics', 'Team', x'00', 'error', unixepoch() - 86400, 'HTTP 404')", []).unwrap();
+        let (status, body) = call_with(app.clone(), "GET", "/api/status/sync-problems", auth, &[]).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        let json: serde_json::Value = serde_json::from_str(&body).unwrap();
+        assert_eq!((json["problems"][0]["area"].as_str(), json["problems"][0]["name"].as_str(), json["problems"][0]["reason"].as_str()), (Some("calendar"), Some("Team"), Some("failing")));
         // rave-admin mail-backup's file: shown to the login it names.
         std::fs::write(
             data_dir.path().join(crate::routes::status::MAIL_BACKUP_FILE),

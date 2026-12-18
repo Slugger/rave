@@ -1167,6 +1167,7 @@ pub fn create_router(svc: AppServices) -> Router {
         .route("/push/native/{device_id}", delete(push::native_remove_handler))
         .route("/status", get(status::get_status))
         .route("/status/connection", get(status::get_connection))
+        .route("/status/sync-problems", get(status::get_sync_problems))
         .route("/search/rebuild", post(status::rebuild_search_index))
         .route("/status/reclaim", post(status::reclaim_space))
         .route("/filters/{id}", put(filters::update_filter_handler).delete(filters::delete_filter_handler))

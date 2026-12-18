@@ -238,6 +238,16 @@ pub async fn get_connection(Extension(session): Extension<SessionState>) -> Resp
     Json(connection_of(&session.user_hash)).into_response()
 }
 
+/// `GET /api/status/sync-problems`: calendar, contacts and tasks syncs that
+/// keep failing or need a new sign-in, for the warnings in their views.
+pub async fn get_sync_problems(Extension(session): Extension<SessionState>, services: crate::routes::AppServices) -> Result<Response, AppError> {
+    let now = chrono::Utc::now().timestamp();
+    let problems = crate::db::pool::with_user_db(&services.db_pool_manager, &session.user_hash, move |c| crate::db::sync_problems::problems(c, now))
+        .await
+        .map_err(AppError::InternalError)?;
+    Ok(Json(serde_json::json!({ "problems": problems })).into_response())
+}
+
 /// `GET /api/status`; `?time_zone=` (the browser's IANA zone) sets the day
 /// the connected accounts' "fetched today" counts.
 pub async fn get_status(
