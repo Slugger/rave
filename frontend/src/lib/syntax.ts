@@ -198,7 +198,7 @@ export function guessLanguage(hl: Highlighter, text: string): string | null {
 /** Lines that only some languages write: a match limits the guess to them. */
 const GUESS_FAMILIES: { test: (text: string) => boolean; languages: string[] }[] = [
   { test: (t) => /^package \w+\s*$/m.test(t) && /^func /m.test(t), languages: ["go"] },
-  { test: (t) => /^\s*(pub(\([\w:]+\))?\s+)?(fn|impl|use|mod|struct|enum)\s+[\w:{<]/m.test(t) && /::|let mut |->|&self/.test(t), languages: ["rust"] },
+  { test: (t) => /^\s*(pub(\([\w:]+\))?\s+)?(fn|impl|use|mod|struct|enum)\s+[\w:{<]/m.test(t) && /::|let mut |->|&self|&mut |\b\w+!\(|\.unwrap\(\)|\b(Option|Result|Vec)</.test(t), languages: ["rust"] },
   {
     test: (t) => /^\s*(import\s.+\sfrom\s+['"]|import\s+['"]|export\s+(default\s+)?(async\s+)?(function|const|let|class|interface|type|enum)\b)/m.test(t),
     languages: ["typescript", "javascript"],

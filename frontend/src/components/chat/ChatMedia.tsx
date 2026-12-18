@@ -190,6 +190,7 @@ function SnippetView({
   const shown = all ? lines : lines.slice(0, SNIPPET_PREVIEW_LINES);
   const more = lines.length - shown.length;
   const autoLabel = snippetLanguage(name) ?? snippetTypeOfLanguage(autoLang)?.label ?? null;
+  const shownType = (guessable ? null : SNIPPET_TYPES.find((s) => s.ext === ext)) ?? snippetTypeOfLanguage(autoLang);
   const copy = async () => {
     try {
       await navigator.clipboard.writeText(text.data ?? "");
@@ -236,7 +237,8 @@ function SnippetView({
           <button
             type="button"
             className={tool}
-            onClick={() => onEdit({ name, content: text.data ?? "", type: viewAs })}
+            // The type it is shown as: picked under View as, else its extension's, else the guess.
+            onClick={() => onEdit({ name, content: text.data ?? "", type: viewAs ?? shownType?.id ?? null })}
             disabled={text.data === undefined}
             aria-label={t("snippetEdit")}
             title={t("snippetEdit")}

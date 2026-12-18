@@ -205,5 +205,17 @@ describe("chat text snippets", () => {
     expect(toolbars.filter((tb) => snippet.contains(tb))).toHaveLength(1);
     expect(toolbars.find((tb) => !snippet.contains(tb))?.className).toContain("absolute");
   });
+
+  it("opens a snippet for editing as the type it is shown as", async () => {
+    const rs = "let total = items.len();\n";
+    const own = { ...fileMsg(10, "count.rs", "text/plain", rs.length), own: true, redactable: true, sender: "@me:chat.example.com" };
+    setup([own], { $e10: rs });
+    const snippet = await screen.findByTestId("chat-snippet");
+    await waitFor(() => expect((within(snippet).getByTestId("chat-snippet-edit") as HTMLButtonElement).disabled).toBe(false));
+    fireEvent.click(within(snippet).getByTestId("chat-snippet-edit"));
+    const dialog = await screen.findByTestId("chat-snippet-dialog");
+    expect((within(dialog).getByTestId("chat-snippet-type") as HTMLSelectElement).value).toBe("rust");
+    expect((within(dialog).getByTestId("chat-snippet-name") as HTMLInputElement).value).toBe("count");
+  });
 });
 

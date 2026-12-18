@@ -410,7 +410,8 @@ export function MessageToolbar({
       data-testid="chat-message-toolbar"
       className={cn(
         "z-10 items-center gap-0.5",
-        inline ? "shrink-0" : "absolute -top-4 right-2 rounded-lg border border-border bg-popover p-0.5 shadow-md",
+        // In a snippet's header: its buttons as small as the header's own, so the row keeps its height.
+        inline ? "shrink-0 [&_button]:size-7" : "absolute -top-4 right-2 rounded-lg border border-border bg-popover p-0.5 shadow-md",
         open || sticky ? "flex" : "hidden group-focus-within:flex group-hover:flex",
       )}
     >
