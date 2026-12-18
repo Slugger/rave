@@ -182,6 +182,7 @@ export function AccountsSettings() {
     [MAILBOX_KEY]: ["setting-mailbox", "setting-auto-empty"],
     ...Object.fromEntries(accounts.map((a) => [a.key, [`account-card-${a.key}`]])),
     ...Object.fromEntries(servers.map((s) => [s.key, ["setting-outgoing-servers", `account-card-${s.key}`]])),
+    ...Object.fromEntries(caldavAccounts.map((a) => [`caldav-${a.id}`, [`account-card-caldav-${a.id}`]])),
   };
   const claimed = target ? Object.keys(claims).filter((k) => claims[k].includes(target)) : [];
   const claimedKey = claimed.join(",");

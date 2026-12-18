@@ -6293,5 +6293,21 @@
       "shareDescriptionAll": "Envíalo en un correo nuevo o en un chat, o guárdalo en Notas.",
       "shareDescriptionNotes": "Envíalo en un correo nuevo, o guárdalo en Notas."
     }
+  },
+  "syncWarnings": {
+    "calendarSignIn": "La sincronización de calendarios con {name} se ha detenido: vuelve a iniciar sesión o concede acceso.",
+    "contactsSignIn": "La sincronización de contactos con {name} se ha detenido: vuelve a iniciar sesión o concede acceso.",
+    "tasksSignIn": "La sincronización de tareas con {name} se ha detenido: vuelve a iniciar sesión o concede acceso.",
+    "calendarFailing": "Los calendarios de {name} no se sincronizan desde el {time}.",
+    "contactsFailing": "Los contactos de {name} no se sincronizan desde el {time}.",
+    "tasksFailing": "Las tareas de {name} no se sincronizan desde el {time}.",
+    "calendarNeverWorked": "Los calendarios de {name} aún no se han sincronizado: falla una y otra vez.",
+    "contactsNeverWorked": "Los contactos de {name} aún no se han sincronizado: falla una y otra vez.",
+    "tasksNeverWorked": "Las tareas de {name} aún no se han sincronizado: falla una y otra vez.",
+    "subscriptionFailing": "El calendario suscrito {name} no se actualiza desde el {time}.",
+    "subscriptionNeverWorked": "No se pudo obtener el calendario suscrito {name}.",
+    "fix": "Solucionar",
+    "details": "Detalles",
+    "dismiss": "Ocultar"
   }
 }

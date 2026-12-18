@@ -43,6 +43,7 @@ import { checklist } from "./boardUtils";
 import { dueTime, isOverdue, priorityLevel, taskRows } from "./taskUtils";
 import { TabDrawer } from "@/components/shared/TabDrawer";
 import { ResizeHandle } from "@/components/shared/ResizeHandle";
+import { SyncWarnings } from "@/components/shared/SyncWarnings";
 
 /** Rave's own lists first, then each account's lists under its name. */
 export function groupLists(lists: TaskList[]): { account: string | null; lists: TaskList[] }[] {
@@ -633,6 +634,7 @@ export function TasksPanel() {
     <div className="flex h-full min-w-0 flex-1" data-testid="tasks-panel">
       {showLists && (
         <div className={cn("flex min-h-0 flex-col border-r border-border", isMobile ? "w-full" : "shrink-0")} style={isMobile ? undefined : { width: listsWidth }}>
+          <SyncWarnings area="tasks" />
           {listsLoading ? (
             <div className="flex flex-1 items-center justify-center">
               <Loader2 className="size-5 animate-spin text-muted-foreground" />

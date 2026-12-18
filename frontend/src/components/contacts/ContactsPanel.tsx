@@ -70,6 +70,7 @@ import { SharedContactsDialog } from "@/components/contacts/SharedContactsDialog
 import { CsvMappingDialog, ExportMenu } from "@/components/contacts/ContactsImportExport";
 import { errorMessage } from "@/lib/apiErrors";
 import type { CsvMapping, CsvMappingNeeded } from "@/types/contact";
+import { SyncWarnings } from "@/components/shared/SyncWarnings";
 
 export function ContactsPanel() {
   const t = useTranslations("contacts");
@@ -496,6 +497,8 @@ export function ContactsPanel() {
             )}
           </div>
         </div>
+
+        <SyncWarnings area="contacts" />
 
         {/* Hidden file input for import */}
         <input

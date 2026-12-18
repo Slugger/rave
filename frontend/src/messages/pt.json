@@ -6293,5 +6293,21 @@
       "shareDescriptionAll": "Envie-o num novo email ou num chat, ou guarde-o nas Notas.",
       "shareDescriptionNotes": "Envie-o num novo email, ou guarde-o nas Notas."
     }
+  },
+  "syncWarnings": {
+    "calendarSignIn": "A sincronização de calendários com {name} parou: inicie sessão novamente ou conceda acesso.",
+    "contactsSignIn": "A sincronização de contactos com {name} parou: inicie sessão novamente ou conceda acesso.",
+    "tasksSignIn": "A sincronização de tarefas com {name} parou: inicie sessão novamente ou conceda acesso.",
+    "calendarFailing": "Os calendários de {name} não são sincronizados desde {time}.",
+    "contactsFailing": "Os contactos de {name} não são sincronizados desde {time}.",
+    "tasksFailing": "As tarefas de {name} não são sincronizadas desde {time}.",
+    "calendarNeverWorked": "Os calendários de {name} ainda não foram sincronizados: falha repetidamente.",
+    "contactsNeverWorked": "Os contactos de {name} ainda não foram sincronizados: falha repetidamente.",
+    "tasksNeverWorked": "As tarefas de {name} ainda não foram sincronizadas: falha repetidamente.",
+    "subscriptionFailing": "O calendário subscrito {name} não é atualizado desde {time}.",
+    "subscriptionNeverWorked": "Não foi possível obter o calendário subscrito {name}.",
+    "fix": "Corrigir",
+    "details": "Detalhes",
+    "dismiss": "Ocultar"
   }
 }

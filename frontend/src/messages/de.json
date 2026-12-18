@@ -6293,5 +6293,21 @@
       "shareDescriptionAll": "In einer neuen E-Mail oder in einem Chat senden oder in Notizen behalten.",
       "shareDescriptionNotes": "In einer neuen E-Mail senden oder in Notizen behalten."
     }
+  },
+  "syncWarnings": {
+    "calendarSignIn": "Die Kalendersynchronisierung mit {name} wurde angehalten: Melde dich erneut an oder erteile den Zugriff.",
+    "contactsSignIn": "Die Kontaktsynchronisierung mit {name} wurde angehalten: Melde dich erneut an oder erteile den Zugriff.",
+    "tasksSignIn": "Die Aufgabensynchronisierung mit {name} wurde angehalten: Melde dich erneut an oder erteile den Zugriff.",
+    "calendarFailing": "Kalender von {name} wurden seit {time} nicht synchronisiert.",
+    "contactsFailing": "Kontakte von {name} wurden seit {time} nicht synchronisiert.",
+    "tasksFailing": "Aufgaben von {name} wurden seit {time} nicht synchronisiert.",
+    "calendarNeverWorked": "Kalender von {name} wurden noch nicht synchronisiert: Es schlägt immer wieder fehl.",
+    "contactsNeverWorked": "Kontakte von {name} wurden noch nicht synchronisiert: Es schlägt immer wieder fehl.",
+    "tasksNeverWorked": "Aufgaben von {name} wurden noch nicht synchronisiert: Es schlägt immer wieder fehl.",
+    "subscriptionFailing": "Der abonnierte Kalender {name} wurde seit {time} nicht aktualisiert.",
+    "subscriptionNeverWorked": "Der abonnierte Kalender {name} konnte nicht abgerufen werden.",
+    "fix": "Beheben",
+    "details": "Details",
+    "dismiss": "Ausblenden"
   }
 }

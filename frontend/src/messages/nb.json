@@ -6293,5 +6293,21 @@
       "shareDescriptionAll": "Send den i en ny e-post eller i en chat, eller lagre den i Notater.",
       "shareDescriptionNotes": "Send den i en ny e-post, eller lagre den i Notater."
     }
+  },
+  "syncWarnings": {
+    "calendarSignIn": "Kalendersynkroniseringen med {name} har stoppet: logg inn igjen eller gi tilgang.",
+    "contactsSignIn": "Kontaktsynkroniseringen med {name} har stoppet: logg inn igjen eller gi tilgang.",
+    "tasksSignIn": "Oppgavesynkroniseringen med {name} har stoppet: logg inn igjen eller gi tilgang.",
+    "calendarFailing": "Kalendere fra {name} er ikke synkronisert siden {time}.",
+    "contactsFailing": "Kontakter fra {name} er ikke synkronisert siden {time}.",
+    "tasksFailing": "Oppgaver fra {name} er ikke synkronisert siden {time}.",
+    "calendarNeverWorked": "Kalendere fra {name} er ikke synkronisert ennå: det mislykkes hele tiden.",
+    "contactsNeverWorked": "Kontakter fra {name} er ikke synkronisert ennå: det mislykkes hele tiden.",
+    "tasksNeverWorked": "Oppgaver fra {name} er ikke synkronisert ennå: det mislykkes hele tiden.",
+    "subscriptionFailing": "Den abonnerte kalenderen {name} er ikke oppdatert siden {time}.",
+    "subscriptionNeverWorked": "Den abonnerte kalenderen {name} kunne ikke hentes.",
+    "fix": "Fiks",
+    "details": "Detaljer",
+    "dismiss": "Skjul"
   }
 }

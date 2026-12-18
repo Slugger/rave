@@ -6293,5 +6293,21 @@
       "shareDescriptionAll": "Send it in a new mail or in a chat, or keep it in Notes.",
       "shareDescriptionNotes": "Send it in a new mail, or keep it in Notes."
     }
+  },
+  "syncWarnings": {
+    "calendarSignIn": "Calendar sync with {name} has stopped: sign in again or give access.",
+    "contactsSignIn": "Contacts sync with {name} has stopped: sign in again or give access.",
+    "tasksSignIn": "Task sync with {name} has stopped: sign in again or give access.",
+    "calendarFailing": "Calendars from {name} have not synced since {time}.",
+    "contactsFailing": "Contacts from {name} have not synced since {time}.",
+    "tasksFailing": "Tasks from {name} have not synced since {time}.",
+    "calendarNeverWorked": "Calendars from {name} have not synced yet: it keeps failing.",
+    "contactsNeverWorked": "Contacts from {name} have not synced yet: it keeps failing.",
+    "tasksNeverWorked": "Tasks from {name} have not synced yet: it keeps failing.",
+    "subscriptionFailing": "The subscribed calendar {name} has not updated since {time}.",
+    "subscriptionNeverWorked": "The subscribed calendar {name} could not be fetched.",
+    "fix": "Fix",
+    "details": "Details",
+    "dismiss": "Dismiss"
   }
 }

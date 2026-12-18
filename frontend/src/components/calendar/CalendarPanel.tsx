@@ -20,6 +20,7 @@ import { createFadeSlideVariants } from "@/lib/motion/variants";
 import { getMotionTokens } from "@/lib/motion/config";
 import { FEATURES } from "@/lib/features";
 import type { StickerDef } from "@/types/sticker";
+import { SyncWarnings } from "@/components/shared/SyncWarnings";
 
 /** Where the day and week time grids start scrolled to (08:00, 60 px per hour). */
 const DEFAULT_SCROLL_TOP = 8 * 60;
@@ -314,6 +315,7 @@ export function CalendarPanel() {
       onTouchEnd={carousel ? undefined : handleTouchEnd}
     >
       <CalendarHeader onPrev={handlePrev} onNext={handleNext} onToday={handleToday} />
+      <SyncWarnings area="calendar" />
 
       {/* viewRef: target for the desktop slide, swipe area on phones */}
       <div

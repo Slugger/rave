@@ -6293,5 +6293,21 @@
       "shareDescriptionAll": "Verstuur het in een nieuwe e-mail of in een chat, of bewaar het in Notities.",
       "shareDescriptionNotes": "Verstuur het in een nieuwe e-mail, of bewaar het in Notities."
     }
+  },
+  "syncWarnings": {
+    "calendarSignIn": "Agendasynchronisatie met {name} is gestopt: log opnieuw in of geef toegang.",
+    "contactsSignIn": "Contactsynchronisatie met {name} is gestopt: log opnieuw in of geef toegang.",
+    "tasksSignIn": "Takensynchronisatie met {name} is gestopt: log opnieuw in of geef toegang.",
+    "calendarFailing": "Agenda's van {name} zijn sinds {time} niet gesynchroniseerd.",
+    "contactsFailing": "Contacten van {name} zijn sinds {time} niet gesynchroniseerd.",
+    "tasksFailing": "Taken van {name} zijn sinds {time} niet gesynchroniseerd.",
+    "calendarNeverWorked": "Agenda's van {name} zijn nog niet gesynchroniseerd: het mislukt steeds.",
+    "contactsNeverWorked": "Contacten van {name} zijn nog niet gesynchroniseerd: het mislukt steeds.",
+    "tasksNeverWorked": "Taken van {name} zijn nog niet gesynchroniseerd: het mislukt steeds.",
+    "subscriptionFailing": "De geabonneerde agenda {name} is sinds {time} niet bijgewerkt.",
+    "subscriptionNeverWorked": "De geabonneerde agenda {name} kon niet worden opgehaald.",
+    "fix": "Oplossen",
+    "details": "Details",
+    "dismiss": "Verbergen"
   }
 }

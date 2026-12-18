@@ -192,3 +192,31 @@ export const MAILBOX_DOWN_AFTER_SECONDS = 5 * 60;
 export function mailboxDown(c: MailConnection | undefined, now: number): boolean {
   return c?.idle === "error" && !!c.failing_since && now - c.failing_since > MAILBOX_DOWN_AFTER_SECONDS;
 }
+
+/** GET /api/status/sync-problems (backend db/sync_problems.rs). */
+export interface SyncProblem {
+  area: "calendar" | "contacts" | "tasks";
+  source: "ics" | "caldav" | "microsoft" | "google";
+  id: number;
+  name: string;
+  /** sign_in: sign in again or grant access (the sync has stopped); failing: nothing has worked for hours. */
+  reason: "sign_in" | "failing";
+  error: string | null;
+  /** The last time it worked (Unix seconds); null: never. */
+  last_ok_at: number | null;
+  /** The element in Settings → Accounts that fixes it (focusSettingsTarget). */
+  settings_target: string;
+}
+
+/** Calendar, contacts and tasks syncs that keep failing; asked now and then by those views. */
+export function useSyncProblems(pollMs: number) {
+  const account = useAuthStore((s) => s.activeAccountId);
+  return useQuery({
+    queryKey: ["sync-problems", account],
+    queryFn: () => apiGet<{ problems: SyncProblem[] }>("/status/sync-problems"),
+    enabled: !!account,
+    refetchInterval: pollMs,
+    staleTime: 60_000,
+    select: (d) => d.problems,
+  });
+}

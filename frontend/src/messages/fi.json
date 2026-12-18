@@ -6293,5 +6293,21 @@
       "shareDescriptionAll": "Lähetä se uudessa sähköpostissa tai chatissa, tai tallenna se Muistiinpanoihin.",
       "shareDescriptionNotes": "Lähetä se uudessa sähköpostissa, tai tallenna se Muistiinpanoihin."
     }
+  },
+  "syncWarnings": {
+    "calendarSignIn": "Kalenterin synkronointi tililtä {name} on pysähtynyt: kirjaudu uudelleen tai anna käyttöoikeus.",
+    "contactsSignIn": "Yhteystietojen synkronointi tililtä {name} on pysähtynyt: kirjaudu uudelleen tai anna käyttöoikeus.",
+    "tasksSignIn": "Tehtävien synkronointi tililtä {name} on pysähtynyt: kirjaudu uudelleen tai anna käyttöoikeus.",
+    "calendarFailing": "Kalentereita tililtä {name} ei ole synkronoitu {time} jälkeen.",
+    "contactsFailing": "Yhteystietoja tililtä {name} ei ole synkronoitu {time} jälkeen.",
+    "tasksFailing": "Tehtäviä tililtä {name} ei ole synkronoitu {time} jälkeen.",
+    "calendarNeverWorked": "Kalentereita tililtä {name} ei ole vielä synkronoitu: se epäonnistuu jatkuvasti.",
+    "contactsNeverWorked": "Yhteystietoja tililtä {name} ei ole vielä synkronoitu: se epäonnistuu jatkuvasti.",
+    "tasksNeverWorked": "Tehtäviä tililtä {name} ei ole vielä synkronoitu: se epäonnistuu jatkuvasti.",
+    "subscriptionFailing": "Tilattua kalenteria {name} ei ole päivitetty {time} jälkeen.",
+    "subscriptionNeverWorked": "Tilattua kalenteria {name} ei voitu hakea.",
+    "fix": "Korjaa",
+    "details": "Tiedot",
+    "dismiss": "Piilota"
   }
 }

@@ -49,6 +49,7 @@ vi.mock("../WeekView", () => ({ WeekView: pane("week") }));
 vi.mock("../DayView", () => ({ DayView: pane("day") }));
 vi.mock("../EventForm", () => ({ EventForm: () => null }));
 vi.mock("../EventDetail", () => ({ EventDetail: () => null }));
+vi.mock("@/components/shared/SyncWarnings", () => ({ SyncWarnings: () => null }));
 
 import { CalendarPanel } from "../CalendarPanel";
 

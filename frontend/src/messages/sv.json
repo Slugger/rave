@@ -6293,5 +6293,21 @@
       "shareDescriptionAll": "Skicka i ett nytt mejl eller i en chatt, eller spara i Anteckningar.",
       "shareDescriptionNotes": "Skicka i ett nytt mejl, eller spara i Anteckningar."
     }
+  },
+  "syncWarnings": {
+    "calendarSignIn": "Kalendersynken med {name} har stoppat: logga in igen eller ge åtkomst.",
+    "contactsSignIn": "Kontaktsynken med {name} har stoppat: logga in igen eller ge åtkomst.",
+    "tasksSignIn": "Uppgiftssynken med {name} har stoppat: logga in igen eller ge åtkomst.",
+    "calendarFailing": "Kalendrar från {name} har inte synkats sedan {time}.",
+    "contactsFailing": "Kontakter från {name} har inte synkats sedan {time}.",
+    "tasksFailing": "Uppgifter från {name} har inte synkats sedan {time}.",
+    "calendarNeverWorked": "Kalendrar från {name} har inte synkats än: det misslyckas hela tiden.",
+    "contactsNeverWorked": "Kontakter från {name} har inte synkats än: det misslyckas hela tiden.",
+    "tasksNeverWorked": "Uppgifter från {name} har inte synkats än: det misslyckas hela tiden.",
+    "subscriptionFailing": "Den prenumererade kalendern {name} har inte uppdaterats sedan {time}.",
+    "subscriptionNeverWorked": "Den prenumererade kalendern {name} gick inte att hämta.",
+    "fix": "Åtgärda",
+    "details": "Detaljer",
+    "dismiss": "Dölj"
   }
 }

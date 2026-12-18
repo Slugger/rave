@@ -6293,5 +6293,21 @@
       "shareDescriptionAll": "L’envoyer dans un nouvel e-mail ou dans une discussion, ou le garder dans Notes.",
       "shareDescriptionNotes": "L’envoyer dans un nouvel e-mail, ou le garder dans Notes."
     }
+  },
+  "syncWarnings": {
+    "calendarSignIn": "La synchronisation des calendriers avec {name} est arrêtée : reconnectez-vous ou accordez l'accès.",
+    "contactsSignIn": "La synchronisation des contacts avec {name} est arrêtée : reconnectez-vous ou accordez l'accès.",
+    "tasksSignIn": "La synchronisation des tâches avec {name} est arrêtée : reconnectez-vous ou accordez l'accès.",
+    "calendarFailing": "Les calendriers de {name} ne sont plus synchronisés depuis le {time}.",
+    "contactsFailing": "Les contacts de {name} ne sont plus synchronisés depuis le {time}.",
+    "tasksFailing": "Les tâches de {name} ne sont plus synchronisées depuis le {time}.",
+    "calendarNeverWorked": "Les calendriers de {name} n'ont pas encore été synchronisés : l'opération échoue sans cesse.",
+    "contactsNeverWorked": "Les contacts de {name} n'ont pas encore été synchronisés : l'opération échoue sans cesse.",
+    "tasksNeverWorked": "Les tâches de {name} n'ont pas encore été synchronisées : l'opération échoue sans cesse.",
+    "subscriptionFailing": "Le calendrier abonné {name} n'est plus mis à jour depuis le {time}.",
+    "subscriptionNeverWorked": "Le calendrier abonné {name} n'a pas pu être récupéré.",
+    "fix": "Corriger",
+    "details": "Détails",
+    "dismiss": "Masquer"
   }
 }
