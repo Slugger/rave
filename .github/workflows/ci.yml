@@ -1,13 +1,24 @@
 name: CI
 
+# Build once, promote on release. A push to develop builds and tests the
+# images and pushes them as release candidates (rave, rave-office:
+# `candidate-<sha>` and `edge`). A release commit ("Release X.Y.Z" as the
+# pushed head) also gets the release tarballs and the AIO image, built and
+# tested from those images. The version tag then compiles nothing:
+# release.yml checks that its commit has a green candidate here and moves
+# the release tags onto those very images (a few minutes).
 on:
   push:
-    branches: [develop, main]
-    # A version tag (v0.3.0) builds a GitHub release and a versioned image.
-    tags: ["v*"]
+    branches: [develop]
   pull_request:
     branches: [develop, main]
   workflow_dispatch:
+    inputs:
+      candidate:
+        description: Build the full release candidate (tarballs, AIO) for this commit
+        type: boolean
+        required: false
+        default: false
 
 permissions:
   contents: read
@@ -15,7 +26,13 @@ permissions:
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+  cancel-in-progress: true
+
+env:
+  # A push to develop: images pushed as candidates. PRs build, push nothing.
+  PUSH: ${{ github.event_name != 'pull_request' && github.ref == 'refs/heads/develop' }}
+  # A release candidate: also the tarballs and the AIO image.
+  CANDIDATE: ${{ github.ref == 'refs/heads/develop' && ((github.event_name == 'push' && startsWith(github.event.head_commit.message, 'Release ')) || (github.event_name == 'workflow_dispatch' && inputs.candidate)) }}
 
 jobs:
   backend:
@@ -38,8 +55,11 @@ jobs:
         with:
           workspaces: backend/
 
-      - name: Lint (clippy)
-        run: cargo clippy -- -D warnings
+      # The build without features (chat off, no OCR: what an LXC install
+      # without chat runs). It runs in parallel with the feature job, which
+      # takes longer, so its tests cost no wall time.
+      - name: Lint (clippy, no features, tests included)
+        run: cargo clippy --all-targets -- -D warnings
 
       - name: Test
         run: cargo test
@@ -74,8 +94,8 @@ jobs:
           workspaces: backend/
           key: matrix
 
-      - name: Lint (clippy, chat and HEIC)
-        run: cargo clippy --features matrix,heic -- -D warnings
+      - name: Lint (clippy, chat and HEIC, tests included)
+        run: cargo clippy --features matrix,heic --all-targets -- -D warnings
 
       - name: Test (chat and HEIC)
         run: cargo test --features matrix,heic
@@ -204,78 +224,6 @@ jobs:
       - name: Build (static export)
         run: bun run build
 
-  release:
-    name: GitHub Release
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    # The release tarballs are packaged by the per-architecture `docker` jobs.
-    needs: [backend, backend-matrix, backend-ocr, frontend, docker, office-manifest]
-    # Only for version tags; pushes to main publish the Docker image (latest, sha-…).
-    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
-    permissions:
-      contents: write
-      id-token: write # build provenance attestation
-      attestations: write
-    steps:
-      - uses: actions/checkout@v4
-
-      - name: Tag matches backend/Cargo.toml
-        run: |
-          version=$(grep -m1 '^version' backend/Cargo.toml | sed -E 's/version = "(.*)"/\1/')
-          if [ "v${version}" != "${GITHUB_REF_NAME}" ]; then
-            echo "Tag ${GITHUB_REF_NAME} does not match version ${version} in backend/Cargo.toml" >&2
-            exit 1
-          fi
-          # The stack's editors and converter run the rave-office image of their release.
-          for f in deploy/stack/compose.editors.yml deploy/stack/compose.convert.yml; do
-            if grep -q 'rave-office:' "$f" \
-              && grep 'rave-office:' "$f" | grep -vq "rave-office:${version}}"; then
-              echo "$f must pin ghcr.io/henrikekblad/rave-office:${version}" >&2
-              exit 1
-            fi
-          done
-
-      - name: Download release tarballs
-        uses: actions/download-artifact@v4
-        with:
-          path: dist/
-          pattern: release-linux-*
-          merge-multiple: true
-
-      - name: Release notes from CHANGELOG.md
-        run: |
-          # The section of CHANGELOG.md for this version (from its heading to the next one).
-          awk -v v="${GITHUB_REF_NAME#v}" '
-            /^## / { if (found) exit; if (index($0, "[" v "]") || index($0, " " v)) { found = 1; next } }
-            found { print }
-          ' CHANGELOG.md > release-notes.md
-          test -s release-notes.md || echo "See CHANGELOG.md." > release-notes.md
-
-      - name: Checksums
-        working-directory: dist/
-        run: |
-          version="${GITHUB_REF_NAME#v}"
-          for arch in amd64 arm64; do
-            test -f "rave_${version}_linux_${arch}.tar.gz" || { echo "::error::rave_${version}_linux_${arch}.tar.gz missing"; exit 1; }
-          done
-          sha256sum rave_*.tar.gz > SHA256SUMS
-          cat SHA256SUMS
-
-      - name: Build provenance attestation
-        uses: actions/attest-build-provenance@v2
-        with:
-          subject-path: dist/rave_*.tar.gz
-
-      - name: Create GitHub Release
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: ${{ github.ref_name }}
-          name: Rave ${{ github.ref_name }}
-          body_path: release-notes.md
-          files: |
-            dist/rave_*.tar.gz
-            dist/SHA256SUMS
-
   docker:
     # One native runner per architecture (no QEMU): amd64 on ubuntu-latest,
     # arm64 on GitHub's Arm runner. Each pushes its image by digest; the
@@ -296,9 +244,6 @@ jobs:
           - platform: linux/arm64
             arch: arm64
             runner: ubuntu-24.04-arm
-    env:
-      PUSH: ${{ github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')) }}
-      RELEASE: ${{ github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') }}
     steps:
       - uses: actions/checkout@v4
 
@@ -345,7 +290,7 @@ jobs:
       # own stages (target release-artifacts), so they are the image's bits and
       # nothing is compiled again; the builder still holds every layer.
       - name: Export binary and web app for the release tarball
-        if: env.RELEASE == 'true'
+        if: env.CANDIDATE == 'true'
         uses: docker/build-push-action@v6
         with:
           context: .
@@ -355,17 +300,18 @@ jobs:
           cache-from: type=gha,scope=${{ env.PLATFORM_PAIR }}
 
       - name: Package release tarball
-        if: env.RELEASE == 'true'
+        if: env.CANDIDATE == 'true'
         run: |
+          version=$(grep -m1 '^version' backend/Cargo.toml | sed -E 's/version = "(.*)"/\1/')
           scripts/package-release.sh \
             --bin "${{ runner.temp }}/release-artifacts/bin/rav-email-server" \
             --web "${{ runner.temp }}/release-artifacts/web" \
             --tessdata "${{ runner.temp }}/release-artifacts/tessdata" \
             --office-convert "${{ runner.temp }}/release-artifacts/bin/rave-office-convert" \
-            --arch "${{ matrix.arch }}" --version "${GITHUB_REF_NAME#v}" --out dist
+            --arch "${{ matrix.arch }}" --version "$version" --out dist
 
       - name: Smoke-test the tarball (glibc ≤ 2.36, starts, /api/health)
-        if: env.RELEASE == 'true'
+        if: env.CANDIDATE == 'true'
         run: |
           set -euo pipefail
           tmp=$(mktemp -d)
@@ -410,14 +356,15 @@ jobs:
           cat "$tmp/convert.log"
           [ -n "$ok" ] || { echo "::error::the packaged rave-office-convert did not answer"; exit 1; }
 
+      # Kept for the release: release.yml takes them from this run.
       - name: Upload release tarball
-        if: env.RELEASE == 'true'
+        if: env.CANDIDATE == 'true'
         uses: actions/upload-artifact@v4
         with:
           name: release-linux-${{ matrix.arch }}
           path: dist/rave_*.tar.gz
           if-no-files-found: error
-          retention-days: 1
+          retention-days: 14
 
       - name: Export digest
         if: env.PUSH == 'true'
@@ -435,25 +382,27 @@ jobs:
           if-no-files-found: error
           retention-days: 1
 
-  # The all-in-one image (Unraid, TrueNAS) of a release, once its Rave and
-  # rave-office images are pushed. Also rebuilt weekly by aio.yml itself.
+  # The all-in-one image (Unraid, TrueNAS) of a release candidate, built
+  # and tested from the candidate's Rave and rave-office images and pushed
+  # as rave-aio:candidate-<sha>(-full); release.yml gives it the release
+  # tags. Also rebuilt weekly by aio.yml itself.
   aio:
     name: AIO image
     needs: [docker-manifest, office-manifest]
-    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/develop' && ((github.event_name == 'push' && startsWith(github.event.head_commit.message, 'Release ')) || (github.event_name == 'workflow_dispatch' && inputs.candidate))
     permissions:
       contents: read
       packages: write
     uses: ./.github/workflows/aio.yml
     with:
-      version: ${{ github.ref_name }}
+      candidate: ${{ github.sha }}
 
   docker-manifest:
     name: Docker Push (multi-arch)
     runs-on: ubuntu-latest
     timeout-minutes: 10
     needs: [docker]
-    if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/develop'
     steps:
       - name: Download digests
         uses: actions/download-artifact@v4
@@ -480,11 +429,11 @@ jobs:
         uses: docker/metadata-action@v5
         with:
           images: ghcr.io/${{ github.repository }}
+          # Release tags (X.Y.Z, X.Y, latest) are given by release.yml.
           tags: |
             type=sha
-            type=raw,value=latest,enable={{is_default_branch}}
-            type=semver,pattern={{version}}
-            type=semver,pattern={{major}}.{{minor}}
+            type=raw,value=candidate-${{ github.sha }}
+            type=raw,value=edge
 
       - name: Create the manifest list and push
         working-directory: ${{ runner.temp }}/digests
@@ -493,7 +442,7 @@ jobs:
             $(printf 'ghcr.io/${{ github.repository }}@sha256:%s ' *)
 
       - name: Inspect
-        run: docker buildx imagetools inspect ghcr.io/${{ github.repository }}:${{ steps.meta.outputs.version }}
+        run: docker buildx imagetools inspect ghcr.io/${{ github.repository }}:candidate-${{ github.sha }}
 
   # The rave-office image (deploy/office: the document editors and the
   # Word/PowerPoint converter), published beside Rave's under the same tags;
@@ -504,7 +453,7 @@ jobs:
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 45
     needs: [deploy-scripts]
-    if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/develop'
     strategy:
       fail-fast: false
       matrix:
@@ -572,7 +521,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     needs: [office]
-    if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/develop'
     steps:
       - name: Download digests
         uses: actions/download-artifact@v4
@@ -599,11 +548,11 @@ jobs:
         uses: docker/metadata-action@v5
         with:
           images: ghcr.io/${{ github.repository }}-office
+          # Release tags (X.Y.Z, X.Y, latest) are given by release.yml.
           tags: |
             type=sha
-            type=raw,value=latest,enable={{is_default_branch}}
-            type=semver,pattern={{version}}
-            type=semver,pattern={{major}}.{{minor}}
+            type=raw,value=candidate-${{ github.sha }}
+            type=raw,value=edge
 
       - name: Create the manifest list and push
         working-directory: ${{ runner.temp }}/digests
@@ -612,4 +561,4 @@ jobs:
             $(printf 'ghcr.io/${{ github.repository }}-office@sha256:%s ' *)
 
       - name: Inspect
-        run: docker buildx imagetools inspect ghcr.io/${{ github.repository }}-office:${{ steps.meta.outputs.version }}
+        run: docker buildx imagetools inspect ghcr.io/${{ github.repository }}-office:candidate-${{ github.sha }}

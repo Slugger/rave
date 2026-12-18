@@ -15,7 +15,10 @@ name: AIO image
 # deploy/lxc/rave-admin pins, so they move in lockstep with the stack: an
 # upgrade of any of them comes with a Rave release.
 #
-#   - On a release: called by ci.yml once the release's Rave image is pushed.
+#   - On a release candidate: called by ci.yml (a "Release X.Y.Z" commit on
+#     develop) with `candidate: <sha>`, from the candidate's Rave and
+#     rave-office images; pushed as candidate-<sha> and candidate-<sha>-full.
+#     release.yml gives those images the release tags; nothing is built then.
 #   - Weekly: the newest release is built again from scratch (fresh base
 #     image, Debian's security updates applied, ffmpeg rebuilt from Debian's
 #     current source) under the same tags, so an install that pulls
@@ -37,6 +40,11 @@ on:
         type: string
         required: false
         default: ""
+      candidate:
+        description: A release candidate's commit (full sha) on develop, instead of a release
+        type: string
+        required: false
+        default: ""
   schedule:
     # Mondays 04:17 UTC.
     - cron: "17 4 * * 1"
@@ -53,7 +61,7 @@ permissions:
   packages: write
 
 concurrency:
-  group: aio-${{ inputs.version || 'newest' }}
+  group: aio-${{ inputs.candidate || inputs.version || 'newest' }}
   cancel-in-progress: false
 
 jobs:
@@ -66,6 +74,8 @@ jobs:
       version: ${{ steps.rel.outputs.version }}
       minor: ${{ steps.rel.outputs.minor }}
       latest: ${{ steps.rel.outputs.latest }}
+      # The Rave and rave-office image tag it is built from.
+      from: ${{ steps.rel.outputs.from }}
       dovecot: ${{ steps.dovecot.outputs.version }}
     steps:
       - uses: actions/checkout@v4
@@ -76,8 +86,22 @@ jobs:
         id: rel
         env:
           INPUT_VERSION: ${{ inputs.version }}
+          CANDIDATE: ${{ inputs.candidate }}
         run: |
           set -euo pipefail
+          if [[ -n $CANDIDATE ]]; then
+            git rev-parse -q --verify "$CANDIDATE^{commit}" >/dev/null || { echo "::error::no commit $CANDIDATE"; exit 1; }
+            version=$(git show "$CANDIDATE:backend/Cargo.toml" | grep -m1 '^version' | sed -E 's/version = "(.*)"/\1/')
+            {
+              echo "tag=$CANDIDATE"
+              echo "version=$version"
+              echo "minor=$(cut -d. -f1-2 <<<"$version")"
+              echo "latest=false"
+              echo "from=candidate-$CANDIDATE"
+            } >> "$GITHUB_OUTPUT"
+            echo "Building rave-aio $version, release candidate $CANDIDATE"
+            exit 0
+          fi
           newest=$(git tag -l 'v*' --sort=-v:refname | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | head -1)
           tag=${INPUT_VERSION:-$newest}
           [[ $tag == v* ]] || tag="v$tag"
@@ -88,6 +112,7 @@ jobs:
             echo "version=$version"
             echo "minor=$(cut -d. -f1-2 <<<"$version")"
             echo "latest=$([[ $tag == "$newest" ]] && echo true || echo false)"
+            echo "from=$version"
           } >> "$GITHUB_OUTPUT"
           echo "Building rave-aio $version (newest release: $newest)"
 
@@ -123,8 +148,8 @@ jobs:
     env:
       BUILD_ARGS: |
         AIO_VARIANT=${{ matrix.variant }}
-        RAVE_IMAGE=ghcr.io/${{ github.repository }}:${{ needs.release.outputs.version }}
-        OFFICE_IMAGE=ghcr.io/${{ github.repository }}-office:${{ needs.release.outputs.version }}
+        RAVE_IMAGE=ghcr.io/${{ github.repository }}:${{ needs.release.outputs.from }}
+        OFFICE_IMAGE=ghcr.io/${{ github.repository }}-office:${{ needs.release.outputs.from }}
         RAVE_VERSION=${{ needs.release.outputs.version }}
         DOVECOT_VERSION=${{ needs.release.outputs.dovecot }}
     steps:
@@ -252,7 +277,11 @@ jobs:
           image="ghcr.io/${GITHUB_REPOSITORY,,}-aio"
           version=${{ needs.release.outputs.version }}
           minor=${{ needs.release.outputs.minor }}
-          if [[ ${{ matrix.variant }} == full ]]; then
+          from=${{ needs.release.outputs.from }}
+          if [[ $from == candidate-* ]]; then
+            # A candidate: only its own tag; release.yml adds the release tags.
+            if [[ ${{ matrix.variant }} == full ]]; then tags="$image:$from-full"; else tags="$image:$from"; fi
+          elif [[ ${{ matrix.variant }} == full ]]; then
             tags="$image:$version-full $image:$minor-full"
             [[ ${{ needs.release.outputs.latest }} != true ]] || tags="$tags $image:full"
           else
