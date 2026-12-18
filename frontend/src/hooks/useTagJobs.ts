@@ -4,6 +4,7 @@ import { useQuery, useMutation, useQueryClient, type QueryClient } from "@tansta
 import { apiDelete, apiGet, apiPost } from "@/lib/api";
 import { resolveFolderId } from "@/lib/folders";
 import { refreshSearchResults } from "@/lib/searchCache";
+import { jobsStartedHere } from "@/hooks/useBulkJobs";
 import type { TagJob } from "@/types/generated/TagJob";
 import type { TagJobsResponse } from "@/types/generated/TagJobsResponse";
 import type { JobStarted } from "@/types/generated/JobStarted";
@@ -39,8 +40,7 @@ export function useTagJobs(enabled = true) {
     queryFn: async () => {
       const before = queryClient.getQueryData<TagJobsResponse>(["tag-jobs"]);
       const res = await apiGet<TagJobsResponse>("/tag-jobs");
-      const wasRunning = new Set(before?.jobs.filter((j) => j.state === "running").map((j) => j.id));
-      const ended = res.jobs.some((j) => wasRunning.has(j.id) && j.state !== "running");
+      const ended = res.jobs.some((j) => endedSince(before, j));
       if (ended) {
         refreshAfterJob(queryClient);
       } else if (res.jobs.some((j) => j.state === "running" && j.current !== before?.jobs.find((b) => b.id === j.id)?.current)) {
@@ -53,6 +53,19 @@ export function useTagJobs(enabled = true) {
     enabled,
     refetchInterval: (q) => (q.state.data?.jobs.some((j) => j.state === "running") ? POLL_MS : false),
   });
+}
+
+/**
+ * Whether `job` (as listed now) ended since the `before` list: it was running
+ * then, or it is new to the list and already over. A small bulk delete ends
+ * before the list is fetched again, so it is never seen running; it still
+ * changed the folder, and the list must be loaded again.
+ */
+export function endedSince(before: TagJobsResponse | undefined, job: TagJob): boolean {
+  if (job.state === "running") return false;
+  const prev = before?.jobs.find((j) => j.id === job.id);
+  if (prev) return prev.state === "running";
+  return before !== undefined || jobsStartedHere.has(job.id);
 }
 
 /**
