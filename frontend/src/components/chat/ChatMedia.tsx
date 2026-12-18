@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
-import { Check, Copy, Download, ExternalLink, File, Film, Image as ImageIcon, Music, WrapText, FileCode } from "lucide-react";
+import { Check, Copy, Download, ExternalLink, File, Film, Image as ImageIcon, Music, Pencil, WrapText, FileCode } from "lucide-react";
 import { dragOutHandler } from "@/lib/dragOut";
 import { chatDownloadName, chatMediaPath, chatMediaUrl, fitBox, isInlineImage, previewSiteLabel } from "@/lib/chatMedia";
 import { networkName } from "@/lib/chat";
@@ -11,7 +11,11 @@ import { apiBytes } from "@/lib/api";
 import { decodeSnippet, isSnippetFile, SNIPPET_PREVIEW_LINES, SNIPPET_TYPES, SNIPPET_VIEW_AS, snippetLanguage, snippetTypeOfLanguage } from "@/lib/chatSnippet";
 import { cn } from "@/lib/utils";
 import { guessLanguage, highlighter, highlightTokens, knownLanguage, languageOfFile, loadHighlighter, maybeCode, tokenLines } from "@/lib/syntax";
-import { CHAT_ROOMS_KEY } from "@/hooks/useChat";
+import { CHAT_ROOMS_KEY, useSendChatFile } from "@/hooks/useChat";
+import { useDeleteChatMessage } from "@/hooks/useChatActions";
+import { canDelete } from "@/lib/chatActions";
+import { errorMessage } from "@/lib/apiErrors";
+import { SnippetDialog, type SnippetDraft } from "./SnippetDialog";
 import { ImageViewer } from "@/components/shared/ImageViewer";
 import { SaveToFilesDialog } from "@/components/files/SaveToFilesDialog";
 import { useFilesEnabled } from "@/hooks/useFiles";
@@ -115,12 +119,15 @@ function SnippetView({
   path,
   href,
   onFail,
+  onEdit,
 }: {
   media: Media;
   name: string;
   path: string;
   href: string;
   onFail: () => void;
+  /** Edit it (the user's own, where it can be replaced): its text and the type it is viewed as. */
+  onEdit?: ((draft: SnippetDraft) => void) | null;
 }) {
   const t = useTranslations("chat");
   const tc = useTranslations("common");
@@ -221,6 +228,19 @@ function SnippetView({
         <button type="button" className={tool} onClick={() => void copy()} disabled={text.data === undefined} aria-label={t("snippetCopy")} title={t("snippetCopy")} data-testid="chat-snippet-copy">
           {copied ? <Check className="size-4" aria-hidden /> : <Copy className="size-4" aria-hidden />}
         </button>
+        {onEdit && (
+          <button
+            type="button"
+            className={tool}
+            onClick={() => onEdit({ name, content: text.data ?? "", type: viewAs })}
+            disabled={text.data === undefined}
+            aria-label={t("snippetEdit")}
+            title={t("snippetEdit")}
+            data-testid="chat-snippet-edit"
+          >
+            <Pencil className="size-4" aria-hidden />
+          </button>
+        )}
         <a href={href} download={name} className={tool} aria-label={tc("download")} title={tc("download")} >
           <Download className="size-4" aria-hidden />
         </a>
@@ -326,9 +346,13 @@ export function ChatMediaView({ room, m }: { room: string; m: ChatMessage }) {
   const [saving, setSaving] = useState(false);
   const filesOn = useFilesEnabled();
   const qc = useQueryClient();
+  const [editing, setEditing] = useState<SnippetDraft | null>(null);
+  const send = useSendChatFile(room);
+  const del = useDeleteChatMessage(room);
   const media = m.media;
   if (!media || !m.event_id) return null;
-  const network = qc.getQueryData<ChatRoomsResponse>(CHAT_ROOMS_KEY)?.rooms.find((r) => r.id === room)?.network ?? null;
+  const roomInfo = qc.getQueryData<ChatRoomsResponse>(CHAT_ROOMS_KEY)?.rooms.find((r) => r.id === room);
+  const network = roomInfo?.network ?? null;
   const saveAs = chatDownloadName(m.filename, media.msgtype, media.mimetype, m.ts, network ? networkName(network) : null);
   const name = (media.msgtype === "m.sticker" ? m.body : null) || saveAs;
   const url = chatMediaUrl(room, m.event_id);
@@ -424,7 +448,35 @@ export function ChatMediaView({ room, m }: { room: string; m: ChatMessage }) {
   }
 
   if (media.msgtype === "m.file" && !broken && isSnippetFile(media.mimetype, m.filename ?? name, media.size)) {
-    return <SnippetView media={media} name={name} path={chatMediaPath(room, m.event_id)} href={download} onFail={() => setBroken(true)} />;
+    return (
+      <>
+        <SnippetView
+          media={media}
+          name={name}
+          path={chatMediaPath(room, m.event_id)}
+          href={download}
+          onFail={() => setBroken(true)}
+          onEdit={m.own && canDelete(m, roomInfo?.features) ? setEditing : null}
+        />
+        {editing && (
+          <SnippetDialog
+            initial={editing}
+            onClose={() => setEditing(null)}
+            onAdd={(file) => {
+              // A file cannot be changed in place over the bridges: the new one is sent (in the same
+              // thread), then the old one deleted; when sending fails the old one stays.
+              send.mutate(
+                { file, options: { thread: m.thread_root ?? null } },
+                {
+                  onSuccess: () => del.mutate(m.event_id, { onError: (e) => toast.error(t("deleteFailed", { error: errorMessage(e) })) }),
+                  onError: (e) => toast.error(errorMessage(e)),
+                },
+              );
+            }}
+          />
+        )}
+      </>
+    );
   }
 
   return <FileCard media={media} name={name} href={download} path={chatMediaPath(room, m.event_id, { download: true, name: saveAs })} />;

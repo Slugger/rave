@@ -45,6 +45,7 @@ const fileMsg = (n: number, filename: string, mimetype: string | null, size: num
 
 function setup(messages: ChatMessage[], files: Record<string, BodyInit> = {}) {
   const sent: FormData[] = [];
+  const deleted: string[] = [];
   const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const path = String(input).replace(/^.*\/api/, "");
     const method = init?.method ?? "GET";
@@ -54,6 +55,10 @@ function setup(messages: ChatMessage[], files: Record<string, BodyInit> = {}) {
       return json(200, { status: "sent" });
     }
     if (method === "POST") return json(200, { status: "ok" });
+    if (method === "DELETE") {
+      deleted.push(path);
+      return json(200, { status: "ok" });
+    }
     const media = path.match(/\/media\/([^?]+)$/);
     if (media && files[decodeURIComponent(media[1])] !== undefined) return new Response(files[decodeURIComponent(media[1])], { status: 200 });
     return json(404, { error: "not found" });
@@ -64,7 +69,7 @@ function setup(messages: ChatMessage[], files: Record<string, BodyInit> = {}) {
       <RoomView room={ROOM} />
     </QueryClientProvider>,
   );
-  return { sent, fetchMock };
+  return { sent, deleted, fetchMock };
 }
 
 afterEach(() => {
@@ -161,5 +166,33 @@ describe("chat text snippets", () => {
     expect(rust.textContent).toContain("Rust");
     await waitFor(() => expect(within(log).getByTestId("chat-snippet-text").textContent).toContain("fn not code here"));
     expect(log.querySelector("[class^='hl-']")).toBeNull();
+  });
+
+  it("edits one's own snippet: a new one is sent in its place and the old one deleted", async () => {
+    const ts = "const a = 1;\n";
+    const own = { ...fileMsg(8, "snippet.txt", "text/plain", ts.length), own: true, redactable: true, sender: "@me:chat.example.com" };
+    const theirs = fileMsg(9, "notes.txt", "text/plain", 5);
+    const { sent, deleted } = setup([own, theirs], { $e8: ts, $e9: "hello" });
+    await waitFor(() => expect(screen.getAllByTestId("chat-snippet")).toHaveLength(2));
+    const [mine, other] = screen.getAllByTestId("chat-snippet");
+    expect(within(other).queryByTestId("chat-snippet-edit")).toBeNull();
+    await waitFor(() => expect((within(mine).getByTestId("chat-snippet-edit") as HTMLButtonElement).disabled).toBe(false));
+    fireEvent.click(within(mine).getByTestId("chat-snippet-edit"));
+    const dialog = await screen.findByTestId("chat-snippet-dialog");
+    expect(dialog.textContent).toContain("Edit snippet");
+    // The name without its plain-text extension, so the type names it again.
+    expect((within(dialog).getByTestId("chat-snippet-name") as HTMLInputElement).value).toBe("snippet");
+    expect((within(dialog).getByTestId("chat-snippet-content") as HTMLTextAreaElement).value).toBe(ts);
+    const save = within(dialog).getByTestId("chat-snippet-add") as HTMLButtonElement;
+    expect(save.textContent).toBe("Save");
+    expect(save.disabled).toBe(true);
+    fireEvent.change(within(dialog).getByTestId("chat-snippet-content"), { target: { value: "const a = 2;\n" } });
+    fireEvent.change(within(dialog).getByTestId("chat-snippet-type"), { target: { value: "typescript" } });
+    fireEvent.click(save);
+    await waitFor(() => expect(sent).toHaveLength(1));
+    const file = sent[0].get("file") as File;
+    expect(file.name).toBe("snippet.ts");
+    expect(await file.text()).toBe("const a = 2;\n");
+    await waitFor(() => expect(deleted).toEqual([expect.stringContaining(encodeURIComponent("$e8"))]));
   });
 });

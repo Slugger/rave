@@ -14,12 +14,28 @@ import { cn } from "@/lib/utils";
  * monospace field. Added to the files waiting in the composer, so it goes
  * with the message written there.
  */
-export function SnippetDialog({ onAdd, onClose }: { onAdd: (file: File) => void; onClose: () => void }) {
+/** A snippet to edit: its file name, text, and the type picked under "View as" (null: auto). */
+export interface SnippetDraft {
+  name: string;
+  content: string;
+  type: string | null;
+}
+
+/** The name to edit: a text file's extension left out, so the type picked or detected names it again. */
+function editableName(name: string): string {
+  const dot = name.lastIndexOf(".");
+  if (dot <= 0) return name;
+  const ext = name.slice(dot + 1).toLowerCase();
+  return ext === "txt" || SNIPPET_TYPES.some((s) => s.ext === ext) ? name.slice(0, dot) : name;
+}
+
+export function SnippetDialog({ onAdd, onClose, initial }: { onAdd: (file: File) => void; onClose: () => void; initial?: SnippetDraft | null }) {
   const t = useTranslations("chat");
   const confirm = useConfirm();
-  const [title, setTitle] = useState("");
-  const [type, setType] = useState("auto");
-  const [content, setContent] = useState("");
+  const [title, setTitle] = useState(() => (initial ? editableName(initial.name) : ""));
+  const [type, setType] = useState(() => initial?.type ?? "auto");
+  const [content, setContent] = useState(() => initial?.content ?? "");
+  const changed = !initial || content !== initial.content || title !== editableName(initial.name) || type !== (initial.type ?? "auto");
   const [wrap, setWrap] = useState(false);
   const field = useRef<HTMLTextAreaElement>(null);
   // What the text plainly is (JSON, a script with #!, XML, a diff), else highlight.js's guess at
@@ -40,7 +56,7 @@ export function SnippetDialog({ onAdd, onClose }: { onAdd: (file: File) => void;
   }, [content, needsGuess]);
   const detected = (needsGuess && guess?.text === content ? guess.type : null) ?? sure;
   const chosen = type === "auto" ? "auto" : (SNIPPET_TYPES.find((s) => s.id === type) ?? "auto");
-  const canAdd = content.trim() !== "";
+  const canAdd = content.trim() !== "" && changed;
 
   const add = async () => {
     if (!canAdd) return;
@@ -55,7 +71,7 @@ export function SnippetDialog({ onAdd, onClose }: { onAdd: (file: File) => void;
 
   return (
     <Dialog
-      title={t("snippetTitle")}
+      title={initial ? t("snippetEditTitle") : t("snippetTitle")}
       onClose={onClose}
       size="lg"
       testId="chat-snippet-dialog"
@@ -68,7 +84,7 @@ export function SnippetDialog({ onAdd, onClose }: { onAdd: (file: File) => void;
             {t("snippetCancel")}
           </Button>
           <Button onClick={() => void add()} disabled={!canAdd} data-testid="chat-snippet-add">
-            {t("snippetAdd")}
+            {initial ? t("snippetSave") : t("snippetAdd")}
           </Button>
         </>
       }
